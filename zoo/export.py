@@ -57,12 +57,15 @@ def main() -> None:
     p.add_argument('--runs', default=os.path.join(ROOT, 'zoo_runs'))
     p.add_argument('--out', default=os.path.join(ROOT, 'exported_zoo'))
     p.add_argument('--cal-windows', type=int, default=50_000)
+    p.add_argument('--training-data', default='MetaboNet train split + DiaData')
+    p.add_argument('--leaderboard', default='MetaboNet live')
     args = p.parse_args()
     from finetune_data import FinetuneCache
 
     causal = args.run.endswith('_causal')
     key = args.run.removesuffix('_causal')
     model = models()[key]()
+    model.causal = causal
     run_dir = os.path.join(args.runs, args.run)
     with np.load(os.path.join(run_dir, 'params.npz')) as z:
         model.load({k: z[k] for k in z.files})
@@ -72,7 +75,7 @@ def main() -> None:
         raise SystemExit('no calibration window in the last days of any train period')
     if causal:
         cal = drop_zone_doses(cal)
-    offsets = band_offsets(cal.target - model.predict(cal))
+    offsets = band_offsets(cal.target - model.predict_on_device(cal))
 
     graph = model.graph().eval()
     ex = tuple(torch.from_numpy(np.ascontiguousarray(x[:1], np.float32))
@@ -85,7 +88,8 @@ def main() -> None:
     for i in range(32):
         a = tuple(torch.from_numpy(np.ascontiguousarray(x[i:i + 1], np.float32))
                   for x in (cal.bg, cal.insulin, cal.carb))
-        worst = max(worst, float(np.abs(run_pte(pte, a) - model.predict(cal.take(np.array([i])))).max()))
+        ref = model.predict_on_device(cal.take(np.array([i])))
+        worst = max(worst, float(np.abs(run_pte(pte, a) - ref).max()))
     print(f'{mid}: .pte vs eager max {worst:.2e} mg/dL', flush=True)
     if worst > 0.05:
         raise SystemExit(f'.pte disagrees with eager by {worst:.3f} mg/dL')
@@ -113,8 +117,8 @@ def main() -> None:
         'output': {'name': 'median', 'unit': 'mg/dL', 'shape': [1, ZONE]},
         'quantile_levels': list(QUANTILE_LEVELS),
         'band_offsets_mgdl': np.round(offsets, 3).tolist(),
-        'model_card': {'training_data': 'MetaboNet train split + DiaData',
-                       'leaderboard': 'MetaboNet live', 'scores': scores},
+        'model_card': {'training_data': args.training_data,
+                       'leaderboard': args.leaderboard, 'scores': scores},
     }
     dpath = os.path.join(args.out, f'{mid}.descriptor.json')
     with open(dpath, 'w') as f:

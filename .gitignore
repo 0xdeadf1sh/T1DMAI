@@ -15,6 +15,7 @@ venv/
 .venv/
 .venv-export/
 .venv-zoo/
+.venv-zoo-export/
 env/
 .env/
 

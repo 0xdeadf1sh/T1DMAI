@@ -27,6 +27,10 @@ class Forecaster:
     def predict(self, w: Windows) -> np.ndarray:
         raise NotImplementedError
 
+    def predict_on_device(self, w: Windows) -> np.ndarray:
+        """What ``graph`` computes, window by window; the export's band and parity reference."""
+        return self.predict(w)
+
     def state(self) -> dict[str, np.ndarray]:
         return {}
 

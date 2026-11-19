@@ -1,0 +1,6 @@
+# .venv-zoo-export: ExecuTorch export of the zoo's upstream foundation models (zoo/foundation.py).
+# python3.11 -m venv .venv-zoo-export && .venv-zoo-export/bin/pip install -r requirements-zoo-export.txt
+-r requirements-export.txt
+chronos-forecasting==2.3.2
+timesfm[torch,xreg]==3.0.2
+timestral @ git+https://github.com/mistralai/timestral.git@a534bdbd244d64f3d9d743f46c7bf6fc330ed4ff
