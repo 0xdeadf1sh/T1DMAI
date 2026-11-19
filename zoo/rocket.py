@@ -8,9 +8,10 @@ from itertools import combinations
 
 import numpy as np
 import torch
+from torch import nn
 
 from config import QUANTILE_LEVELS
-from zoo.classical import Forecaster, ridge_features
+from zoo.classical import Forecaster, _Fn, ridge_features
 from zoo.windows import ZONE, Windows
 
 KERNEL_LEN = 9
@@ -288,6 +289,38 @@ class MiniRocket(Forecaster):
         self.alphas = state['alphas']
         self.mu, self.inv, self.coef = (torch.as_tensor(state[k], device=self.device)
                                         for k in ('mu', 'inv', 'coef'))
+
+    def graph(self) -> nn.Module:
+        p, ctx = self.kernels, self.ctx
+        dil, per = p['dilations'].tolist(), p['per_dilation'].tolist()
+        bufs = {'ch_mu': self.ch_mu, 'ch_sd': self.ch_sd,
+                **{k: getattr(self, k).cpu().numpy() for k in ('mu', 'inv', 'coef')}}
+        f0 = 0
+        for j, nf in enumerate(per):
+            bufs[f'mask{j}'] = p['channels'][j * N_KERNELS:(j + 1) * N_KERNELS]
+            bufs[f'bias{j}'] = p['biases'][f0:f0 + N_KERNELS * nf].reshape(N_KERNELS, 1, nf)
+            f0 += N_KERNELS * nf
+            pad = (KERNEL_LEN - 1) * dil[j] // 2
+            odd = (j + np.arange(N_KERNELS)) % 2 == 1
+            bufs[f'w_full{j}'] = np.where(odd, 0.0, 1.0 / ctx)[:, None]
+            bufs[f'w_inner{j}'] = np.where(odd, 1.0 / (ctx - 2 * pad), 0.0)[:, None]
+
+        def fn(m, bg, ins, carb):
+            x = torch.stack([bg, ins[:, :ctx], carb[:, :ctx]], 1)
+            x = (x - m.ch_mu[None, :, None]) / m.ch_sd[None, :, None]
+            x = torch.clamp(torch.round(x * GRID_STEP) / GRID_STEP, -GRID_MAX, GRID_MAX)
+            feats = []
+            for j, d in enumerate(dil):
+                pad = (KERNEL_LEN - 1) * d // 2
+                c = torch.einsum('bckt,kc->bkt', _responses(x, d), getattr(m, f'mask{j}'))
+                hit = (c[..., None] > getattr(m, f'bias{j}')).to(x.dtype)
+                full, inner = hit.sum(2), hit[:, :, pad:ctx - pad].sum(2)
+                f = full * getattr(m, f'w_full{j}') + inner * getattr(m, f'w_inner{j}')
+                feats.append(f.reshape(len(x), -1))
+            feats.append(ridge_features(bg, ins, carb, lags=1, exogenous=True))
+            z = (torch.cat(feats, 1) - m.mu) * m.inv
+            return bg[:, -1:] + m.coef[0] + z @ m.coef[1:]
+        return _Fn(fn, **bufs)
 
 
 MODELS = {'minirocket': MiniRocket}
