@@ -53,6 +53,7 @@ comparison/
 zoo_runs/
 exported_zoo/
 benchmark/
+results/weight-space/
 
 # --- Simulator / dataset caches (regenerable) ---
 *.npz
