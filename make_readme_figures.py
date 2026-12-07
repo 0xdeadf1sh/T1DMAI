@@ -145,23 +145,23 @@ def draw_architecture(t: Theme, path: Path) -> None:
     W = R - L
 
     _box(ax, t, L, 0.940, W, 0.052, "T1DMSIM behaviour simulator",
-         "seed → patient → events → 5-min stream", accent=t.SAGE, mono_sub=False)
+         "seed -> patient -> events -> 5-min stream", accent=t.SAGE, mono_sub=False)
     ax.text(0.5, 0.930, "training corpus", ha="center", va="top",
             fontsize=8.0, color=t.muted, style="italic")
     _down(ax, t, 0.5, 0.922, 0.882)
 
     _box(ax, t, L, 0.828, W, 0.052, "Three input channels, one 5-minute grid",
-         "CGM  mg/dL · carbohydrate  g / step · insulin  U / step",
+         "CGM  mg/dL | carbohydrate  g / step | insulin  U / step",
          accent=t.NAVY)
-    ax.text(0.5, 0.820, "insulin sensitivity and hepatic output are simulator latents — deliberately not inputs",
+    ax.text(0.5, 0.820, "insulin sensitivity and hepatic output are simulator latents, deliberately not inputs",
             ha="center", va="top", fontsize=8.0, color=t.muted, style="italic")
     _down(ax, t, 0.5, 0.812, 0.792)
 
     tw = 0.440
-    _box(ax, t, L, 0.736, tw, 0.052, "CGM → Kovatchev f → z-score",
+    _box(ax, t, L, 0.736, tw, 0.052, "CGM -> Kovatchev f -> z-score",
          "the model reads and writes glucose in risk space", accent=t.CLAY,
          mono_sub=False, title_size=10.2)
-    _box(ax, t, R - tw, 0.736, tw, 0.052, "carb, insulin → log1p → z-score",
+    _box(ax, t, R - tw, 0.736, tw, 0.052, "carb, insulin -> log1p -> z-score",
          "keeps rare event spikes off the scale", accent=t.CLAY,
          mono_sub=False, title_size=10.2)
     _arrow(ax, t, (L + tw / 2, 0.732), (0.5, 0.712))
@@ -169,13 +169,13 @@ def draw_architecture(t: Theme, path: Path) -> None:
     _down(ax, t, 0.5, 0.712, 0.700)
 
     _box(ax, t, L, 0.644, W, 0.052, "Patch embedding",
-         f"{config.PATCH_SIZE} steps × {config.N_INPUT_FEATURES} features "
-         f"({config.PATCH_SIZE * 5} min)  →  one token  →  Linear → D_MODEL",
+         f"{config.PATCH_SIZE} steps x {config.N_INPUT_FEATURES} features "
+         f"({config.PATCH_SIZE * 5} min)  ->  one token  ->  Linear -> D_MODEL",
          accent=t.NAVY)
     ax.text(0.5, 0.636,
-            f"window {config.MIN_CONTEXT_PATCHES + config.PREDICTION_PATCHES}–"
-            f"{config.MAX_SEQ_LEN} patches   │   the fifth feature is bg_masked, "
-            "a per-patch bit: 1 where glucose is withheld, and the head predicts it",
+            f"window {config.MIN_CONTEXT_PATCHES + config.PREDICTION_PATCHES}-"
+            f"{config.MAX_SEQ_LEN} patches   |   the last feature is bg_masked, "
+            "a per-patch bit: 1 where glucose is withheld (the horizon, a CGM gap)",
             ha="center", va="top", fontsize=8.0, color=t.muted, style="italic")
     _down(ax, t, 0.5, 0.626, 0.608)
 
@@ -183,9 +183,9 @@ def draw_architecture(t: Theme, path: Path) -> None:
     ax.add_patch(FancyBboxPatch(
         (L, gy), W, gh, boxstyle="round,pad=0.006,rounding_size=0.012",
         facecolor=t.fill(t.slate), edgecolor=t.edge(t.slate), linewidth=1.1, zorder=1))
-    ax.text(L + 0.022, gy + gh - 0.020, "Transformer block  × N_LAYERS",
+    ax.text(L + 0.022, gy + gh - 0.020, "Transformer block  x N_LAYERS",
             fontsize=12, family=FONT_TITLE, color=t.ink, va="center")
-    ax.text(L + 0.022, gy + gh - 0.044, "pre-norm · residual on both sub-layers · fp32 throughout",
+    ax.text(L + 0.022, gy + gh - 0.044, "pre-norm | residual on both sub-layers | fp32 throughout",
             fontsize=8.2, color=t.muted, va="center", style="italic")
 
     bx, bw = L + 0.028, 0.470
@@ -193,7 +193,7 @@ def draw_architecture(t: Theme, path: Path) -> None:
          title_size=9.2, lw=0.9, zorder=3)
     _down(ax, t, bx + bw / 2, gy + 0.144, gy + 0.136)
     _box(ax, t, bx, gy + 0.094, bw, 0.042, "Temporal self-attention",
-         "RoPE · QK-norm", accent=t.NAVY,
+         "RoPE | QK-norm", accent=t.NAVY,
          title_size=10, sub_size=8.0, mono_sub=False, zorder=3)
     _down(ax, t, bx + bw / 2, gy + 0.092, gy + 0.080)
     _box(ax, t, bx, gy + 0.054, bw, 0.026, "RMSNorm", accent=t.slate,
@@ -208,7 +208,7 @@ def draw_architecture(t: Theme, path: Path) -> None:
     _down(ax, t, 0.5, gy, 0.372)
 
     _box(ax, t, 0.290, 0.322, 0.420, 0.042, "Final RMSNorm",
-         "the last PREDICTION_PATCHES patches only, from here on",
+         "the last context patch and the horizon patches, from here on",
          accent=t.NAVY, sub_size=8.0, mono_sub=False)
     _arrow(ax, t, (0.5, 0.320), (0.5, 0.310))
     ax.plot([0.235, 0.765], [0.310, 0.310], color=t.muted, lw=1.2, zorder=1)
@@ -216,28 +216,29 @@ def draw_architecture(t: Theme, path: Path) -> None:
     _down(ax, t, 0.765, 0.310, 0.288)
 
     _box(ax, t, L, 0.230, 0.435, 0.056, "Blood-glucose quantile head",
-         "3-layer MLP → K low-frequency coefficients per masked patch",
+         "learned step map, then a 3-layer MLP per 5-min step\n"
+         "median delta + six spreads",
          accent=t.TEAL, sub_size=8.2, mono_sub=False)
     _box(ax, t, R - 0.435, 0.230, 0.435, 0.056, "Time-of-day probe",
-         "12 circular hour bins per masked patch · co-trains the trunk\n"
+         f"{config.TIME_PROBE_N_BINS} circular hour bins per horizon patch, co-trains the trunk\n"
          "reads the clock off the trajectory, with no clock input",
          accent=t.PLUM, sub_size=8.2, mono_sub=False)
     _down(ax, t, 0.2325, 0.228, 0.196)
 
     _box(ax, t, L, 0.130, 0.640, 0.064, "Quantile assembly",
          "anchor f(last observed bg) "
-         " +  per-step median delta off the B-spline step states\n"
-         " +  softplus cumsum  →  7 ascending quantiles  "
-         "τ = .05 .10 .25 .50 .75 .90 .95",
+         " +  per-step median delta\n"
+         " +  softplus cumsum  ->  7 ascending quantiles  "
+         "tau = .05 .10 .25 .50 .75 .90 .95",
          accent=t.TEAL, sub_size=8.2, mono_sub=False)
     _arrow(ax, t, (L + 0.640, 0.162), (0.735, 0.162))
-    _box(ax, t, 0.740, 0.130, R - 0.740, 0.064, "f⁻¹  →  mg/dL",
+    _box(ax, t, 0.740, 0.130, R - 0.740, 0.064, "f inverse  ->  mg/dL",
          "median line\n+ six band edges", accent=t.CLAY, sub_size=8.2, mono_sub=False)
 
     ax.plot([L - 0.010, R + 0.010], [0.219, 0.219], color=t.GOLD, lw=1.0,
             ls=(0, (5, 4)), zorder=4)
     ax.text(R + 0.006, 0.213,
-            "the exported graph stops here — the assembly below it runs off the descriptor",
+            "the exported graph stops here; the assembly below it runs off the descriptor",
             ha="right", va="top", fontsize=8.2, color=t.GOLD, style="italic")
 
     _down(ax, t, 0.5, 0.128, 0.112)
@@ -246,10 +247,10 @@ def draw_architecture(t: Theme, path: Path) -> None:
         _down(ax, t, cx, 0.112, 0.094)
 
     cw = 0.290
-    _box(ax, t, L, 0.036, cw, 0.056, "Validation · metrics",
+    _box(ax, t, L, 0.036, cw, 0.056, "Validation and metrics",
          "fresh simulator patients", accent=t.slate, sub_size=8.2, mono_sub=False)
     _box(ax, t, 0.5 - cw / 2, 0.036, cw, 0.056, "Interactive GUI",
-         "what-if plans · rolling forecast", accent=t.slate, sub_size=8.2, mono_sub=False)
+         "what-if plans, rolling forecast", accent=t.slate, sub_size=8.2, mono_sub=False)
     _box(ax, t, R - cw, 0.036, cw, 0.056, "Exporters",
          ".pte / .tflite + descriptor", accent=t.slate, sub_size=8.2, mono_sub=False)
     ax.text(R - cw / 2, 0.028, "loaded on device by T1DMDROID", ha="center", va="top",
@@ -272,13 +273,13 @@ def _mask_inset(ax, t: Theme, x: float, y: float, s: float) -> None:
         ax.add_patch(Rectangle((x + cx * half, y + cy * half), half, half,
                                facecolor=fc, edgecolor=t.edge(t.NAVY),
                                linewidth=0.9, zorder=3))
-    ax.text(x + half / 2, y + half * 1.5, "vis\n↔vis", ha="center", va="center",
+    ax.text(x + half / 2, y + half * 1.5, "vis\nboth ways", ha="center", va="center",
             fontsize=7.2, color=t.slate, zorder=4, linespacing=1.15)
     ax.text(x + half * 1.5, y + half * 1.5, "blocked", ha="center", va="center",
             fontsize=7.2, color=t.muted, zorder=4)
-    ax.text(x + half / 2, y + half / 2, "masked\n→vis", ha="center", va="center",
+    ax.text(x + half / 2, y + half / 2, "masked\nreads vis", ha="center", va="center",
             fontsize=7.2, color=t.slate, zorder=4, linespacing=1.15)
-    ax.text(x + half * 1.5, y + half / 2, "masked\n↔masked", ha="center", va="center",
+    ax.text(x + half * 1.5, y + half / 2, "masked\nboth ways", ha="center", va="center",
             fontsize=7.2, color=t.slate, zorder=4, linespacing=1.15)
     ax.text(x + half, y + s + 0.012, "attention mask", ha="center", va="bottom",
             fontsize=8.6, weight="bold", color=t.ink, zorder=4)
@@ -297,8 +298,8 @@ BG_ANCHOR_LO = 40.0
 
 
 def _num(x: float, nd: int = 2) -> str:
-    """``x`` with the typographic minus the rest of the labels use."""
-    return f"{x:.{nd}f}".replace("-", "−")
+    """``x`` to ``nd`` decimals, ASCII."""
+    return f"{x:.{nd}f}"
 
 
 def draw_risk_space(t: Theme, path: Path) -> None:
@@ -319,16 +320,16 @@ def draw_risk_space(t: Theme, path: Path) -> None:
         a.plot([BG_LO, bg], [_f(bg), _f(bg)], color=t.muted, lw=0.8,
                ls=(0, (3, 3)), zorder=2)
     a.plot([128.0], [0.0], "o", color=t.CLAY, ms=5, zorder=4)
-    a.annotate("zero risk ≈ 128 mg/dL", (128.0, 0.0), textcoords="offset points",
+    a.annotate("zero risk ~ 128 mg/dL", (128.0, 0.0), textcoords="offset points",
                xytext=(12, -18), fontsize=8.6, color=t.slate)
     a.plot([BG_ANCHOR_LO], [_f(BG_ANCHOR_LO)], "o", color=t.CLAY, ms=5, zorder=4)
-    a.annotate("f(40) = −√10", (BG_ANCHOR_LO, _f(BG_ANCHOR_LO)),
+    a.annotate("f(40) = -sqrt(10)", (BG_ANCHOR_LO, _f(BG_ANCHOR_LO)),
                textcoords="offset points", xytext=(10, -16), fontsize=8.6,
                color=t.slate)
     a.annotate(f"f({BG_LO:.0f}) = {_num(float(_f(BG_LO)))}", (BG_LO, _f(BG_LO)),
                textcoords="offset points", xytext=(10, 3), fontsize=8.6,
                color=t.slate)
-    a.annotate("f(400) = +√10", (BG_HI, _f(BG_HI)), textcoords="offset points",
+    a.annotate("f(400) = +sqrt(10)", (BG_HI, _f(BG_HI)), textcoords="offset points",
                xytext=(-8, 6), ha="right", fontsize=8.6, color=t.slate)
     a.text(125.0, -2.55, "target\nrange", fontsize=8.4, color=t.slate,
            ha="center", va="center", style="italic", linespacing=1.3)
@@ -358,7 +359,7 @@ def draw_risk_space(t: Theme, path: Path) -> None:
                    xytext=(8, 6), fontsize=8.6, color=t.slate)
 
     b.set_xlabel("blood glucose (mg/dL)")
-    b.set_ylabel("| f(g + 20) − f(g) |")
+    b.set_ylabel("| f(g + 20) - f(g) |")
     b.set_xlim(BG_LO, BG_HI)
     b.set_ylim(0, None)
     b.set_title("What the same 20 mg/dL error costs", fontsize=11.5, loc="left",
@@ -547,7 +548,7 @@ def draw_masked_bg(t: Theme, path: Path, checkpoint: str, seed: int) -> None:
         ax.set_ylim(max(40.0, min(85.0, float(np.nanmin(seen)) * 0.90)),
                     min(400.0, max(220.0, float(np.nanmax(seen)) * 1.07)))
         ax.set_ylabel("blood glucose (mg/dL)")
-        ax.set_title(f"{name} — {sub}", fontsize=11.5, loc="left", color=t.ink, pad=8)
+        ax.set_title(f"{name}: {sub}", fontsize=11.5, loc="left", color=t.ink, pad=8)
         ax.set_xticks(np.arange(np.ceil(hours(v0) / 6.0) * 6.0, hours(v1), 6.0))
         ax.tick_params(axis="x", labelsize=8.6, length=3)
         ax.set_xlabel("hours into the context window", fontsize=8.8, color=t.muted,
@@ -588,7 +589,7 @@ def draw_masked_bg(t: Theme, path: Path, checkpoint: str, seed: int) -> None:
     ]
     loc_ax.legend(handles=handles, loc="lower left", fontsize=9, ncols=3,
                   labelcolor=t.slate, bbox_to_anchor=(0.0, 1.22))
-    loc_ax.text(1.0, 1.22, "bands: τ .05–.95 · .10–.90 · .25–.75",
+    loc_ax.text(1.0, 1.22, "bands: tau .05-.95 | .10-.90 | .25-.75",
                 transform=loc_ax.transAxes, ha="right", va="bottom",
                 fontsize=8.8, color=t.muted)
     fig.text(0.5, 0.095,
@@ -597,7 +598,7 @@ def draw_masked_bg(t: Theme, path: Path, checkpoint: str, seed: int) -> None:
              "The plan strip carries "
              "carbohydrate appearance (filled) and insulin action (solid),\n"
              "each normalised to its own peak; the model "
-             f"reads them over the horizon too.  ·  T1DMSIM patient, seed {seed}.",
+             f"reads them over the horizon too.  |  T1DMSIM patient, seed {seed}.",
              ha="center", va="top", fontsize=9.0, color=t.slate, linespacing=1.7)
 
     fig.savefig(path, facecolor=t.paper)
