@@ -54,8 +54,6 @@ def sim_day_curves(model, stats, d, ds, pid, sig2=None, sig8=None):
     hod0 = float(d['hour_of_day'][ds])
     hours = hod0 + np.arange(T) * (5.0 / 60.0)
 
-    ms = PR.forecast_masked_set(CV.MAX_CONTEXT_PATCHES)
-
     def tile(hp):
         hsteps = hp * CV.PATCH_SIZE
         nr = hp // CV.PREDICTION_PATCHES
@@ -65,9 +63,8 @@ def sim_day_curves(model, stats, d, ds, pid, sig2=None, sig8=None):
             ctx = context_window(feats, ts, CV.MAX_CONTEXT_PATCHES)
             if nr == 1:
                 ov = _future_overrides(feats, ts, CV.ANNOUNCE)
-                out = predict(model, ctx, normalization_stats=stats, overrides=ov,
-                              mask_spans=ms.spans)
-                bg = CV._protocol_bg(out, ms)
+                out = predict(model, ctx, normalization_stats=stats, overrides=ov)
+                bg = CV._protocol_bg(out)
             else:
                 fn = CV._make_night_overrides_fn(feats, ts, CV.ANNOUNCE, stats)
                 out = predict_rolling(model, ctx, n_rolls=nr, normalization_stats=stats, overrides_fn=fn)
@@ -100,7 +97,6 @@ def _attach_tod_probe(model, stats, feats, d, ds, spec):
     if not TIME_PROBE_ENABLED:
         return
     hsteps = CV.PREDICTION_PATCHES * CV.PATCH_SIZE
-    ms = PR.forecast_masked_set(CV.MAX_CONTEXT_PATCHES)
     pred_hour, true_hour, tod_R, bin_probs = [], [], [], []
     for c in range(CV.DAY_PATCHES // CV.PREDICTION_PATCHES):
         ts = ds + c * hsteps
@@ -108,7 +104,7 @@ def _attach_tod_probe(model, stats, feats, d, ds, spec):
         # Announced: an unannounced maskable slot is normalize(0), a regime this figure never runs.
         ov = _future_overrides(feats, ts, CV.ANNOUNCE)
         out = predict(model, ctx, normalization_stats=stats, overrides=ov,
-                      return_time=True, mask_spans=ms.spans)
+                      return_time=True)
         tp = out.get('time_pred')
         if tp is None:
             ph, r = float('nan'), float('nan')

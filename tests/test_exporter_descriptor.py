@@ -126,7 +126,7 @@ def test_descriptor_drops_the_retired_head_constants_and_names_the_decoder(tmp_p
           f"tensors={[t['name'] for t in head['tensors']]}")
 
     assert stale == [], f"retired head constants still in the descriptor: {stale}"
-    assert head["decoder"] == "bspline-centre-nodes"
+    assert head["decoder"] == "bspline-forecast-nodes"
     assert head["out_dim"] == 1 + 2 * cfg.N_SPREADS
     assert [t["name"] for t in head["tensors"]] == [
         "l0.weight", "l0.bias", "l1.weight", "l1.bias", "l2.weight", "l2.bias"]

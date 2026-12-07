@@ -45,8 +45,7 @@ def smooth_bg_truth(bg_raw) -> np.ndarray:
     return np.clip(np.asarray(bg_raw, dtype=np.float64),
                    BG_CLAMP_MIN, BG_CLAMP_MAX).astype(float)
 
-# ``PR.forecast_masked_set(n_ctx)`` names the span, head slots, per-slot d, predict's output rows.
-PRED = PR.SPAN_STEPS                              # steps in one masked forecast span
+PRED = PR.SPAN_STEPS                              # steps in one forecast horizon
 DAY_PATCHES = 48 * _PATCHES_PER_HOUR              # 48 h day window (fixed figure span)
 H8_PATCHES = FIGURE_HORIZON_HOURS * _PATCHES_PER_HOUR   # the rolled-figure span, in patches
 CTX = MAX_CONTEXT_PATCHES * PATCH_SIZE
@@ -145,15 +144,9 @@ def _bg(out) -> np.ndarray:
     return pb.flatten()
 
 
-def _protocol_bg(out, ms) -> np.ndarray:
-    """Headline BG of a SINGLE pass, ordered by the protocol's scored steps.
-
-    ``predict`` returns one row per masked patch in head-slot order — a trailing zone since this
-    protocol's masked set is one. ``ms.scored_rows()`` / ``ms.scored_steps()`` read the right array
-    for any masked set."""
-    med = out['median_bg'].detach().cpu().numpy().reshape(-1, PATCH_SIZE)
-    vals = med[ms.scored_rows()].ravel()
-    return vals[np.argsort(ms.scored_steps())]
+def _protocol_bg(out) -> np.ndarray:
+    """Headline BG of a SINGLE pass, ``(PRED,)`` mg/dL in step order."""
+    return out['median_bg'].detach().cpu().numpy().ravel()
 
 
 # Band is EMPIRICAL per-horizon error envelope, not the fan; ±1σ half-width = RMSE √E[(pred−true)²].
@@ -164,29 +157,26 @@ def _sigma_accumulate(model, stats, feats, cgm, horizon_patches, stride_steps, a
                       max_windows, report=None):
     """Per-horizon squared error of the headline forecast, one trajectory, into ``acc``.
 
-    Always conditioned. ``horizon_patches`` covers ``nr`` rolls of the forecast masked set; envelope
-    bins on d WITHIN each roll, never on span length. ``report`` records each window's realised d.
+    Always conditioned. ``horizon_patches`` covers ``nr`` rolls of the forecast; the envelope
+    bins on d WITHIN each roll. ``report`` counts the scored forecast windows.
     """
     H = horizon_patches * PATCH_SIZE
     nr = horizon_patches // PREDICTION_PATCHES
     n = (len(cgm) // PATCH_SIZE) * PATCH_SIZE
-    ms = PR.forecast_masked_set(MAX_CONTEXT_PATCHES)
     for ts in range(CTX, n - H + 1, stride_steps):
         if acc['count'] >= max_windows:
             return
         ctx = context_window(feats, ts, MAX_CONTEXT_PATCHES)
         if nr == 1:
             ov = _future_overrides(feats, ts, ANNOUNCE)
-            out = predict(model, ctx, normalization_stats=stats, overrides=ov,
-                          mask_spans=ms.spans)
-            bg_all = _protocol_bg(out, ms)
+            out = predict(model, ctx, normalization_stats=stats, overrides=ov)
+            bg_all = _protocol_bg(out)
         else:
             fn = _make_night_overrides_fn(feats, ts, ANNOUNCE, stats)
             out = predict_rolling(model, ctx, n_rolls=nr, normalization_stats=stats, overrides_fn=fn)
             bg_all = _bg(out)
         if report is not None:
-            for _ in range(nr):
-                report.observe(ms)
+            report.observe(nr)
         bg = bg_all[:H]
         true = cgm[ts:ts + H].astype(float)
         m = min(len(bg), len(true))
@@ -226,8 +216,6 @@ def day_curves(model, stats, seg, day_start: int, sig2=None, sig8=None) -> dict:
     # probe read-out per 2 h tile origin, PREDICTION_PATCHES pass only; NaN with the probe off
     tod: dict[str, list] = {'pred_hour': [], 'true_hour': [], 'R': [], 'bin_probs': []}
 
-    ms = PR.forecast_masked_set(MAX_CONTEXT_PATCHES)
-
     def tile(horizon_patches):
         hsteps = horizon_patches * PATCH_SIZE
         nr = horizon_patches // PREDICTION_PATCHES
@@ -240,7 +228,7 @@ def day_curves(model, stats, seg, day_start: int, sig2=None, sig8=None) -> dict:
                 # collect_tod ⇒ nr == 1, so this one forward carries both the bg and the bin logits
                 ov = _future_overrides(feats, ts, ANNOUNCE)
                 out = predict(model, ctx, normalization_stats=stats, overrides=ov,
-                              return_time=True, mask_spans=ms.spans)
+                              return_time=True)
                 tp = out.get('time_pred')
                 tod['bin_probs'].append(None if tp is None else torch.softmax(tp, -1).cpu().numpy())
                 if tp is None:
@@ -253,13 +241,12 @@ def day_curves(model, stats, seg, day_start: int, sig2=None, sig8=None) -> dict:
                 tod['R'].append(R)
             elif nr == 1:
                 ov = _future_overrides(feats, ts, ANNOUNCE)
-                out = predict(model, ctx, normalization_stats=stats, overrides=ov,
-                              mask_spans=ms.spans)
+                out = predict(model, ctx, normalization_stats=stats, overrides=ov)
             else:
                 fn = _make_night_overrides_fn(feats, ts, ANNOUNCE, stats)
                 out = predict_rolling(model, ctx, n_rolls=nr, normalization_stats=stats,
                                       overrides_fn=fn)
-            bg = _bg(out) if nr > 1 else _protocol_bg(out, ms)
+            bg = _bg(out) if nr > 1 else _protocol_bg(out)
             curve[c * hsteps:c * hsteps + len(bg)] = bg[:hsteps]
         return curve
 

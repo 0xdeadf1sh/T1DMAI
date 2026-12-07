@@ -12,52 +12,48 @@ def _offsets(q, median_idx):
     return q[..., median_idx + 1:] - m, m - q[..., :median_idx].flip(-1)
 
 
-def _g(n, has_l, has_r):
-    d = [min(j + 1, n - j) if has_l and has_r else j + 1 if has_l else n - j if has_r else 1
-         for j in range(n)]
-    root = [math.sqrt(x) for x in d]
+def _g(n):
+    root = [math.sqrt(j + 1) for j in range(n)]
     mean = sum(root) / n
     return torch.tensor([r / mean for r in root], dtype=torch.float64)
 
 
-def test_tied_offsets_are_span_mean_times_growth_times_median_scale():
+def test_tied_offsets_are_horizon_mean_times_growth_times_median_scale():
     from utils import assemble_quantiles
     from config import QUANTILE_LEVELS, N_SPREADS, BG_QUANTILE_SPREAD_MIN
 
     torch.manual_seed(3)
-    B, M, S, beta = 2, 4, 6, 0.7
-    head_raw = torch.randn(B, M, S, 1 + 2 * N_SPREADS)
-    mask_idx = torch.tensor([[10, 11, 20, 21], [5, 6, 7, 30]])
-    anchor = torch.tensor([[120.0, 120.0, 90.0, 90.0], [150.0, 150.0, 150.0, 70.0]])
-    has_l = torch.tensor([[True, True, True, True], [False, False, False, True]])
-    has_r = torch.tensor([[True, True, False, False], [True, True, True, False]])
-    q, _ = assemble_quantiles(head_raw, anchor, mask_idx, tie_beta=torch.tensor(beta),
-                              sides=(has_l, has_r))
+    B, P, S, beta = 2, 4, 6, 0.7
+    head_raw = torch.randn(B, P, S, 1 + 2 * N_SPREADS)
+    anchor = torch.tensor([120.0, 70.0])
+    q, _ = assemble_quantiles(head_raw, anchor, tie_beta=torch.tensor(beta))
     up, dn = _offsets(q, QUANTILE_LEVELS.index(0.5))
 
     spread = F.softplus(head_raw[..., 1:]) + BG_QUANTILE_SPREAD_MIN
     scale = 1.0 + beta * head_raw[..., 0].abs()
-    spans = {0: [[0, 1], [2, 3]], 1: [[0, 1, 2], [3]]}
-    for b, groups in spans.items():
-        for g in groups:
-            mean = spread[b, g].mean(dim=(0, 1))
-            grow = _g(len(g) * S, bool(has_l[b, g[0]]), bool(has_r[b, g[0]])).view(len(g), S)
-            k = (grow.float() * scale[b, g]).unsqueeze(-1)
-            assert torch.allclose(up[b, g], mean[:N_SPREADS].cumsum(-1) * k, atol=1e-5)
-            assert torch.allclose(dn[b, g], mean[N_SPREADS:].cumsum(-1) * k, atol=1e-5)
+    grow = _g(P * S).view(P, S).float()
+    for b in range(B):
+        mean = spread[b].mean(dim=(0, 1))
+        k = (grow * scale[b]).unsqueeze(-1)
+        assert torch.allclose(up[b], mean[:N_SPREADS].cumsum(-1) * k, atol=1e-5)
+        assert torch.allclose(dn[b], mean[N_SPREADS:].cumsum(-1) * k, atol=1e-5)
     assert (q.diff(dim=-1) > 0).all(), "the tied fan stays strictly ascending"
-    print("\n[DUMP] spread tie | offsets = span-mean cumsum × g × (1+β|Δm|), per span ✓")
+    print("\n[DUMP] spread tie | offsets = horizon-mean cumsum × g × (1+β|Δm|) ✓")
 
 
-def test_growth_profile_per_geometry():
-    n = 24
-    fc, bc, inf = _g(n, True, False), _g(n, False, True), _g(n, True, True)
-    assert (fc.diff() > 0).all() and (bc.diff() < 0).all(), "grows away from the read side"
-    assert torch.allclose(inf, inf.flip(0)) and inf[0] < inf[n // 2 - 1]
-    for g in (fc, bc, inf, _g(n, False, False)):
-        assert abs(float(g.mean()) - 1.0) < 1e-12, "g averages 1 over the span"
-    assert float(fc[-1] / fc[0]) == pytest.approx(math.sqrt(n))
-    print(f"\n[DUMP] growth | forecast g {float(fc[0]):.3f} → {float(fc[-1]):.3f}")
+def test_growth_profile_opens_from_the_origin():
+    from utils import _spread_growth
+
+    P, S = 4, 6
+    n = P * S
+    g = _spread_growth(P, S, torch.float64, torch.device("cpu"))
+    assert g.shape == (P, S)
+    flat = g.reshape(-1)
+    assert torch.allclose(flat, _g(n))
+    assert (flat.diff() > 0).all(), "grows away from the forecast origin"
+    assert abs(float(flat.mean()) - 1.0) < 1e-12, "g averages 1 over the horizon"
+    assert float(flat[-1] / flat[0]) == pytest.approx(math.sqrt(n))
+    print(f"\n[DUMP] growth | forecast g {float(flat[0]):.3f} → {float(flat[-1]):.3f}")
 
 
 def test_forward_grows_the_forecast_band_from_its_origin():

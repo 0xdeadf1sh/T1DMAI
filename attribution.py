@@ -1,4 +1,4 @@
-"""Read-only attribution for one masked span: attention rollout, and per-channel grad ⊙ input.
+"""Read-only attribution for one forecast: attention rollout, and per-channel grad ⊙ input.
 
 The bg_masked feat has no channel column. rollout is a heuristic (Abnar & Zuidema 2020), not
 causal. model.forward detaches the anchor, so a bare backward gets the BG row's sign wrong.
@@ -13,18 +13,19 @@ from typing import Generator, Sequence
 import numpy as np
 import torch
 
-from config import N_INPUT_FEATURES
+from config import N_INPUT_FEATURES, PREDICTION_PATCHES
+from data import BG_MASKED_FEAT
 from model import T1DMAI
 from normalization import CHANNEL_NAMES
 from utils import kovatchev_f
 
 # inference's chokepoint announces the bit and crosses the denormalize bridge; reuse, don't rebuild.
-from inference import _resolve_mask_spans, _run_forward
+from inference import _run_forward
 
 
 @dataclass
 class Attribution:
-    """What one masked span read, over the ``T`` patches of its own window.
+    """What the forecast read, over the ``T`` patches of its own window.
 
     ``channels`` is signed: positive raises the span's median risk, negative lowers it. It is 0
     on ``masked_patches`` because feat 0 is a literal 0.0 there, whatever the gradient.
@@ -109,30 +110,19 @@ _ANCHOR_RECONSTRUCT_ATOL = 1e-3
 
 
 def _anchor_term(
-    patches: torch.Tensor, out: dict, normalization_stats: dict,
-) -> tuple[np.ndarray, torch.Tensor, torch.Tensor]:
+    patches: torch.Tensor, n_ctx: int, last_bg: float, normalization_stats: dict,
+) -> tuple[torch.Tensor, torch.Tensor]:
     """The anchor as a live function of the ``(1, T, PATCH_DIM)`` ``patches`` leaf.
 
-    Returns ``(anchor_patch, live, const)`` — ``(M,)`` context patch per slot, ``(M,)`` anchor
-    rebuilt from the leaf, ``(M,)`` risk-space anchor the forward actually used.
+    Returns ``(live, const)`` — the 0-d anchor rebuilt from the leaf and the 0-d risk-space
+    anchor the forward actually used.
     """
     bg_stats = normalization_stats[CHANNEL_NAMES[0]]
-    anchor_patch = out['anchor_patch']
-    # feat 0 is bg; a patch is step-major, so the cell's column is its step's block start.
-    column = out['anchor_within'] * N_INPUT_FEATURES
-    device = patches.device
-    rows = torch.as_tensor(anchor_patch, device=device)
-    cols = torch.as_tensor(column, device=device)
-    live = patches[0, rows, cols] * float(bg_stats['std']) + float(bg_stats['mean'])
-    return anchor_patch, live, kovatchev_f(out['anchor_bg'])
-
-
-def _span_slots(
-    mask_idx: torch.Tensor, valid: torch.Tensor, span: tuple[int, int],
-) -> torch.Tensor:
-    """``(M,)`` bool: valid slot whose patch lies inside ``span`` (start_patch, length)."""
-    start, length = span
-    return valid & (mask_idx >= start) & (mask_idx < start + length)
+    # feat 0 is bg; a patch is step-major, so the last step's column is its block start.
+    column = patches.shape[-1] - N_INPUT_FEATURES
+    live = patches[0, n_ctx - 1, column] * float(bg_stats['std']) + float(bg_stats['mean'])
+    const = kovatchev_f(torch.tensor(last_bg, dtype=live.dtype, device=live.device))
+    return live, const
 
 
 def explain(
@@ -140,25 +130,29 @@ def explain(
     context: torch.Tensor,
     normalization_stats: dict[str, dict[str, float]],
     overrides: dict[int, torch.Tensor] | None = None,
-    mask_spans: Sequence[tuple[int, int]] | None = None,
     span: tuple[int, int] | None = None,
     device: torch.device | None = None,
     window_offset: int = 0,
 ) -> Attribution:
-    """Explain one masked span of one forward: where it read, and from which channels.
+    """Explain the forecast of one forward: where it read, and from which channels.
 
-    ``mask_spans=None`` is the trailing forecast span, ``span=None`` its last span; indices
-    are window coords over ``n_ctx + PREDICTION_PATCHES``; raises ``ValueError`` if empty.
+    ``span=None`` is the whole horizon ``(n_ctx, PREDICTION_PATCHES)``; a ``span`` narrows it,
+    in window coords, and raises ``ValueError`` if it leaves the horizon.
     """
     n_ctx = int(context.shape[0])
-    spans = _resolve_mask_spans(mask_spans, n_ctx)
-    # spans[-1], never a restated (n_ctx, PREDICTION_PATCHES): it may start before n_ctx.
-    target_span = (spans[-1] if span is None else (int(span[0]), int(span[1])))
+    target_span = ((n_ctx, PREDICTION_PATCHES) if span is None
+                   else (int(span[0]), int(span[1])))
+    start, length = target_span
+    if length < 1 or start < n_ctx or start + length > n_ctx + PREDICTION_PATCHES:
+        raise ValueError(
+            f"span {target_span} leaves the horizon "
+            f"[{n_ctx}, {n_ctx + PREDICTION_PATCHES}) — nothing was predicted there"
+        )
 
     with capture_attention(model) as captured:
         out = _run_forward(
             model, context, normalization_stats, overrides=overrides,
-            mask_spans=spans, device=device, grad=True,
+            device=device, grad=True,
         )
         assert all(len(calls) == 1 for calls in captured), (
             f"expected one forward per layer, captured "
@@ -169,31 +163,24 @@ def explain(
     for calls in captured:
         calls.clear()
 
-    sel = _span_slots(out['mask_idx'], out['valid'], target_span)
-    if not bool(sel.any()):
-        raise ValueError(
-            f"span {target_span} owns no head slot of the masked set {spans} — "
-            f"nothing was predicted there"
-        )
-    slot_patches = out['mask_idx'][sel].detach().cpu().numpy()
+    slot_patches = np.arange(start, start + length, dtype=np.int64)
 
     rows = torch.as_tensor(slot_patches, device=head_mean[0].device)
     where = rollout(head_mean)[rows].mean(dim=0)
     per_layer = torch.stack([layer[rows].mean(dim=0) for layer in head_mean])
 
-    # One scalar to differentiate: this span's median risk, pooled over its own slots only.
+    # One scalar to differentiate: the median risk pooled over the span's own patches.
     patches = out['patches']
-    target = out['median'][sel].mean()
-    anchor_patch, anchor_live, anchor_const = _anchor_term(
-        patches, out, normalization_stats,
+    target = out['median'][start - n_ctx:start - n_ctx + length].mean()
+    anchor_live, anchor_const = _anchor_term(
+        patches, n_ctx, out['last_bg'], normalization_stats,
     )
-    # anchor_live - anchor_const is 0 in value, carries the anchor's gradient (this span only).
+    # anchor_live - anchor_const is 0 in value and carries the anchor's gradient.
     anchor_in_graph = bool(torch.allclose(
-        anchor_live[sel].detach(), anchor_const[sel],
-        rtol=0, atol=_ANCHOR_RECONSTRUCT_ATOL,
+        anchor_live.detach(), anchor_const, rtol=0, atol=_ANCHOR_RECONSTRUCT_ATOL,
     ))
     if anchor_in_graph:
-        target = target + (anchor_live[sel] - anchor_const[sel]).mean()
+        target = target + (anchor_live - anchor_const)
     grad, = torch.autograd.grad(target, patches)
 
     channels = channel_saliency(grad[0].detach(), patches[0].detach())
@@ -208,10 +195,11 @@ def explain(
         channel_names=list(CHANNEL_NAMES),
         span=(int(target_span[0]), int(target_span[1])),
         slot_patches=slot_patches,
-        masked_patches=out['mask_idx'][out['valid']].detach().cpu().numpy(),
+        masked_patches=np.flatnonzero(
+            (patches[0, :, BG_MASKED_FEAT] > 0.5).detach().cpu().numpy()),
         n_ctx=n_ctx,
         window_offset=int(window_offset),
-        anchor_patch=int(anchor_patch[sel.cpu().numpy()][0]),
+        anchor_patch=n_ctx - 1,
         anchor_in_graph=anchor_in_graph,
     )
 

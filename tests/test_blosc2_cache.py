@@ -17,7 +17,6 @@ import torch
 import config as _cfg
 from config import (
     MAX_CONTEXT_PATCHES,
-    MAX_MASKED_PATCHES,
     MIN_CONTEXT_PATCHES,
     PATCH_DIM,
     PATCH_SIZE,
@@ -204,8 +203,7 @@ def test_cache_reads_back_via_dataset(blosc2_cache: str) -> None:
 
         assert MIN_CONTEXT_PATCHES <= n_ctx <= MAX_CONTEXT_PATCHES
         assert patches.shape == (n_ctx + PREDICTION_PATCHES, PATCH_DIM)
-        # one target row per HEAD SLOT: padded slots gather patch 0, ``valid`` discards them
-        assert targets.shape == (MAX_MASKED_PATCHES, PATCH_SIZE)
+        assert targets.shape == (PREDICTION_PATCHES, PATCH_SIZE)
         assert patches.dtype == torch.float32 and targets.dtype == torch.float32
         assert torch.isfinite(patches).all(), f"non-finite patches at {i}"
         assert torch.isfinite(targets).all(), f"non-finite targets at {i}"
@@ -264,9 +262,8 @@ def test_tail_is_never_visible_model_input(blosc2_cache: str) -> None:
         bg = s['patches'][tail, 0::N_INPUT_FEATURES]
         assert bool((bit == 1.0).all()), f"sample {i} leaves a tail patch announced-visible"
         assert bool((bg == 0.0).all()), f"sample {i} feeds tail bg to the model"
-        fd = s['bg_formula_data']
-        scored = set(np.asarray(fd['mask_idx'])[np.asarray(fd['valid'])].tolist())
-        assert set(range(n_ctx, n_ctx + PREDICTION_PATCHES)) <= scored
+        ctx_bit = s['patches'][:n_ctx, BG_MASKED_FEAT::N_INPUT_FEATURES]
+        assert bool((ctx_bit == 0.0).all()), f"sample {i} withholds a context patch"
 
 
 def test_stats_missing_a_channel_are_refused_by_the_loader(blosc2_cache: str) -> None:

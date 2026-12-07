@@ -49,19 +49,9 @@ EXCURSION_DECISION_MIN_PRECISION = 0.7
 
 _PRED_STEPS = PREDICTION_PATCHES * PATCH_SIZE
 
-# Right-edge span: d (data._mask_slots) one-sided, slot j -> d=j+1, 30/60/90/120m are d=1..4.
-from data import _mask_slots as _expand_mask_slots
-
-_FORECAST_SEQ_LEN = MAX_CONTEXT_PATCHES + PREDICTION_PATCHES
-_fc_idx, _fc_valid, _fc_d, _fc_anchor_step = _expand_mask_slots(
-    [(MAX_CONTEXT_PATCHES, PREDICTION_PATCHES)], _FORECAST_SEQ_LEN)
-FORECAST_MASK_IDX = tuple(int(i) for i in _fc_idx[_fc_valid])
-FORECAST_D_PATCHES = tuple(int(x) for x in _fc_d[_fc_valid])
-assert FORECAST_D_PATCHES == tuple(range(1, PREDICTION_PATCHES + 1)), (
-    f"right-edge forecast d {FORECAST_D_PATCHES} is not one-sided "
-    f"1..{PREDICTION_PATCHES}")
-assert int(_fc_anchor_step[_fc_valid][0]) == CTX_STEPS - 1, (
-    "forecast anchor is not the last visible step")
+# The horizon is one-sided: patch j sits at d=j+1, so 30/60/90/120 min are d=1..4.
+FORECAST_MASK_IDX = tuple(range(MAX_CONTEXT_PATCHES, MAX_CONTEXT_PATCHES + PREDICTION_PATCHES))
+FORECAST_D_PATCHES = tuple(range(1, PREDICTION_PATCHES + 1))
 
 
 def horizon_d_patches(h_min: int) -> int:

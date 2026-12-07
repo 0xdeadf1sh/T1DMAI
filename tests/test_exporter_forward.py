@@ -20,10 +20,10 @@ from utils import create_attention_mask, step_states
 T = cfg.MAX_SEQ_LEN
 C = cfg.MAX_CONTEXT_PATCHES
 P = cfg.PREDICTION_PATCHES
-M = cfg.MAX_MASKED_PATCHES
-HEAD_RAW_SHAPE = (1, M, cfg.PATCH_SIZE, 1 + 2 * cfg.N_SPREADS)
-TIME_LOGITS_SHAPE = (1, M, cfg.TIME_PROBE_N_BINS)
+HEAD_RAW_SHAPE = (1, P, cfg.PATCH_SIZE, 1 + 2 * cfg.N_SPREADS)
+TIME_LOGITS_SHAPE = (1, P, cfg.TIME_PROBE_N_BINS)
 HIDDEN_SHAPE = (1, T, cfg.D_MODEL)
+GAP = list(range(C // 2, C // 2 + 4))
 
 
 @pytest.fixture(scope="module")
@@ -48,17 +48,15 @@ def stats():
 
 @pytest.fixture(scope="module")
 def forecast(stats):
-    """The trailing-forecast window, built by the exporter's own builder so the modified
-    and stock paths cannot describe different masked sets."""
+    """The gap-free forecast window, built by the exporter's own builder so the modified
+    and stock paths cannot describe different windows."""
     return build_representative_input(stats, seq_len=T)
 
 
 @pytest.fixture(scope="module")
-def infill(stats):
-    """One infill span mid-context plus the trailing forecast: two spans, so a decoder
-    that treats the whole slot axis as one span diverges here and not on the forecast."""
-    return build_representative_input(
-        stats, seq_len=T, mask_spans=[(C // 2, 4), (C, P)])
+def gap(stats):
+    """The same window with a CGM gap flagged mid-context."""
+    return build_representative_input(stats, seq_len=T, gaps=GAP)
 
 
 @pytest.fixture(scope="module")
@@ -72,8 +70,7 @@ def test_wrapper_runs_and_emits_the_three_declared_outputs(model, forecast):
     wrapper = HeadRawForward(model).eval()
 
     with torch.no_grad():
-        head_raw, time_logits, hidden = wrapper(
-            forecast.patches, forecast.struct, forecast.slot_sel)
+        head_raw, time_logits, hidden = wrapper(forecast.patches, forecast.struct)
     print(f"[DUMP] head_raw={tuple(head_raw.shape)} time_logits={tuple(time_logits.shape)} "
           f"hidden={tuple(hidden.shape)}")
 
@@ -83,18 +80,16 @@ def test_wrapper_runs_and_emits_the_three_declared_outputs(model, forecast):
     assert all(torch.isfinite(t).all() for t in (head_raw, time_logits, hidden))
 
 
-@pytest.mark.parametrize("name", ["forecast", "infill"])
-def test_head_raw_matches_the_stock_forward_on_the_same_masked_set(
-        model, name, request):
+@pytest.mark.parametrize("name", ["forecast", "gap"])
+def test_head_raw_matches_the_stock_forward_on_the_same_window(model, name, request):
     """``exp(NEG_FILL)`` underflows to 0.0 in fp32, matching a ``-inf`` bool mask."""
     w = request.getfixturevalue(name)
     wrapper = HeadRawForward(model).eval()
 
     with torch.no_grad():
-        head_raw, _tl, _h = wrapper(w.patches, w.struct, w.slot_sel)
+        head_raw, _tl, _h = wrapper(w.patches, w.struct)
     stock = stock_head_raw(model, w)
-    n = w.n_masked
-    delta = float((head_raw[:, :n] - stock[:, :n]).abs().max())
+    delta = float((head_raw - stock).abs().max())
     print(f"[DUMP] modified(struct) vs stock(bool) head_raw ({name}) max|d| = {delta:.3e}")
 
     assert stock.shape == HEAD_RAW_SHAPE
@@ -102,24 +97,22 @@ def test_head_raw_matches_the_stock_forward_on_the_same_masked_set(
 
 
 def test_time_logits_match_the_stock_probe(model, forecast):
-    """The probe reads the same slot hidden states, not a second head."""
+    """The probe reads the same horizon hidden states, not a second head."""
     wrapper = HeadRawForward(model).eval()
 
     with torch.no_grad():
-        _hr, time_logits, _h = wrapper(
-            forecast.patches, forecast.struct, forecast.slot_sel)
+        _hr, time_logits, _h = wrapper(forecast.patches, forecast.struct)
     stock = eager_time_logits(model, forecast)
-    n = forecast.n_masked
-    delta = float((time_logits[:, :n] - stock[:, :n]).abs().max())
+    delta = float((time_logits - stock).abs().max())
     print(f"[DUMP] modified vs stock time_logits max|d| = {delta:.3e}")
 
     assert delta < 1e-6
 
 
-@pytest.mark.parametrize("name", ["forecast", "infill"])
+@pytest.mark.parametrize("name", ["forecast", "gap"])
 def test_head_file_reproduces_head_raw_from_the_graph_hidden(
         model, head_file, name, request):
-    """The adapter seam: the side file's MLP over the nodes gathered from ``hidden``, with
+    """The adapter seam: the side file's MLP over the last P + 1 rows of ``hidden``, with
     the same B-spline weights, must reproduce the graph's own ``head_raw``. Disagreement
     means the head file and the graph are different heads."""
     w = request.getfixturevalue(name)
@@ -127,36 +120,55 @@ def test_head_file_reproduces_head_raw_from_the_graph_hidden(
     wrapper = HeadRawForward(model).eval()
 
     with torch.no_grad():
-        head_raw, _tl, hidden = wrapper(w.patches, w.struct, w.slot_sel)
-    rebuilt = head_from_hidden(path, block, hidden, w)
-    n = w.n_masked
-    delta = float((rebuilt[:, :n] - head_raw[:, :n]).abs().max())
+        head_raw, _tl, hidden = wrapper(w.patches, w.struct)
+    rebuilt = head_from_hidden(path, block, hidden)
+    delta = float((rebuilt - head_raw).abs().max())
     print(f"[DUMP] head file vs graph head_raw ({name}) max|d| = {delta:.3e}")
 
     assert rebuilt.shape == HEAD_RAW_SHAPE
     assert delta < 1e-4
 
 
-def test_head_raw_reads_the_patches_slot_sel_names(model, forecast):
-    """``slot_sel`` is the whole masked-set contract. The head must be the step states of
-    exactly those patches, and a set shifted one patch left must NOT reproduce it, or the
-    parity above proves nothing."""
+def test_head_raw_reads_the_trailing_patches(model, forecast):
+    """The head must be the step states of the window's last P + 1 patches, and the same
+    nodes shifted one patch left must NOT reproduce it, or the parity above proves nothing."""
     w = forecast
     wrapper = HeadRawForward(model).eval()
 
     with torch.no_grad():
-        head_raw, _tl, hidden = wrapper(w.patches, w.struct, w.slot_sel)
-        named = model.bg_head(step_states(hidden, w.mask_idx, w.bool_mask))
-        shifted = model.bg_head(
-            step_states(hidden, (w.mask_idx - 1).clamp(min=0), w.bool_mask))
-    n = w.n_masked
-    at = float((head_raw[:, :n] - named[:, :n]).abs().max())
-    off = float((head_raw[:, :n] - shifted[:, :n]).abs().max())
-    print(f"[DUMP] named slots max|d| = {at:.3e}; shifted one patch left = {off:.3e}")
+        head_raw, _tl, hidden = wrapper(w.patches, w.struct)
+        named = model.bg_head(step_states(hidden))
+        shifted = model.bg_head(step_states(hidden[:, :-1]))
+    at = float((head_raw - named).abs().max())
+    off = float((head_raw - shifted).abs().max())
+    print(f"[DUMP] trailing nodes max|d| = {at:.3e}; shifted one patch left = {off:.3e}")
 
-    assert at < 1e-6, "head_raw is not the step states of the slots slot_sel names"
-    # An untrained head at D_MODEL=16 separates the two sets by ~5e-4, not by a wide band.
-    assert off > 1e-4, "a shifted masked set reproduces the output; the test proves nothing"
+    assert at < 1e-6, "head_raw is not the step states of the trailing patches"
+    # An untrained head separates the two sets by ~5e-4, not by a wide band.
+    assert off > 1e-4, "shifted nodes reproduce the output; the test proves nothing"
+
+
+def test_a_context_gap_is_blocked_and_flagged(model, forecast, gap):
+    """A gap patch carries the bit, no visible row attends it, the horizon still reads its
+    doses, and ``head_raw`` keeps its shape."""
+    from data import BG_MASKED_FEAT
+    bit = gap.patches[0, :, BG_MASKED_FEAT::cfg.N_INPUT_FEATURES]
+    flagged = (bit[:, 0] > 0.5).nonzero().flatten().tolist()
+    print(f"[DUMP] flagged patches = {flagged[:6]}..{flagged[-1]}")
+    assert flagged == gap.gaps + list(range(C, T))
+
+    visible_rows = [i for i in range(T) if i not in flagged]
+    assert not bool(gap.bool_mask[visible_rows][:, gap.gaps].any())
+    assert bool(gap.bool_mask[C:][:, gap.gaps].all()), "the horizon may read a gap's doses"
+
+    wrapper = HeadRawForward(model).eval()
+    with torch.no_grad():
+        with_gap, _tl, _h = wrapper(gap.patches, gap.struct)
+        without, _tl2, _h2 = wrapper(forecast.patches, forecast.struct)
+    moved = float((with_gap - without).abs().max())
+    print(f"[DUMP] gap moved head_raw by {moved:.3e}")
+    assert with_gap.shape == HEAD_RAW_SHAPE and torch.isfinite(with_gap).all()
+    assert moved > 0.0, "withholding four context patches changed nothing"
 
 
 def test_struct_mask_is_the_additive_form_of_the_stock_bool_mask():
@@ -184,13 +196,12 @@ def test_padding_never_reaches_a_prediction_token(model, stats):
     wrapper = HeadRawForward(model).eval()
 
     with torch.no_grad():
-        head_raw, time_logits, _h = wrapper(w.patches, w.struct, w.slot_sel)
+        head_raw, time_logits, _h = wrapper(w.patches, w.struct)
         perturbed = w.patches.clone()
         perturbed[:, :pad0, :] += 37.0
-        head_raw_p, time_logits_p, _hp = wrapper(perturbed, w.struct, w.slot_sel)
-    n = w.n_masked
-    d_head = float((head_raw[:, :n] - head_raw_p[:, :n]).abs().max())
-    d_time = float((time_logits[:, :n] - time_logits_p[:, :n]).abs().max())
+        head_raw_p, time_logits_p, _hp = wrapper(perturbed, w.struct)
+    d_head = float((head_raw - head_raw_p).abs().max())
+    d_time = float((time_logits - time_logits_p).abs().max())
     print(f"[DUMP] pad perturbation moved head_raw by {d_head:.3e}, time_logits by {d_time:.3e}")
 
     assert torch.isfinite(head_raw).all(), "a fully-masked row NaN'd the softmax"
@@ -203,10 +214,9 @@ def test_wrapper_is_torch_exportable(model, forecast):
     wrapper = HeadRawForward(model).eval()
 
     with torch.no_grad():
-        eager = wrapper(w.patches, w.struct, w.slot_sel)
-        exported = torch.export.export(
-            wrapper, (w.patches, w.struct, w.slot_sel), strict=False)
-    traced = exported.module()(w.patches, w.struct, w.slot_sel)
+        eager = wrapper(w.patches, w.struct)
+        exported = torch.export.export(wrapper, (w.patches, w.struct), strict=False)
+    traced = exported.module()(w.patches, w.struct)
     deltas = [float((t - e).abs().max()) for t, e in zip(traced, eager)]
     print(f"[DUMP] traced vs eager max|d| = {deltas}")
 

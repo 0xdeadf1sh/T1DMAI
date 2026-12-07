@@ -47,14 +47,10 @@ def _apply_checkpoint_dims(ckpt: dict) -> None:
     for k in (
         "min_context_patches",
         "max_context_patches",
-        "max_masked_patches",
-        "mask_right_edge_quota",
         "prediction_horizon_hours",
     ):
         if tc.get(k) is not None:
             setattr(config, k.upper(), tc[k])
-    if tc.get("mask_span_lengths") is not None:
-        config.MASK_SPAN_LENGTHS = tuple(tc["mask_span_lengths"])
     pph = 60 // (config.PATCH_SIZE * 5)
     config._PATCHES_PER_HOUR = pph
     config.PREDICTION_PATCHES = config.PREDICTION_HORIZON_HOURS * pph
@@ -77,9 +73,6 @@ def _apply_checkpoint_dims(ckpt: dict) -> None:
         "PATCH_DIM",
         "MIN_CONTEXT_PATCHES",
         "MAX_CONTEXT_PATCHES",
-        "MAX_MASKED_PATCHES",
-        "MASK_RIGHT_EDGE_QUOTA",
-        "MASK_SPAN_LENGTHS",
         "PREDICTION_HORIZON_HOURS",
         "_PATCHES_PER_HOUR",
         "PREDICTION_PATCHES",
@@ -288,9 +281,6 @@ def main() -> None:
         EMA_DECAY,
         GRADIENT_CLIP_NORM,
         LOSS_SCHEMA,
-        MASK_RIGHT_EDGE_QUOTA,
-        MASK_SPAN_LENGTHS,
-        MAX_MASKED_PATCHES,
         METRIC_BAND_TAU_HI,
         METRIC_BAND_TAU_LO,
         MSE_ALPHA,
@@ -566,10 +556,8 @@ def main() -> None:
             q_tau, median = model(
                 batch["patches"].to(device),
                 batch["attn_mask"].to(device),
-                batch["anchor_bg"].to(device),
-                batch["mask_idx"].to(device),
+                batch["last_bg"].to(device),
             )
-            # Eval span is [(n_ctx, PREDICTION_PATCHES)], so slots 0..P-1 are the forecast in order.
             B = median.shape[0]
             pred_mgdl = (
                 kovatchev_f_inv(median[:, :PREDICTION_PATCHES, :])
@@ -728,9 +716,6 @@ def main() -> None:
                 "step": step,
                 "weighting_state_dict": weighting.state_dict(),
                 "normalization_stats": stats,
-                "mask_span_lengths": list(MASK_SPAN_LENGTHS),
-                "max_masked_patches": MAX_MASKED_PATCHES,
-                "mask_right_edge_quota": MASK_RIGHT_EDGE_QUOTA,
                 "training_config": dict(
                     ckpt.get("training_config", {}) if ckpt is not None else {},
                     finetune=vars(args) | {"init_from": init_from},
@@ -782,13 +767,10 @@ def main() -> None:
             args.lr_min_ratio,
         )
 
-        valid_b = batch["valid"].to(device)
-        mask_idx_b = batch["mask_idx"].to(device)
         q_tau, median, time_pred = model(
             batch["patches"].to(device),
             batch["attn_mask"].to(device),
-            batch["anchor_bg"].to(device),
-            mask_idx_b,
+            batch["last_bg"].to(device),
             return_time=True,
         )
         loss, comps = risk_total_loss(
@@ -796,15 +778,13 @@ def main() -> None:
             median,
             batch["targets"].to(device),
             weighting,
-            valid=valid_b,
-            mask_idx=mask_idx_b,
         )
         # Without the probe's CE here, exported time_logits go stale as the trunk moves.
         loss_bw = loss
         if time_pred is not None and "slot_hour" in batch:
             tod_ce = time_of_day_bin_ce(
-                time_pred[valid_b],
-                batch["slot_hour"].to(device)[valid_b],
+                time_pred.reshape(-1, TIME_PROBE_N_BINS),
+                batch["slot_hour"].to(device).reshape(-1),
                 TIME_PROBE_N_BINS,
                 TIME_PROBE_LABEL_SMOOTH_BINS,
             )

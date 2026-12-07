@@ -1,19 +1,18 @@
 """The B-spline step decoder: the weight matrix, the node rule, and the seam statistics.
-Every masked patch's PATCH_SIZE steps are read off one uniform cubic B-spline over the
-span's node states, so a patch edge is an ordinary interior point of the curve. These
-tests pin the matrix numerically and then measure the edges against the interior."""
+Every horizon patch's PATCH_SIZE steps are read off one uniform cubic B-spline over the
+last context patch and the horizon patches, so a patch edge is an ordinary interior point
+of the curve. These tests pin the matrix numerically and measure the edges against it."""
 
 import pytest
 import torch
 
-from config import (D_MODEL, MAX_MASKED_PATCHES, PATCH_SIZE, PREDICTION_PATCHES,
-                    QUANTILE_LEVELS)
-from tests.forward_inputs import masked_set_inputs
+from config import D_MODEL, PATCH_SIZE, PREDICTION_PATCHES, QUANTILE_LEVELS
+from tests.forward_inputs import right_edge_inputs
 
 S = PATCH_SIZE
-L = 4              # three interior patch edges, the seam statistics' subject
+L = PREDICTION_PATCHES
 N_CTX = 40
-ROWS = 24          # rows per span kind: the seam ratios are batch means, not per-row
+ROWS = 24          # the seam ratios are batch means, not per-row
 
 # Row (i-1)*S+j = step j of patch i. L=4 left-only: j=0,i=1 at u=1-2.5/6, o=-1 clamps onto node0.
 PIN_LEFT_END = (0.4376929012345679, 0.5292245370370370, 0.0330825617283950, 0.0, 0.0)
@@ -21,14 +20,6 @@ PIN_LEFT_END = (0.4376929012345679, 0.5292245370370370, 0.0330825617283950, 0.0,
 PIN_RIGHT_END = (0.0, 0.0, 0.0330825617283950, 0.5292245370370370, 0.4376929012345679)
 
 _SEAM_STEP = [p * S + S - 1 for p in range(L - 1)]
-
-
-def _span_batch(seed: int):
-    """One batch of ROWS forecast rows, ROWS backcast rows and ROWS infill rows, each a
-    single span of L patches."""
-    T = N_CTX + PREDICTION_PATCHES
-    spans = ([[(T - L, L)]] * ROWS + [[(0, L)]] * ROWS + [[(N_CTX // 2, L)]] * ROWS)
-    return masked_set_inputs(spans, N_CTX, M=MAX_MASKED_PATCHES, seed=seed)
 
 
 def _seam_ratios(curve: torch.Tensor) -> "tuple[float, float]":
@@ -68,8 +59,8 @@ def scaled_model():
 
 
 @pytest.fixture(scope="module")
-def spans_batch():
-    return _span_batch(0)
+def forecast_batch():
+    return right_edge_inputs(ROWS, n_ctx=N_CTX, seed=0)
 
 
 def test_bspline_step_weights_shape_and_rows_sum_to_one():
@@ -87,6 +78,7 @@ def test_bspline_step_weights_shape_and_rows_sum_to_one():
           f"(1, 2, {L}, 8) x both ends ✓")
 
 
+@pytest.mark.skipif(L != 4, reason="the pinned rows are the L=4 matrix")
 def test_bspline_step_weights_end_nodes_absorb_the_clamped_weight():
     """The pinned rows: an end node carries its own weight plus the clamped neighbour's."""
     from utils import bspline_step_weights
@@ -100,83 +92,89 @@ def test_bspline_step_weights_end_nodes_absorb_the_clamped_weight():
     assert torch.allclose(right, torch.tensor(PIN_RIGHT_END), atol=1e-6)
 
 
-def test_a_pad_row_is_never_a_node():
-    """A span opening at the first real patch has no left node, so the pad state beside it
-    cannot enter — poison it and the step states are unchanged, bit for bit."""
-    from utils import (bspline_step_weights, create_attention_mask_from_visible,
-                       step_states)
+def test_forecast_step_weights_are_the_left_noded_spline():
+    """(P*S, P+1): column 0 is the last context patch, and its weight dies along the horizon."""
+    from utils import bspline_step_weights, forecast_step_weights
 
-    T, pad0 = 16, 3
-    first = pad0
-    is_pad = torch.zeros(1, T, dtype=torch.bool)
-    is_pad[0, :pad0] = True
-    visible = torch.ones(1, T, dtype=torch.bool)
-    visible[0, first:first + L] = False
-    attn = create_attention_mask_from_visible(visible, is_pad)
+    W = forecast_step_weights()
+    assert W.shape == (L * S, L + 1)
+    assert torch.equal(W, bspline_step_weights(L, True, False))
+    assert torch.allclose(W.sum(1), torch.ones(L * S), atol=1e-6)
+    assert (W >= 0).all()
+    assert float(W[0, 0]) > 0.0 and float(W[-1, 0]) == 0.0
+    assert (W[:, 0].diff() <= 0).all(), "the context node's weight never grows with the horizon"
+
+
+def test_step_states_read_the_last_context_patch_and_the_horizon_only():
+    """Nodes are x[:, T-P-1:]; anything left of them, pad or context, cannot enter."""
+    from utils import forecast_step_weights, step_states
+
+    T = 16
     torch.manual_seed(4)
-    x = torch.randn(1, T, D_MODEL)
-    mask_idx = torch.arange(first, first + L).view(1, L)
+    x = torch.randn(2, T, D_MODEL)
+    h = step_states(x)
+    assert h.shape == (2, L, S, D_MODEL)
 
-    h = step_states(x, mask_idx, attn)
     poisoned = x.clone()
-    poisoned[0, :pad0] = 1e6
-    h_pois = step_states(poisoned, mask_idx, attn)
-    print(f"\n[DUMP] pad node | max|h| = {float(h.abs().max()):.3f}, "
+    poisoned[:, :T - L - 1] = 1e6
+    h_pois = step_states(poisoned)
+    print(f"\n[DUMP] nodes | max|h| = {float(h.abs().max()):.3f}, "
           f"poisoned max|h| = {float(h_pois.abs().max()):.3f}")
-
-    assert torch.isfinite(h_pois).all(), "a pad state reached the spline"
     assert torch.equal(h, h_pois)
 
-    # the nodes are the L masked patches plus the visible right neighbour, and nothing left
-    W = bspline_step_weights(L, False, True)
-    assert torch.allclose(
-        h[0].reshape(L * S, D_MODEL), W @ x[0, first:first + L + 1], atol=1e-5)
+    W = forecast_step_weights()
+    assert torch.allclose(h[0].reshape(L * S, D_MODEL), W @ x[0, T - L - 1:], atol=1e-5)
+
+    # An explicit weight matrix replaces the spline; a wrong shape is refused.
+    eye_like = torch.zeros(L * S, L + 1)
+    eye_like[:, 0] = 1.0
+    h_ctx = step_states(x, eye_like)
+    assert torch.allclose(h_ctx, x[:, T - L - 1].view(2, 1, 1, D_MODEL).expand_as(h_ctx))
+    with pytest.raises(AssertionError):
+        step_states(x, torch.zeros(L * S, L))
 
 
-def test_seam_step_and_slope_change_track_the_interior(scaled_model, spans_batch):
-    """Across the three patch edges the mean |median step| and mean |slope change| sit
-    within [0.5, 2.0]x their interior means, on all three span kinds."""
-    patches, attn, anchor_bg, mask_idx, _valid = spans_batch
+def test_seam_step_and_slope_change_track_the_interior(scaled_model, forecast_batch):
+    """Across the patch edges the mean |median step| and mean |slope change| sit within
+    [0.5, 2.0]x their interior means."""
+    patches, attn, anchor_bg = forecast_batch
     with torch.no_grad():
-        _q, median = scaled_model(patches, attn, anchor_bg, mask_idx)
+        _q, median = scaled_model(patches, attn, anchor_bg)
 
-    for k, kind in enumerate(('forecast', 'backcast', 'infill')):
-        block = median[k * ROWS:(k + 1) * ROWS, :L].reshape(ROWS, L * S)
-        r_step, r_curv = _seam_ratios(block)
-        print(f"[DUMP] seam/interior ({kind:8s}) | step {r_step:.3f} slope change {r_curv:.3f}")
-        assert 0.5 <= r_step <= 2.0, f"{kind}: seam/interior step ratio {r_step:.3f}"
-        assert 0.5 <= r_curv <= 2.0, f"{kind}: seam/interior slope-change ratio {r_curv:.3f}"
+    r_step, r_curv = _seam_ratios(median.reshape(ROWS, L * S))
+    print(f"\n[DUMP] seam/interior | step {r_step:.3f} slope change {r_curv:.3f}")
+    assert 0.5 <= r_step <= 2.0, f"seam/interior step ratio {r_step:.3f}"
+    assert 0.5 <= r_curv <= 2.0, f"seam/interior slope-change ratio {r_curv:.3f}"
 
 
-def test_a_per_patch_constant_decode_fails_that_band(scaled_model, spans_batch):
+def test_a_per_patch_constant_decode_fails_that_band(scaled_model, forecast_batch):
     """The band is not vacuous: hold one state flat across each patch's steps — the
     superseded per-patch decode — and every step change lands on the patch edges."""
-    from utils import assemble_quantiles, span_sides
+    from utils import assemble_quantiles
 
-    patches, attn, anchor_bg, mask_idx, _valid = spans_batch
+    patches, attn, anchor_bg = forecast_batch
     cap: dict[str, torch.Tensor] = {}
     handle = scaled_model.final_norm.register_forward_hook(
         lambda _m, _i, out: cap.__setitem__('x', out))
     try:
         with torch.no_grad():
-            scaled_model(patches, attn, anchor_bg, mask_idx)
+            scaled_model(patches, attn, anchor_bg)
     finally:
         handle.remove()
 
-    B, M = mask_idx.shape
-    node = cap['x'].gather(1, mask_idx.unsqueeze(-1).expand(B, M, D_MODEL))
+    node = cap['x'][:, -L:]
+    B = node.shape[0]
     with torch.no_grad():
-        head_raw = scaled_model.bg_head(node.unsqueeze(2).expand(B, M, S, D_MODEL))
+        head_raw = scaled_model.bg_head(node.unsqueeze(2).expand(B, L, S, D_MODEL))
         _q, median = assemble_quantiles(
-            head_raw, anchor_bg, mask_idx, tie_beta=scaled_model.spread_tie_beta,
-            sides=span_sides(mask_idx, attn))
-    r_step, r_curv = _seam_ratios(median[:ROWS, :L].reshape(ROWS, L * S))
+            head_raw, anchor_bg, tie_beta=scaled_model.spread_tie_beta)
+    r_step, r_curv = _seam_ratios(median.reshape(ROWS, L * S))
     print(f"\n[DUMP] per-patch-constant control | step {r_step:.3g} slope change {r_curv:.3g}")
 
     assert r_step > 2.0 and r_curv > 2.0
 
 
-def test_init_median_is_the_anchor_at_every_slot():
+def test_init_median_is_the_anchor_at_every_step():
     """At BG_HEAD_INIT_SCALE the head's output is near zero, so the median sits on
     f(anchor_bg) — the forecast starts at persistence."""
     from model import T1DMAI
@@ -184,19 +182,19 @@ def test_init_median_is_the_anchor_at_every_slot():
 
     torch.manual_seed(0)
     m = T1DMAI().eval()
-    patches, attn, anchor_bg, mask_idx, _valid = _span_batch(1)
+    patches, attn, anchor_bg = right_edge_inputs(ROWS, n_ctx=N_CTX, seed=1)
     with torch.no_grad():
-        _q, median = m(patches, attn, anchor_bg, mask_idx)
-    dev = float((median - kovatchev_f(anchor_bg).unsqueeze(-1)).abs().max())
-    print(f"\n[DUMP] init | max|median - f(anchor_bg)| over every slot = {dev:.4f}")
+        _q, median = m(patches, attn, anchor_bg)
+    dev = float((median - kovatchev_f(anchor_bg).view(-1, 1, 1)).abs().max())
+    print(f"\n[DUMP] init | max|median - f(anchor_bg)| over every step = {dev:.4f}")
 
     assert dev < 0.05
 
 
-def test_median_is_the_middle_quantile_and_the_fan_ascends(scaled_model, spans_batch):
-    patches, attn, anchor_bg, mask_idx, _valid = spans_batch
+def test_median_is_the_middle_quantile_and_the_fan_ascends(scaled_model, forecast_batch):
+    patches, attn, anchor_bg = forecast_batch
     with torch.no_grad():
-        q_tau, median = scaled_model(patches, attn, anchor_bg, mask_idx)
+        q_tau, median = scaled_model(patches, attn, anchor_bg)
     k = QUANTILE_LEVELS.index(0.5)
     diffs = q_tau[..., 1:] - q_tau[..., :-1]
     print(f"\n[DUMP] fan | median == q_tau[..., {k}], min adjacent gap "

@@ -1,16 +1,13 @@
-"""The two fixed evaluation protocols and the d axis every masked-BG figure is reported on.
+"""The fixed forecast protocol and the d axis every horizon figure is reported on.
 
-forecast: right-edge PREDICTION_PATCHES span, existing columns, scored vs persistence.
-infill: sampled interior spans, infill_*@d columns, scored vs linear interpolation only.
-d = patches to nearest visible evidence either side (data._mask_slots); never pool over d."""
+forecast: the trailing PREDICTION_PATCHES, scored vs persistence.
+d = patches from the last observed patch, 1..PREDICTION_PATCHES; never pool over d."""
 from __future__ import annotations
 
-import math
 import os
 import sys
-from collections import Counter
 from dataclasses import dataclass, field
-from typing import Iterable, Sequence
+from typing import Iterable
 
 import numpy as np
 
@@ -21,15 +18,11 @@ if _ROOT not in sys.path:
 
 from config import (                                     # noqa: E402
     PATCH_SIZE, PREDICTION_PATCHES, MAX_CONTEXT_PATCHES, MIN_CONTEXT_PATCHES,
-    MASK_MAX_SPANS, MASK_RIGHT_EDGE_QUOTA, MASK_SPAN_LENGTHS, MAX_MASKED_PATCHES,
     _PATCHES_PER_HOUR,
-    QUANTILE_LEVELS,
 )
-# slot layout, d rule, anchor rule: one definition, in data.py, shared with the training builder
-from data import sample_mask_spans, _mask_slots          # noqa: E402
 
 GRID_MIN = 5                                  # minutes
-SPAN_STEPS = PREDICTION_PATCHES * PATCH_SIZE  # steps in one right-edge forecast span
+SPAN_STEPS = PREDICTION_PATCHES * PATCH_SIZE  # steps in one forecast horizon
 
 
 # Selection thresholds, UNSET: no reference pretrain to measure a level against; fails closed.
@@ -53,7 +46,7 @@ class Protocol:
     name: str
     prefix: str                # column-name prefix ('' keeps the historical names)
     baseline: str              # the ONLY baseline this protocol may be scored against
-    sided: str                 # 'one-sided' | 'two-sided'
+    sided: str
 
     def __str__(self) -> str:                       # pragma: no cover - display only
         return self.name
@@ -61,338 +54,39 @@ class Protocol:
 
 FORECAST = Protocol(
     name='forecast', prefix='', baseline='persistence', sided='one-sided')
-INFILL = Protocol(
-    name='infill', prefix='infill_', baseline='interpolation', sided='two-sided')
-PROTOCOLS = (FORECAST, INFILL)
-
-# Trailing forecast span costs PREDICTION_PATCHES, rides unscored (else one-sided in infill).
-INFILL_BUDGET_PATCHES = MAX_MASKED_PATCHES - PREDICTION_PATCHES
-assert INFILL_BUDGET_PATCHES >= min(MASK_SPAN_LENGTHS), (
-    f"the head's {MAX_MASKED_PATCHES} slots leave {INFILL_BUDGET_PATCHES} for "
-    f"interior spans after the mandatory {PREDICTION_PATCHES}-patch forecast "
-    f"tail — too few for the shortest span in MASK_SPAN_LENGTHS"
-)
+PROTOCOLS = (FORECAST,)
 
 
-def reachable_d(protocol: Protocol) -> tuple[int, ...]:
-    """The ``d`` bins a protocol can populate. forecast: one-sided, d = 1..PREDICTION_PATCHES.
-    infill: two-sided, caps at ceil(L/2) per span length in MASK_SPAN_LENGTHS within the budget."""
-    if protocol is FORECAST:
-        return tuple(range(1, PREDICTION_PATCHES + 1))
-    if protocol is INFILL:
-        usable = [L for L in MASK_SPAN_LENGTHS if L <= INFILL_BUDGET_PATCHES]
-        return tuple(range(1, max((L + 1) // 2 for L in usable) + 1))
-    raise ValueError(f"unknown protocol {protocol!r}")
+def reachable_d(protocol: Protocol = FORECAST) -> tuple[int, ...]:
+    """The ``d`` bins the forecast populates: d = 1..PREDICTION_PATCHES, one patch each."""
+    if protocol is not FORECAST:
+        raise ValueError(f"unknown protocol {protocol!r}")
+    return tuple(range(1, PREDICTION_PATCHES + 1))
 
 
 def column(protocol: Protocol, base: str, d: int | None = None) -> str:
-    """Column name for ``base`` under ``protocol``. forecast keeps the existing name, no d suffix
-    (horizons already are the d bins). infill requires a d — without one the column pools over d."""
-    if protocol is FORECAST:
-        if d is not None:
-            raise ValueError(
-                f"the forecast protocol carries the existing column names and "
-                f"takes no d suffix: its reported horizons already ARE the d "
-                f"bins (metrics.core.run_eval.horizon_d_patches). Asked for "
-                f"'{base}' at d={d}."
-            )
-        assert not base.startswith(INFILL.prefix), (
-            f"'{base}' is already in the infill namespace; the forecast "
-            f"protocol must not claim a name from it"
-        )
-        return base
-    if protocol is INFILL:
-        if d is None:
-            raise ValueError(
-                f"infill column '{base}' must name its d. A pooled masked-BG "
-                f"scalar improves for free — the sampler concentrates supervision "
-                f"at small d (SAMPLER_REFERENCE) — so it must never become a "
-                f"comparable figure or a selection metric."
-            )
-        allowed = reachable_d(INFILL)
-        if int(d) not in allowed:
-            raise ValueError(
-                f"d={d} is unreachable under the infill protocol; interior "
-                f"spans of MASK_SPAN_LENGTHS={MASK_SPAN_LENGTHS} within the "
-                f"{INFILL_BUDGET_PATCHES}-patch budget cover d in {allowed}"
-            )
-        return f"{INFILL.prefix}{base}@d{int(d)}"
-    raise ValueError(f"unknown protocol {protocol!r}")
-
-
-@dataclass(frozen=True)
-class MaskedSet:
-    """One protocol's masked set over an ``n_ctx + PREDICTION_PATCHES`` window. ``scored`` is the
-    subset of ``spans`` this protocol scores (infill's mandatory trailing span rides unscored)."""
-    protocol: Protocol
-    n_ctx: int
-    spans: tuple[tuple[int, int], ...]
-    scored: tuple[tuple[int, int], ...]
-    mask_idx: np.ndarray
-    valid: np.ndarray
-    d: np.ndarray
-    anchor_step: np.ndarray
-    scored_slot: np.ndarray
-
-    @property
-    def seq_len(self) -> int:
-        return self.n_ctx + PREDICTION_PATCHES
-
-    def scored_d(self) -> np.ndarray:
-        """``d`` of every scored slot, in slot order."""
-        return self.d[self.scored_slot]
-
-    def scored_patches(self) -> np.ndarray:
-        """Window-relative PATCH index of every scored slot, in slot order."""
-        return self.mask_idx[self.scored_slot]
-
-    def scored_rows(self) -> np.ndarray:
-        """Row indices of the scored slots in ``inference.predict``'s output (one row per valid
-        slot, padded dropped) — maps a scored slot to its row without assuming a trailing zone."""
-        row_of_slot = np.cumsum(self.valid) - 1
-        return row_of_slot[self.scored_slot]
-
-    def scored_steps(self) -> np.ndarray:
-        """Window-relative STEP index of every scored element, row-major, length ``n_scored *
-        PATCH_SIZE``, aligned element-for-element with ``median_bg`` at ``scored_rows()``."""
-        base = self.scored_patches()[:, None] * PATCH_SIZE
-        return (base + np.arange(PATCH_SIZE)[None, :]).ravel()
-
-    def scored_step_d(self) -> np.ndarray:
-        """``d`` of every scored element, row-major — the per-step d axis."""
-        return np.repeat(self.scored_d(), PATCH_SIZE)
-
-
-def _expand(protocol: Protocol, n_ctx: int,
-            spans: Sequence[tuple[int, int]],
-            scored: Sequence[tuple[int, int]]) -> MaskedSet:
-    seq_len = n_ctx + PREDICTION_PATCHES
-    spans_t = tuple((int(s), int(L)) for s, L in spans)
-    scored_t = tuple((int(s), int(L)) for s, L in scored)
-    mask_idx, valid, d, anchor_step = _mask_slots(list(spans_t), seq_len)
-    scored_patches = {p for s, L in scored_t for p in range(s, s + L)}
-    scored_slot = np.array(
-        [bool(v) and int(i) in scored_patches for i, v in zip(mask_idx, valid)],
-        dtype=bool)
-    assert int(scored_slot.sum()) == sum(L for _s, L in scored_t), (
-        f"{int(scored_slot.sum())} scored slots for scored spans {scored_t}")
-    return MaskedSet(protocol=protocol, n_ctx=int(n_ctx), spans=spans_t,
-                     scored=scored_t, mask_idx=mask_idx, valid=valid, d=d,
-                     anchor_step=anchor_step, scored_slot=scored_slot)
-
-
-def forecast_masked_set(n_ctx: int) -> MaskedSet:
-    """The FORECAST protocol at ``n_ctx``: one right-edge span, whole context visible; one masked
-    patch lands at each of d = 1..PREDICTION_PATCHES, so every window fills every bin once."""
-    spans = [(int(n_ctx), PREDICTION_PATCHES)]
-    ms = _expand(FORECAST, n_ctx, spans, spans)
-    assert tuple(int(x) for x in ms.scored_d()) == reachable_d(FORECAST), (
-        f"forecast d {ms.scored_d().tolist()} is not one-sided "
-        f"1..{PREDICTION_PATCHES} — the right-edge span lost its geometry")
-    return ms
-
-
-def infill_masked_set(n_ctx: int, rng: np.random.Generator) -> MaskedSet:
-    """The INFILL protocol at ``n_ctx``: sampled interior spans, plus the mandatory trailing tail.
-    Reuses ``data.sample_mask_spans`` over ``[1, n_ctx - 1)`` shifted by one patch so patch 0 and
-    ``n_ctx - 1`` stay visible (no backcast, no abutting the forecast tail). An over-budget draw is
-    rejected whole, which reweights toward fewer spans than the training sampler — expected."""
-    interior_len = int(n_ctx) - 2
-    need = MAX_MASKED_PATCHES + MASK_MAX_SPANS - 1
-    if interior_len < need:
+    """Column name for ``base``: the forecast keeps the existing name and takes no d suffix,
+    since its reported horizons already are the d bins."""
+    if protocol is not FORECAST:
+        raise ValueError(f"unknown protocol {protocol!r}")
+    if d is not None:
         raise ValueError(
-            f"n_ctx={n_ctx} leaves an interior of {interior_len} patches, too "
-            f"short to hold {MASK_MAX_SPANS} spans totalling "
-            f"{MAX_MASKED_PATCHES} with separators (needs {need})"
+            f"the forecast protocol carries the existing column names and "
+            f"takes no d suffix: its reported horizons already ARE the d "
+            f"bins (metrics.core.run_eval.horizon_d_patches). Asked for "
+            f"'{base}' at d={d}."
         )
-    while True:
-        drawn = sample_mask_spans(interior_len, rng)
-        if sum(L for _s, L in drawn) <= INFILL_BUDGET_PATCHES:
-            break
-    interior = [(int(s) + 1, int(L)) for s, L in drawn]
-    spans = interior + [(int(n_ctx), PREDICTION_PATCHES)]
-    ms = _expand(INFILL, n_ctx, spans, interior)
-    allowed = reachable_d(INFILL)
-    assert all(int(x) in allowed for x in ms.scored_d()), (
-        f"infill d {ms.scored_d().tolist()} left the reachable set {allowed} — "
-        f"an interior span touched an edge")
-    return ms
+    return base
+
+
+def horizon_d() -> np.ndarray:
+    """``(PREDICTION_PATCHES,)`` int64 — the ``d`` of each horizon patch, in patch order."""
+    return np.arange(1, PREDICTION_PATCHES + 1, dtype=np.int64)
 
 
 def persistence_baseline(anchor_bg: float, n_steps: int) -> np.ndarray:
     """FORECAST's baseline: the last observed reading held flat."""
     return np.full(int(n_steps), float(anchor_bg), dtype=np.float64)
-
-
-def interpolation_baseline(left_bg: float, right_bg: float,
-                           n_steps: int) -> np.ndarray:
-    """INFILL's baseline: linear interpolation between the bracketing visible BGs.
-
-    ``left_bg`` is the left neighbour's last step, ``right_bg`` the right neighbour's first, so the
-    ``n_steps`` withheld steps sit on ``n_steps + 1`` equal intervals.
-    """
-    n = int(n_steps)
-    t = np.arange(1, n + 1, dtype=np.float64) / (n + 1)
-    return float(left_bg) + (float(right_bg) - float(left_bg)) * t
-
-
-def baseline_for(masked_set: MaskedSet, cgm: np.ndarray,
-                 window_start: int) -> np.ndarray:
-    """The protocol's own baseline over its scored steps -> ``(n_scored * PATCH_SIZE,)``, mg/dL,
-    aligned with ``masked_set.scored_steps()``; ``window_start`` is the trajectory's patch 0."""
-    cgm = np.asarray(cgm, dtype=np.float64)
-    out: list[np.ndarray] = []
-    for start, L in masked_set.scored:
-        a = window_start + start * PATCH_SIZE
-        b = a + L * PATCH_SIZE
-        if masked_set.protocol is FORECAST:
-            out.append(persistence_baseline(cgm[a - 1], b - a))
-        elif masked_set.protocol is INFILL:
-            out.append(interpolation_baseline(cgm[a - 1], cgm[b], b - a))
-        else:                                          # pragma: no cover
-            raise ValueError(f"unknown protocol {masked_set.protocol!r}")
-    return np.concatenate(out) if out else np.zeros(0, dtype=np.float64)
-
-
-# Enumeration of the sampler (d_balance.d_distribution) — a departing histogram means it moved.
-SAMPLER_REFERENCE = {
-    'max_context_patches': 336,
-    'min_context_patches': 168,
-    'prediction_patches': 4,
-    'mask_max_spans': 3,
-    'mask_span_lengths': (1, 2, 3, 4, 5, 6, 7, 8),
-    'max_masked_patches': 12,
-    'mask_right_edge_quota': 0.50,
-    'share_pct': {1: 43.230, 2: 27.775, 3: 15.628, 4: 13.367},
-    'patches_per_sample': {1: 3.2003, 2: 2.0561, 3: 1.1570, 4: 0.9895},
-    'mean_masked': 7.4029,
-}
-
-
-def sampler_reference_applies() -> tuple[bool, str]:
-    """Whether ``SAMPLER_REFERENCE`` still describes the live sampler (a knob change would else
-    read as a departure)."""
-    live = {
-        'max_context_patches': MAX_CONTEXT_PATCHES,
-        'min_context_patches': MIN_CONTEXT_PATCHES,
-        'prediction_patches': PREDICTION_PATCHES,
-        'mask_max_spans': MASK_MAX_SPANS,
-        'mask_span_lengths': tuple(MASK_SPAN_LENGTHS),
-        'max_masked_patches': MAX_MASKED_PATCHES,
-        'mask_right_edge_quota': MASK_RIGHT_EDGE_QUOTA,
-    }
-    diffs = [f"{k}: live {v} vs reference {SAMPLER_REFERENCE[k]}"
-             for k, v in live.items() if v != SAMPLER_REFERENCE[k]]
-    if diffs:
-        return False, "; ".join(diffs)
-    return True, "knobs match the enumerated reference"
-
-
-class DHistogram:
-    """Per-``d`` accumulator: shares, patches per sample, mean masked. Counts are kept per sample,
-    so every reported standard error is empirical, not assumed."""
-
-    def __init__(self, label: str):
-        self.label = label
-        self.n_samples = 0
-        self._sum: Counter = Counter()
-        self._sumsq: Counter = Counter()
-
-    def add(self, d_values: Iterable[int]) -> None:
-        """Record one sample's scored ``d`` values."""
-        self.n_samples += 1
-        per = Counter(int(x) for x in np.asarray(list(d_values)).ravel())
-        for d, c in per.items():
-            self._sum[d] += c
-            self._sumsq[d] += c * c
-
-    def add_masked_set(self, masked_set: MaskedSet) -> None:
-        self.add(masked_set.scored_d())
-
-    @property
-    def bins(self) -> tuple[int, ...]:
-        return tuple(sorted(self._sum))
-
-    @property
-    def total_masked(self) -> int:
-        return int(sum(self._sum.values()))
-
-    def mean_masked(self) -> float:
-        """Mean scored masked patches per sample."""
-        return self.total_masked / self.n_samples if self.n_samples else float('nan')
-
-    def patches_per_sample(self) -> dict[int, float]:
-        n = max(self.n_samples, 1)
-        return {d: self._sum[d] / n for d in self.bins}
-
-    def patches_per_sample_sem(self) -> dict[int, float]:
-        """Standard error of each per-``d`` mean, from the per-sample counts."""
-        n = self.n_samples
-        out: dict[int, float] = {}
-        for d in self.bins:
-            if n < 2:
-                out[d] = float('nan')
-                continue
-            mean = self._sum[d] / n
-            var = max(self._sumsq[d] / n - mean * mean, 0.0)
-            out[d] = math.sqrt(var / n)
-        return out
-
-    def share_pct(self) -> dict[int, float]:
-        tot = max(self.total_masked, 1)
-        return {d: 100.0 * self._sum[d] / tot for d in self.bins}
-
-    def format(self) -> str:
-        pps = self.patches_per_sample()
-        sem = self.patches_per_sample_sem()
-        shr = self.share_pct()
-        lines = [f"  d histogram [{self.label}] over {self.n_samples} samples "
-                 f"({self.total_masked} scored patches, mean masked "
-                 f"{self.mean_masked():.4f})",
-                 "    d   share%    patches/sample  (sem)"]
-        for d in self.bins:
-            lines.append(f"    {d:<3} {shr[d]:7.3f}   {pps[d]:14.4f}  "
-                         f"(±{sem[d]:.4f})")
-        return "\n".join(lines)
-
-    def compare_to_sampler_reference(self) -> str:
-        """Realised figures against ``SAMPLER_REFERENCE``, in units of the run's own sem — no
-        pass/fail level; sem units separate a sampler change from sampling noise."""
-        ok, why = sampler_reference_applies()
-        if not ok:
-            return ("  sampler reference does NOT apply — " + why +
-                    "\n    (the pinned figures enumerate a different sampler; "
-                    "re-enumerate before comparing)")
-        pps = self.patches_per_sample()
-        sem = self.patches_per_sample_sem()
-        ref = SAMPLER_REFERENCE['patches_per_sample']
-        lines = ["  vs SAMPLER_REFERENCE (exact enumeration at "
-                 f"MAX_CONTEXT_PATCHES={SAMPLER_REFERENCE['max_context_patches']})",
-                 "    d   realised   reference   delta      sem-units"]
-        for d in sorted(ref):
-            got, exp, s = pps.get(d, 0.0), ref[d], sem.get(d, float('nan'))
-            z = (got - exp) / s if s and math.isfinite(s) and s > 0 else float('nan')
-            lines.append(f"    {d:<3} {got:9.4f}  {exp:9.4f}  {got - exp:+9.4f}  "
-                         f"{z:+9.2f}")
-        exp_mean = SAMPLER_REFERENCE['mean_masked']
-        got_mean = self.mean_masked()
-        lines.append(f"    mean masked realised {got_mean:.4f} vs reference "
-                     f"{exp_mean:.4f} (delta {got_mean - exp_mean:+.4f})")
-        return "\n".join(lines)
-
-
-def sampler_d_histogram(n_draws: int = 20000, seed: int = 0) -> DHistogram:
-    """Draw from the training sampler and bin on ``d`` — the sampler audit, comparable directly
-    with ``SAMPLER_REFERENCE``. Every masked patch counts: this is the sampler, not a protocol."""
-    rng = np.random.default_rng(seed)
-    hist = DHistogram(f"training sampler, {n_draws} draws, seed {seed}")
-    for _ in range(int(n_draws)):
-        n_ctx = int(rng.integers(MIN_CONTEXT_PATCHES, MAX_CONTEXT_PATCHES + 1))
-        seq_len = n_ctx + PREDICTION_PATCHES
-        spans = sample_mask_spans(seq_len, rng)
-        _idx, valid, d, _anchor = _mask_slots(spans, seq_len)
-        hist.add(d[valid])
-    return hist
 
 
 # Eligibility is PINNED to 24h, not MAX_CONTEXT_PATCHES — else a wider context re-selects the cohort
@@ -491,23 +185,15 @@ def context_note(n_ctx: int) -> str:
 
 @dataclass
 class RunReport:
-    """Everything an evaluation must print: n_ctx, the d histogram, the census.
-
-    Reported for EVERY run.  The ``d`` histogram is per protocol and never
-    pooled across them; the census is per cohort.
-    """
+    """Everything an evaluation must print: n_ctx, the forecast window count, the census."""
     label: str
     n_ctx: int
-    _hists: dict[str, DHistogram] = field(default_factory=dict)
+    n_windows: int = 0
     _census: list[CohortCensus] = field(default_factory=list)
 
-    def observe(self, masked_set: MaskedSet) -> MaskedSet:
-        """Record one window's scored ``d`` values under its protocol."""
-        name = masked_set.protocol.name
-        if name not in self._hists:
-            self._hists[name] = DHistogram(f"{self.label} · {name} protocol")
-        self._hists[name].add_masked_set(masked_set)
-        return masked_set
+    def observe(self, n: int = 1) -> None:
+        """Record ``n`` scored forecast windows; each fills every d bin exactly once."""
+        self.n_windows += int(n)
 
     def census(self, cohort: str, segment_steps: Iterable[int],
                stride_patches: int = 8) -> CohortCensus:
@@ -519,181 +205,19 @@ class RunReport:
         lines = [f"=== PROTOCOL REPORT · {self.label} ===", context_note(self.n_ctx)]
         for c in self._census:
             lines.append(c.format())
-        for name in sorted(self._hists):
-            lines.append(self._hists[name].format())
-        if not self._hists:
-            lines.append("  (no masked sets observed)")
-        else:
-            # Fixed by the protocol, not SAMPLER_REFERENCE-comparable — only sampler_d_histogram is.
-            lines.append("  (protocol histograms are fixed by the protocol and are "
-                         "NOT comparable to SAMPLER_REFERENCE; the training "
-                         "sampler's own audit is protocols.sampler_d_histogram)")
+        lines.append(f"  forecast windows scored: {self.n_windows} "
+                     f"(one patch at each d in {reachable_d()})")
         return "\n".join(lines)
 
     def emit(self) -> None:
         print(self.format(), flush=True)
 
 
-class InfillScores:
-    """The point-error side of the ``infill_*`` columns, per ``d``; interpolation is the only
-    baseline, no pooled scalar reachable. Fan side is ``metrics.scoring``'s; this class only
-    collects fan/truth/d for it. Alarm lead time is a FORECAST figure, does not apply here."""
-
-    def __init__(self):
-        self._n: Counter = Counter()
-        self._se: Counter = Counter()
-        self._ae: Counter = Counter()
-        self._base_se: Counter = Counter()
-        self._base_ae: Counter = Counter()
-        self._q: list[np.ndarray] = []
-        self._true: list[np.ndarray] = []
-        self._d: list[np.ndarray] = []
-        self._group: list[np.ndarray] = []
-        self._n_groups = 0
-
-    def add(self, d_patches: np.ndarray, pred: np.ndarray, true: np.ndarray,
-            baseline: np.ndarray, bands: np.ndarray | None = None) -> None:
-        """Record one window's scored patches. ``d_patches`` ``(P,)``; ``pred``/``true``/
-        ``baseline`` ``(P, PATCH_SIZE)`` mg/dL; ``bands`` optional ``(P, PATCH_SIZE, K)``."""
-        d_patches = np.asarray(d_patches, dtype=np.int64)
-        pred = np.asarray(pred, dtype=np.float64).reshape(len(d_patches), PATCH_SIZE)
-        true = np.asarray(true, dtype=np.float64).reshape(len(d_patches), PATCH_SIZE)
-        base = np.asarray(baseline, dtype=np.float64).reshape(len(d_patches), PATCH_SIZE)
-        err, berr = pred - true, base - true
-        for d in np.unique(d_patches):
-            m = d_patches == d
-            d = int(d)
-            self._n[d] += int(m.sum()) * PATCH_SIZE
-            self._se[d] += float(np.sum(err[m] ** 2))
-            self._ae[d] += float(np.sum(np.abs(err[m])))
-            self._base_se[d] += float(np.sum(berr[m] ** 2))
-            self._base_ae[d] += float(np.sum(np.abs(berr[m])))
-        if bands is not None:
-            self._q.append(np.asarray(bands, dtype=np.float64))
-            self._true.append(true)
-            self._d.append(d_patches)
-            self._group.append(np.full(len(d_patches), self._n_groups, dtype=np.int64))
-        self._n_groups += 1
-
-    def fan(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """``(q, true, d, group)`` over every scored patch, in ``scoring.score_fan``'s shapes;
-        ``group`` is the window index. Empty arrays when no fan was collected."""
-        if not self._q:
-            return (np.zeros((0, PATCH_SIZE, len(QUANTILE_LEVELS))),
-                    np.zeros((0, PATCH_SIZE)), np.zeros(0, dtype=np.int64),
-                    np.zeros(0, dtype=np.int64))
-        return (np.concatenate(self._q), np.concatenate(self._true),
-                np.concatenate(self._d), np.concatenate(self._group))
-
-    def columns(self) -> dict[str, float]:
-        """The ``infill_*`` point-error columns, every one named with its ``d``."""
-        out: dict[str, float] = {}
-        for d in sorted(self._n):
-            n = self._n[d]
-            if n == 0:
-                continue
-            rmse = math.sqrt(self._se[d] / n)
-            base_rmse = math.sqrt(self._base_se[d] / n)
-            out[column(INFILL, 'n', d)] = float(n)
-            out[column(INFILL, 'rmse', d)] = rmse
-            out[column(INFILL, 'mae', d)] = self._ae[d] / n
-            out[column(INFILL, 'interp_rmse', d)] = base_rmse
-            out[column(INFILL, 'interp_mae', d)] = self._base_ae[d] / n
-            out[column(INFILL, 'skill_interp', d)] = (
-                1.0 - rmse / base_rmse if base_rmse > 0 else float('nan'))
-        return out
-
-    def format(self) -> str:
-        cols = self.columns()
-        if not cols:
-            return "  infill: no scored patches"
-        lines = ["  infill_* columns (scored against LINEAR INTERPOLATION only; "
-                 "fan figures come from metrics.scoring over .fan())"]
-        for k in sorted(cols):
-            lines.append(f"    {k:<28} {cols[k]:12.4f}")
-        return "\n".join(lines)
-
-
-def score_infill_trajectory(model, stats, feats: np.ndarray, cgm: np.ndarray,
-                            scores: InfillScores, rng: np.random.Generator,
-                            n_ctx: int = MAX_CONTEXT_PATCHES,
-                            stride_patches: int = 8,
-                            max_windows: int | None = None,
-                            announce: tuple[int, ...] = (0, 1, 2),
-                            report: RunReport | None = None,
-                            device=None) -> int:
-    """Run the INFILL protocol over one trajectory into ``scores`` -> windows scored. Each window
-    scores only its interior spans (the mandatory trailing span rides unscored); baseline is
-    linear interpolation, never persistence."""
-    from inference import predict                          # local: keeps torch off import
-    from metrics.core.features import context_window
-    from metrics.core.calibrate import _future_overrides
-    from config import CHANNEL_TO_FEAT
-
-    # short of CHANNEL_TO_FEAT leaves a slot at normalize(0), scoring a regime training never saw.
-    assert tuple(announce) == tuple(CHANNEL_TO_FEAT), (
-        f"announced set {tuple(announce)} != announceable set "
-        f"{tuple(CHANNEL_TO_FEAT)}")
-
-    cgm = np.asarray(cgm, dtype=np.float64)
-    footprint = (int(n_ctx) + PREDICTION_PATCHES) * PATCH_SIZE
-    n = usable_steps(len(cgm))
-    stride = int(stride_patches) * PATCH_SIZE
-    scored = 0
-    for pred_start in range(int(n_ctx) * PATCH_SIZE, n - SPAN_STEPS + 1, stride):
-        if max_windows is not None and scored >= max_windows:
-            break
-        window_start = pred_start - int(n_ctx) * PATCH_SIZE
-        if window_start + footprint > n:
-            break
-        ms = infill_masked_set(int(n_ctx), rng)
-        ctx = context_window(feats, pred_start, int(n_ctx))
-        out = predict(model, ctx, normalization_stats=stats, device=device,
-                      overrides=_future_overrides(feats, pred_start, announce),
-                      mask_spans=ms.spans)
-        rows = ms.scored_rows()
-        pred = out['median_bg'].detach().cpu().numpy().reshape(-1, PATCH_SIZE)[rows]
-        true = cgm[window_start + ms.scored_steps()]
-        base = baseline_for(ms, cgm, window_start)
-        bands = (out['bands'].detach().cpu().numpy()[rows]        # (P, S, K) mg/dL
-                 if 'bands' in out else None)
-        scores.add(ms.scored_d(), pred, true, base, bands)
-        if report is not None:
-            report.observe(ms)
-        scored += 1
-    return scored
-
-
 def main() -> None:
-    """Self-report: the sampler audit and both protocols' realised d histograms."""
-    import argparse
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--draws', type=int, default=20000)
-    ap.add_argument('--seed', type=int, default=0)
-    ap.add_argument('--n-ctx', type=int, default=MAX_CONTEXT_PATCHES)
-    args = ap.parse_args()
-
-    print("=== SAMPLER AUDIT (training placement, uniform) ===")
-    hist = sampler_d_histogram(args.draws, args.seed)
-    print(hist.format())
-    print(hist.compare_to_sampler_reference())
-
-    print("\n=== FIXED PROTOCOLS ===")
-    print(f"  forecast: reachable d {reachable_d(FORECAST)}, baseline "
-          f"{FORECAST.baseline}, columns = the existing names")
-    print(f"  infill:   reachable d {reachable_d(INFILL)}, baseline "
-          f"{INFILL.baseline}, columns = {INFILL.prefix}* per d "
-          f"(interior budget {INFILL_BUDGET_PATCHES} patches)")
-
-    rep = RunReport(label=f"protocols self-report (n_ctx={args.n_ctx})",
-                    n_ctx=args.n_ctx)
-    rng = np.random.default_rng(args.seed)
-    for _ in range(args.draws):
-        rep.observe(forecast_masked_set(args.n_ctx))
-        rep.observe(infill_masked_set(args.n_ctx, rng))
-    print()
-    rep.emit()
-    print("\n  thresholds:", "UNSET" if not THRESHOLDS else THRESHOLDS)
+    """Self-report: the forecast protocol's d axis and the thresholds."""
+    print(f"  forecast: reachable d {reachable_d()}, baseline {FORECAST.baseline}, "
+          f"columns = the existing names")
+    print("  thresholds:", "UNSET" if not THRESHOLDS else THRESHOLDS)
 
 
 if __name__ == '__main__':

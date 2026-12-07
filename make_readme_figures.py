@@ -208,7 +208,7 @@ def draw_architecture(t: Theme, path: Path) -> None:
     _down(ax, t, 0.5, gy, 0.372)
 
     _box(ax, t, 0.290, 0.322, 0.420, 0.042, "Final RMSNorm",
-         "gathered by mask_idx — masked patches only, from here on",
+         "the last PREDICTION_PATCHES patches only, from here on",
          accent=t.NAVY, sub_size=8.0, mono_sub=False)
     _arrow(ax, t, (0.5, 0.320), (0.5, 0.310))
     ax.plot([0.235, 0.765], [0.310, 0.310], color=t.muted, lw=1.2, zorder=1)
@@ -225,7 +225,7 @@ def draw_architecture(t: Theme, path: Path) -> None:
     _down(ax, t, 0.2325, 0.228, 0.196)
 
     _box(ax, t, L, 0.130, 0.640, 0.064, "Quantile assembly",
-         "per-slot anchor f(anchor_bg), one-sided and left-preferring "
+         "anchor f(last observed bg) "
          " +  per-step median delta off the B-spline step states\n"
          " +  softplus cumsum  →  7 ascending quantiles  "
          "τ = .05 .10 .25 .50 .75 .90 .95",
@@ -249,7 +249,7 @@ def draw_architecture(t: Theme, path: Path) -> None:
     _box(ax, t, L, 0.036, cw, 0.056, "Validation · metrics",
          "fresh simulator patients", accent=t.slate, sub_size=8.2, mono_sub=False)
     _box(ax, t, 0.5 - cw / 2, 0.036, cw, 0.056, "Interactive GUI",
-         "what-if plans · free-form masking", accent=t.slate, sub_size=8.2, mono_sub=False)
+         "what-if plans · rolling forecast", accent=t.slate, sub_size=8.2, mono_sub=False)
     _box(ax, t, R - cw, 0.036, cw, 0.056, "Exporters",
          ".pte / .tflite + descriptor", accent=t.slate, sub_size=8.2, mono_sub=False)
     ax.text(R - cw / 2, 0.028, "loaded on device by T1DMDROID", ha="center", va="top",
@@ -263,7 +263,7 @@ def draw_architecture(t: Theme, path: Path) -> None:
 def _mask_inset(ax, t: Theme, x: float, y: float, s: float) -> None:
     """A 2x2 schematic of the attention mask.
 
-    Axes are VISIBLE/MASKED, not context/prediction: a span may be forecast, backcast or infill.
+    Axes are VISIBLE/MASKED: the masked set is the horizon plus any CGM gap in the context.
     """
     half = s / 2
     allow, block = t.fill(t.NAVY), t.paper
@@ -284,10 +284,8 @@ def _mask_inset(ax, t: Theme, x: float, y: float, s: float) -> None:
             fontsize=8.6, weight="bold", color=t.ink, zorder=4)
     ax.text(x + half, y - 0.012,
             "evidence never reads a prediction\n"
-            f"up to {config.MASK_MAX_SPANS} masked spans of "
-            f"{config.MASK_SPAN_LENGTHS[0]}–{config.MASK_SPAN_LENGTHS[-1]} patches, "
-            "never abutting,\nplaced anywhere in the window: forecast at the\n"
-            "last patch, backcast at patch 0, infill between",
+            "masked: the forecast horizon, and any\n"
+            "context patch with a CGM gap",
             ha="center", va="top", fontsize=7.2, color=t.muted, style="italic",
             zorder=4, linespacing=1.35)
 
@@ -420,14 +418,9 @@ CROP_HOURS = 24.0          # the slice each panel shows out of the whole window
 
 
 def _anchor_step(span_start: int, span_len: int, patch_size: int) -> tuple[int, bool]:
-    """The window step this span's fan is anchored on, and which end it joins.
-
-    One-sided and LEFT-PREFERRING: left neighbour's last step, or right neighbour's
-    first only when the span opens the window.
-    """
-    if span_start == 0:
-        return (span_start + span_len) * patch_size, False      # join on the right
-    return span_start * patch_size - 1, True                    # join on the left
+    """The window step the fan is anchored on (the last observed step), joined on the left."""
+    del span_len
+    return span_start * patch_size - 1, True
 
 
 def draw_masked_bg(t: Theme, path: Path, checkpoint: str, seed: int) -> None:
@@ -446,9 +439,6 @@ def draw_masked_bg(t: Theme, path: Path, checkpoint: str, seed: int) -> None:
     seq_len = n_ctx + P
     crop_patches = int(CROP_HOURS * pph)
 
-    # trailing forecast masked in every case, so a backcast/infill span gets the rest of the slots
-    span_len = cfg.MAX_MASKED_PATCHES - P
-
     # 10 h of slack, so the patch-aligned start below never runs off a short trajectory
     feats, bg, carb, ins, _hour = _sim_window(
         seed, stats, hours=(ctx_steps + pred_steps) * 5.0 / 60.0 + 10.0)
@@ -457,47 +447,35 @@ def draw_masked_bg(t: Theme, path: Path, checkpoint: str, seed: int) -> None:
     context = torch.from_numpy(ctx_np.copy())
     origin = start + ctx_steps
 
-    # The whole announceable set, in all three passes, so the trailing masked zone conditions alike.
     ANNOUNCE = tuple(cfg.CHANNEL_TO_FEAT)                  # the dose channels, (0, 1)
     ov = {ch: torch.from_numpy(
               feats[origin:origin + pred_steps, cfg.CHANNEL_TO_FEAT[ch]]
               .reshape(-1, S).copy())
           for ch in ANNOUNCE}
 
-    infill_start = ((n_ctx // 2) // pph) * pph              # on an hour boundary
     CASES = (
-        ("backcast", "the span opens the window",
-         [(0, span_len), (n_ctx, P)], 0, span_len),
-        ("infill", "the span sits between visible patches",
-         [(infill_start, span_len), (n_ctx, P)], infill_start, span_len),
-        ("forecast", "the span ends at the last patch",
-         None, n_ctx, P),
+        ("forecast", "the horizon follows the last observed patch", None, n_ctx, P),
     )
 
-    def run(spans):
+    def run(_spans):
         return predict(model, context, normalization_stats=stats, device=device,
-                       overrides=ov, mask_spans=spans)
+                       overrides=ov)
 
-    def span_fan(res, span_start: int, length: int):
-        """The drawn span's own rows, in patch order: (bands, median) in mg/dL."""
-        idx = res["mask_idx"].cpu().numpy()
-        sel = np.flatnonzero((idx >= span_start) & (idx < span_start + length))
-        sel = sel[np.argsort(idx[sel])]
-        assert len(sel) == length, f"{len(sel)} rows for a {length}-patch span"
-        bands = res["bands"].cpu().numpy()[sel].reshape(-1, cfg.N_QUANTILES)
-        med = res["median_bg"].cpu().numpy().reshape(len(idx), S)[sel].reshape(-1)
+    def span_fan(res, _span_start: int, _length: int):
+        """The horizon in step order: (bands, median) in mg/dL."""
+        bands = res["bands"].cpu().numpy().reshape(-1, cfg.N_QUANTILES)
+        med = res["median_bg"].cpu().numpy().reshape(-1)
         return bands, med
 
     _style(t)
-    fig = plt.figure(figsize=(11.5, 13.0), facecolor=t.paper)
-    gs = fig.add_gridspec(8, 1,
-                          height_ratios=[0.95, 0.72, 2.05, 0.72, 2.05, 0.72, 2.05, 0.50],
-                          hspace=0.0, left=0.085, right=0.985, top=0.930, bottom=0.098)
+    fig = plt.figure(figsize=(11.5, 6.6), facecolor=t.paper)
+    gs = fig.add_gridspec(4, 1,
+                          height_ratios=[0.95, 0.72, 2.05, 0.50],
+                          hspace=0.0, left=0.085, right=0.985, top=0.870, bottom=0.180)
     loc_ax = fig.add_subplot(gs[0])
-    for r in (1, 3, 5):
-        fig.add_subplot(gs[r]).axis("off")
-    crop_axes = [fig.add_subplot(gs[r]) for r in (2, 4, 6)]
-    plan_ax = fig.add_subplot(gs[7])
+    fig.add_subplot(gs[1]).axis("off")
+    crop_axes = [fig.add_subplot(gs[2])]
+    plan_ax = fig.add_subplot(gs[3])
 
     hours = lambda w: w * 5.0 / 60.0            # window step index -> hours
     window_bg = bg[start:start + ctx_steps + pred_steps]
@@ -613,13 +591,13 @@ def draw_masked_bg(t: Theme, path: Path, checkpoint: str, seed: int) -> None:
     loc_ax.text(1.0, 1.22, "bands: τ .05–.95 · .10–.90 · .25–.75",
                 transform=loc_ax.transAxes, ha="right", va="bottom",
                 fontsize=8.8, color=t.muted)
-    fig.text(0.5, 0.050,
-             "One objective, three placements of the masked span. Each panel is a "
-             f"separate forward pass over the same {n_ctx}-patch window above,\n"
-             f"cropped to the {CROP_HOURS:.0f} h around its span. The plan strip carries "
+    fig.text(0.5, 0.095,
+             f"One forward pass over the {n_ctx}-patch window above, "
+             f"cropped to the {CROP_HOURS:.0f} h around the horizon.\n"
+             "The plan strip carries "
              "carbohydrate appearance (filled) and insulin action (solid),\n"
              "each normalised to its own peak; the model "
-             f"reads them at masked patches too.  ·  T1DMSIM patient, seed {seed}.",
+             f"reads them over the horizon too.  ·  T1DMSIM patient, seed {seed}.",
              ha="center", va="top", fontsize=9.0, color=t.slate, linespacing=1.7)
 
     fig.savefig(path, facecolor=t.paper)

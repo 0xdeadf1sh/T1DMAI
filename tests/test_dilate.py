@@ -26,9 +26,9 @@ def test_softdtw_gradcheck():
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="Triton sweep is CUDA-only")
 def test_softdtw_triton_matches_reference():
-    """H sweeps the dispatched buckets (L * PATCH_SIZE) plus both diagonal-walk
+    """H sweeps patch multiples up to twice the dispatched horizon plus both diagonal-walk
     boundaries: H = 1, and an H whose next power of two overshoots the diagonal."""
-    from config import DILATE_GAMMA, MASK_SPAN_LENGTHS, PATCH_SIZE
+    from config import DILATE_GAMMA, PATCH_SIZE, PREDICTION_PATCHES
 
     assert dilate._HAVE_TRITON, "triton missing: the CUDA fp32 path is untested"
     torch.manual_seed(0)
@@ -37,7 +37,8 @@ def test_softdtw_triton_matches_reference():
     empty = SoftDTWBatch.apply(torch.rand(0, 6, 6, device="cuda"), DILATE_GAMMA)
     assert empty.shape == (0,)
 
-    horizons = sorted({1, 2, 5} | {L * PATCH_SIZE for L in MASK_SPAN_LENGTHS})
+    horizons = sorted({1, 2, 5}
+                      | {L * PATCH_SIZE for L in range(1, 2 * PREDICTION_PATCHES + 1)})
     worst_val = worst_grad = 0.0
     for H in horizons:
         for B in (1, 7, 64):

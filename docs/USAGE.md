@@ -23,14 +23,14 @@ on-device in [T1DMDROID](https://github.com/0xdeadf1sh/T1DMDROID).
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../screenshots/forecast-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="../screenshots/forecast.png">
-  <img alt="Backcast, infill and forecast spans with their quantile bands" src="../screenshots/forecast.png">
+  <img alt="A forecast over the two-hour horizon with its quantile bands" src="../screenshots/forecast.png">
 </picture>
 
 
 ## Table of contents
 
 - [Architecture](#architecture)
-- [Masked-BG objective](#masked-bg-objective)
+- [Forecast objective](#forecast-objective)
 - [Risk space](#risk-space)
 - [Inputs and outputs](#inputs-and-outputs)
 - [Training](#training)
@@ -63,27 +63,27 @@ on-device in [T1DMDROID](https://github.com/0xdeadf1sh/T1DMDROID).
 Six consecutive 5-minute samples become one 30-minute token. A pre-norm
 transformer stack attends over those tokens with rotary position embeddings and
 QK-normalisation. Every token is visible or
-masked. Visible tokens attend among themselves and are blocked from reading a
-masked one, so no prediction feeds the evidence; a masked token reads everything
-real. The mask reaches attention as a boolean, per sample, and is not a function
-of position.
+masked: the horizon's tokens are masked, and so is a context token whose glucose
+was not measured. Visible tokens attend among themselves and are blocked from
+reading a masked one, so no prediction feeds the evidence; a masked token reads
+everything real. The mask reaches attention as a boolean, per sample, built from
+the bit each masked patch carries.
 
-Two heads read the masked tokens, gathered by index into a fixed set of slots.
-The glucose head runs per 5-minute step rather than per patch. A masked span's
-tokens, plus the visible token on each side of it where the mask lets the span
-read one, are the control points of a uniform cubic B-spline; each step's input is
-that spline read at the step's own position, and one shared MLP maps it to a
-median offset from the patch's anchor and to six spreads. The input path is twice
-differentiable across a patch seam, so a seam is not a place the forecast can
-break. At initialisation the forecast is a flat persistence line. Spreads pass
-through a softplus and a floor, then accumulate, so the seven quantiles are
-strictly ordered by construction.
+Two heads read the horizon's tokens, the last four of the window. The glucose
+head runs per 5-minute step rather than per patch. The last context token and
+the four horizon tokens are the control points of a uniform cubic B-spline; each
+step's input is that spline read at the step's own position, and one shared MLP
+maps it to a median offset from the anchor and to six spreads. The input path is
+twice differentiable across a patch seam, so a seam is not a place the forecast
+can break. At initialisation the forecast is a flat persistence line. Spreads
+pass through a softplus and a floor, then accumulate, so the seven quantiles are
+strictly ordered by construction, and the band widens with the square root of the
+distance from the forecast origin.
 
-Every masked patch is anchored on the nearest visible reading — the last step to
-its left, or the first step to its right when the span opens the window — and
-every patch of one span shares that anchor.
+The whole horizon is anchored on one reading: the last observed glucose, the
+final step of the last context patch.
 
-The second head is a time-of-day probe: it classifies each masked patch into one
+The second head is a time-of-day probe: it classifies each horizon patch into one
 of twelve two-hour bins. There is no clock input, so it has to infer the hour
 from the trajectory alone. It never touches the forecast, but its gradient does
 reach the shared trunk, which pushes the same representations the glucose head
@@ -95,40 +95,24 @@ is whatever the 84–168 hour context window implies.
 Every dimension lives in `config.py`, and `resize_model.py` rewrites it.
 
 
-## Masked-BG objective
+## Forecast objective
 
-A window is a run of patches, each visible or masked. A masked patch withholds
-its glucose and announces that it did, through a bit the model reads; the
-carbohydrate and insulin channels keep their announced values
-there as everywhere else. The head emits a quantile fan for every masked patch,
-and all of them are decoded in one pass.
+A window is a context of 84–168 hours followed by a two-hour horizon, the
+window's last `PREDICTION_PATCHES` patches. A horizon patch withholds its glucose
+and announces that it did, through a bit the model reads; the carbohydrate and
+insulin channels keep their announced values there as everywhere else. The head
+emits a quantile fan for every horizon patch, and all of them are decoded in one
+pass. The model has no other task.
 
-Where the span sits is the whole difference between the three cases:
+On a simulator-cache sample the horizon is the row's behaviour-off counterfactual
+tail, so its doses and its glucose come from the same arm.
 
-| Case | Masked span |
-| --- | --- |
-| forecast | ends at the last patch |
-| backcast | starts at the first patch |
-| infill | anywhere between visible patches |
+The same bit marks a context patch whose glucose was not measured — a sensor gap
+in a real-data window. A gap patch withholds its glucose, keeps its logged doses,
+is hidden from the visible patches by the attention mask, and is not predicted.
+The last context patch is never a gap, because the anchor is read off it.
 
-They are three cases of one objective, not three modes.
-
-Training re-samples the spans per window: between one and `MASK_MAX_SPANS` of
-them, each of a length drawn from `MASK_SPAN_LENGTHS`, placed over the window
-with at least one visible patch between neighbours and a cap on the total masked.
-Placement is uniform except for one thing: on `MASK_RIGHT_EDGE_QUOTA` of windows
-the last span is pinned flush against the final patch, so the forecast case is
-drawn deliberately rather than left to fall out of uniform placement at about 3 %
-of windows. The length law is the same in both branches. There is no curriculum
-and no annealing — `data.sample_mask_spans` is the sampler, and `config.py` holds
-its constants.
-
-A sample off the simulator cache does not draw that branch: its trailing
-`PREDICTION_PATCHES` are always masked, because they are the row's behaviour-off
-counterfactual tail. The quota governs the other callers — the real-data windows
-and the scoring protocols.
-
-The contract this implements — the masked set, the attention rule, the anchor,
+The contract this implements — the horizon, the attention rule, the anchor,
 the decode — is specified once for the whole suite in
 [T1DMCOMMON/SPEC/inference.md](https://github.com/0xdeadf1sh/T1DMCOMMON/blob/main/SPEC/inference.md);
 [docs/INFERENCE.md](INFERENCE.md) maps it onto this repository.
@@ -176,7 +160,8 @@ and the insulin is the dose they injected — not what the site delivered.
 rare meal and bolus spikes are compressed into the bulk of the distribution.
 
 The fourth feature is a bit rather than a signal: it is written into every step
-column of a masked patch to say that the glucose slot there is blank. It carries
+column of a patch whose glucose is withheld — every horizon patch, and a context
+patch with no measurement — to say that the glucose slot there is blank. It carries
 no normalization statistics, so there are three normalized channels behind four
 input features. A patch is `PATCH_DIM = PATCH_SIZE × N_INPUT_FEATURES` values,
 laid out step-major.
@@ -185,7 +170,7 @@ Insulin sensitivity and hepatic glucose output are simulator latents. A real CGM
 cannot supply them, so they are deliberately withheld: the model only ever sees
 what deployment will give it. There are no time-of-day features either.
 
-At a masked patch the glucose slot is blanked — it is what the model predicts —
+At a horizon patch the glucose slot is blanked — it is what the model predicts —
 while the carbohydrate and insulin slots carry the meals and doses as their
 absorption and action curves, per step, in the units
 above. The model is therefore *always* conditioned on a declared plan, which is
@@ -213,8 +198,8 @@ carries its own. The channel list is `T1DMSIM/simulator.EVENT_CHANNELS`.
 checkpoint is stamped with its layout and accepts only that one.
 
 The output is `(q_tau, median)` in risk space: a seven-level quantile fan at
-every 5-minute step of every masked patch, each anchored on its own span's
-nearest visible reading. The levels and their ascending order belong to
+every 5-minute step of the horizon, anchored on the last observed reading. The
+levels and their ascending order belong to
 [T1DMCOMMON/SPEC/invariants.md](https://github.com/0xdeadf1sh/T1DMCOMMON/blob/main/SPEC/invariants.md)
 §6, which fixes them for the whole suite because
 every consumer indexes the fan positionally. Inference inverts it to mg/dL.
@@ -224,15 +209,16 @@ every consumer indexes the fan positionally. Inference inverts it to mg/dL.
 
 Batches are simulated on the fly, or drawn from a pre-generated cache. Every
 window ends at its row's boundary, where the counterfactual tail begins; the
-context length is re-rolled per sample between 84 and 168 hours, and the masked
-spans are drawn per sample. Day and night are learned by one model without a
+context length is re-rolled per sample between 84 and 168 hours, and the horizon
+is the two hours that follow. Day and night are learned by one model without a
 band restriction, because each row starts at a random hour, so the boundaries
 spread over the clock.
 
 `config.BLIND`, or `--blind` on `train.py` and `finetune.py`, selects the blind
-masked-channel policy: a masked patch withholds its carbohydrate and insulin as
-well as its glucose, at each channel's no-dose value. Validation withholds them
-on the same patches and skips the counterfactual probe. The checkpoint records
+masked-channel policy: a horizon patch withholds its carbohydrate and insulin as
+well as its glucose, at each channel's no-dose value; a context gap patch keeps
+its logged doses. Validation withholds them on the same patches and skips the
+counterfactual probe. The checkpoint records
 `masked_channel_policy`; a resume or fine-tune across policies is refused.
 
 The loss has four terms, all in risk space:
@@ -247,11 +233,11 @@ The loss has four terms, all in risk space:
 - **MSE** on the median, in risk space, sharing DILATE's slot as
   `(1 − MSE_ALPHA)·DILATE + MSE_ALPHA·MSE`. `MSE_ALPHA` in `config.py`:
   0 is DILATE only, 1 is MSE only.
-- **Curvature** on the median — its mean squared second difference per span,
-  weighted by `CURVATURE_LAMBDA` in `config.py`. Soft-DTW is warping-invariant,
+- **Curvature** on the median — its mean squared second difference over the
+  horizon, weighted by `CURVATURE_LAMBDA` in `config.py`. Soft-DTW is warping-invariant,
   so it will buy per-step texture the physiology does not have; this term prices
   it, against the simulator's own noise-free roughness. It is added outside the
-  fusion below, so that weight is the whole trade. At the default 0 it is inert.
+  fusion below, so that weight is the whole trade. At 0 it is inert.
 
 Pinball and the DILATE/MSE slot are fused by learned Kendall-Gal homoscedastic
 uncertainty weights: two log-variance scalars, trained alongside the model, so the trade-off is learned
@@ -288,14 +274,13 @@ glycemic region, hypo and hyper detection off the band edges both pooled and per
 30-minute bucket, the nocturnal pair, time-in-range error, a counterfactual
 dose-response probe and the clock probe in full. The
 [proper scoring rules](#scoring-rules-and-protocols), the hypo alarm operating
-curve, the infill columns and the nocturnal duplicates of the
-all-sample metrics are in the CSV and not on the page.
+curve and the nocturnal duplicates of the all-sample metrics are in the CSV and
+not on the page.
 
-Each validation batch runs three forwards. The selection loss is read off the
-sample's own masked set, so the checkpoint is chosen on the validation value of
-the training objective. The other two are the
-[fixed protocols](#scoring-rules-and-protocols) — the horizon-keyed clinical
-numbers come from the forecast one, the `infill_*` columns from the other.
+Each validation batch runs one forward. The training objective is the forecast,
+so the selection loss and the horizon-keyed clinical numbers are read off the
+same pass, and the checkpoint is chosen on the validation value of the training
+objective.
 
 From a cache, the forecast figures are also broken down by the tail arm each
 window's horizon came from and by the size of that arm's boundary dose, with the
@@ -321,17 +306,8 @@ exceeds `U` redraws its arm uniformly over the other three. `bolus_carbs` is not
 capped, and the validation and calibration slabs never are, so a capped and an
 uncapped run are scored on the same windows.
 
-### The mask sampler
-
-`config.py` holds the sampler's constants: the span lengths it draws from
-(`MASK_SPAN_LENGTHS`), the head's slot count and cap on masked patches
-(`MAX_MASKED_PATCHES`), and the share of windows whose last span is pinned flush
-against the final patch (`MASK_RIGHT_EDGE_QUOTA`).
-
-They are bound at import, so they are fixed for a whole run. Every checkpoint
-stamps them, but nothing reads that stamp back: no parameter shape depends on the
-sampler, so a checkpoint drawn under a different one loads without complaint. The
-stamp is a record, not a guard.
+A checkpoint is stamped `arch_version` (`risk-v6`); a resume and the exporter
+refuse one stamped otherwise.
 
 
 ## Inference modes
@@ -344,12 +320,12 @@ non-PyTorch runtime implements against.
 
 **Single pass.** Given 84–168 hours of context, forecast the next two hours as
 seven quantiles per 5-minute step. Upcoming carbohydrate and insulin
-can be announced to condition the forecast. `mask_spans` moves the masked
-patches elsewhere — a backcast or an infill — through the same call; the future
-patches stay masked whatever else is, since no glucose was ever observed there.
+can be announced to condition the forecast. A context patch flagged as withheld
+passes through as a CGM gap; the last context patch must be measured, since the
+anchor is read off it.
 
 **What-if.** The same forward pass with a different declared plan written into
-the masked patches' plan channels — "what happens if I eat 40 g at six". A
+the horizon patches' plan channels — "what happens if I eat 40 g at six". A
 baseline forecast with no doses is just another call.
 
 **Rolling.** For horizons past one window, the median forecast is fed back as
@@ -367,7 +343,8 @@ it.
 
 `resize_model.py` instantiates a capacity and prints its exact trainable
 parameter count at `PATCH_DIM = PATCH_SIZE × N_INPUT_FEATURES = 24`, computed
-from the architecture rather than targeted; the model carries no buffers.
+from the architecture rather than targeted; the model's two buffers,
+`spread_tie_beta` and `spread_growth`, are scalars outside that count.
 
 Accuracy, wall-clock and peak-memory figures are not listed: none has been
 measured against this architecture, and this repository publishes no checkpoint
@@ -391,31 +368,24 @@ not point accuracy. Every record names the basis it was measured on.
 
 `metrics/scoring.py` scores the fan itself, in mg/dL: CRPS, the Winkler interval
 score, coverage reported beside the sharpness that bought it, joint coverage over
-a whole span as distinct from per-step marginal coverage, and an alarm operating
-curve carrying detection rate, false alarms per day and the median lead time in
-minutes together.
+the whole horizon as distinct from per-step marginal coverage, and an alarm
+operating curve carrying detection rate, false alarms per day and the median lead
+time in minutes together.
 
-Everything is binned on `d`, the distance in patches from a masked patch to the
-nearest visible reading on either side — never on span length, which mixes
-one-sided and two-sided cases of equal difficulty. Each rule also reports a
-pooled figure, which is an average over a mask distribution rather than over a
-difficulty and is labelled as not comparable between protocols.
+Everything is binned on `d`, the horizon patch number: `d = 1..4` is 30 / 60 /
+90 / 120 minutes ahead. Each rule also reports a pooled figure, which averages
+over horizons rather than over a difficulty and is labelled as not comparable.
 
-`metrics/protocols.py` fixes the only two mask placements a run may be compared
-on:
+`metrics/protocols.py` fixes the one protocol a run is compared on:
 
-| Protocol | Masked | Baseline |
+| Protocol | Withheld | Baseline |
 | --- | --- | --- |
-| forecast | the trailing span | persistence |
-| infill | sampled interior spans | linear interpolation between the bracketing readings |
+| forecast | the trailing `PREDICTION_PATCHES` patches | persistence |
 
-Infill is never scored against persistence: persistence is a forecasting
-baseline, and against a two-sided task it is not a baseline at all. Infill
-columns carry their own prefix and a `d`, so the two protocols cannot be averaged
-together by accident.
+Each window supplies exactly one patch at each `d`.
 
 ```bash
-python metrics/protocols.py    # sampler audit and both protocols' d histograms
+python metrics/protocols.py    # the forecast protocol's d axis and thresholds
 ```
 
 ## Other tools
@@ -438,8 +408,7 @@ pooled offset gets wrong in both directions. The bin edge sits inside the
 euglycemic band and not on a clinical threshold, which would split the windows
 that decide an alarm across two separate fits; a bin with too few windows to
 support its own extreme order statistic takes the marginal correction instead and
-is recorded as having done so. Only the forecast protocol's fit ships in the
-band — infill is fitted separately and marked unshipped.
+is recorded as having done so.
 
 `model_health.py` audits each architecture knob and the context window for
 over-provisioning or saturation and prints the `resize_model.py` command each
@@ -651,10 +620,11 @@ from the checkpoint. The descriptor's `inputs` block names the layout, the
 masked-channel policy and each channel's transform (`kovatchev`, `log1p`, or
 `log_ratio` with its `ref`), in feature order.
 
-The exported graph takes the masked set as an input: a one-hot matrix naming the
-patch each head slot reads, at one fixed sequence length, with the attention mask
-arriving as an additive float built outside the graph. Forecast, backcast and
-infill are the same artifact under different inputs. `--seq-len` exports a
+The exported graph runs the forecast at one fixed sequence length and takes two
+inputs: the patches, and the attention mask as an additive float built outside
+the graph, with the horizon and any flagged context gap masked. The head reads
+the window's last `PREDICTION_PATCHES` rows. The descriptor is `schema_version`
+2, and a checkpoint whose `arch_version` is not `risk-v6` is refused. `--seq-len` exports a
 shorter window as a cheaper artifact with a shorter memory. The contract is in
 [T1DMCOMMON/SPEC/inference.md](https://github.com/0xdeadf1sh/T1DMCOMMON/blob/main/SPEC/inference.md).
 
@@ -703,7 +673,7 @@ python gui.py --checkpoint checkpoints/t1dmai_best.pt --seed 42
 
 A pygame front end for inspecting a checkpoint one patient at a time: the median
 forecast with its quantile envelope, a draggable cursor, and a curve editor for
-painting meals and boluses into the forecast span and re-forecasting against
+painting meals and boluses into the horizon and re-forecasting against
 them. `F` rolls the forecast forward one horizon, `G` steps the simulator, `N`
 draws a new patient, `V` scores the current forecast against the simulator.
 Predictions run on a background thread. `--no-model` starts with random weights
@@ -720,17 +690,11 @@ or a middle/right-drag to pan — `Shift` with an arrow moves a full screen — 
 `R` to return. The viewport is a view — every patch is fed to
 the forward whatever is on screen.
 
-`M` opens the masking tool, which drags patch-aligned spans over the context and
-draws one quantile fan per span in place. Forecast, begin-fill and infill are
-presets of the same masked-BG objective — a span at the right edge, a span at
-patch 0, a span between visible patches — and a free-form span sits anywhere
-else. The trailing forecast span is always part of the masked set: the future
-zone carries no observed reading, so it is never left visible, and the head's
-`MAX_MASKED_PATCHES` slots are shared between it and the drawn spans. Masked
-spans clear whenever the context changes.
+The GUI forecasts the trailing horizon and nothing else; there is no masking
+tool.
 
 `T` opens a strip of heat rows under the chart, on the chart's own time axis,
-showing what the selected masked span read. The top row is attention over the
+showing what the forecast read. The top row is attention over the
 window's patches, composed across the layers by rollout and drawn on a log scale
 in multiples of an even share — the row spans decades, so a linear ramp renders
 everything below a share identically black, which is most of the window. The
@@ -743,22 +707,21 @@ output. Attention
 runs over patches alone — the patch embedding mixes the four features into one
 token before the first block — so the rows below it are gradient rather than
 attention: the signed `grad ⊙ input` per channel, red where an input raises the
-span's forecast and blue where it lowers it, on one scale across the three
-channels with each channel's share of the total at the right. A masked span's
-median is its anchor plus a delta, so the BG row carries the anchor's own term
-at the one context cell it was read from. Over a masked patch that row is marked
+forecast and blue where it lowers it, on one scale across the three
+channels with each channel's share of the total at the right. The forecast
+median is the anchor plus a delta, so the BG row carries the anchor's own term
+at the one context cell it was read from. Over a horizon patch that row is marked
 withheld rather than drawn as zero: the builder writes a literal 0.0 into feat 0
 there, and a product with a zero input is zero whatever the gradient — the model
 still conditions on the patch, through the bit that announces it. The maps are computed alongside the
 forecast when the strip is open, and off the forecast already on screen when the
-strip is opened after one; selecting another masked span, or stepping to another
-roll, re-aims them without re-forecasting. A new masked set, dose or context
-needs a new prediction. Ink is scaled to the patches on screen rather than to the
+strip is opened after one; stepping to another roll re-aims them without
+re-forecasting. A new dose or context needs a new prediction. Ink is scaled to the patches on screen rather than to the
 whole window, so panning does not black the rows out; the percentages are over
 the whole window and do not move with the view.
 
 The GUI reads the checkpoint's `masked_channel_policy` and shows it. Under the
-blind policy the masked spans carry the no-dose fill rather than the recorded
+blind policy the horizon carries the no-dose fill rather than the recorded
 carb / insulin, matching how that checkpoint was trained, and the
 dose-painting controls are disabled.
 
@@ -817,7 +780,7 @@ python -m pytest tests/ -v
 produces; that tree is generated rather than checked in.
 
 The figures in this README come from `python make_readme_figures.py`, which needs
-a checkpoint for the masked-BG panels — pass `--skip-forecast` for the diagrams
+a checkpoint for the forecast panel — pass `--skip-forecast` for the diagrams
 alone.
 
 

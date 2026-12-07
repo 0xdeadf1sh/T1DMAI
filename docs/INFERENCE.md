@@ -21,18 +21,19 @@ What follows is only what is true of **this repository**.
 | Risk transform and its guards, the attention masks, the step-state spline, `assemble_quantiles` | `utils.py` |
 | Per-channel normalize / denormalize | `normalization.py` |
 | Single-window, rolling and what-if inference | `inference.py` |
-| Dimensions and released defaults, including the mask-sampler constants | `config.py` |
+| Dimensions and released defaults | `config.py` |
 | The conformal fit and apply, and its region bins | `conformal.py`, `mondrian.py`, run by `calibrate_conformal.py` |
 | Physical BG bounds | `T1DMSIM/simulator.py`, through the symlinked checkout |
 
 `inference.predict` and `inference.predict_rolling` implement the two recipes in
-the specification; `predict_what_if` is `predict` with overrides. `predict` takes
-its masked set as `mask_spans`.
+the specification; `predict_what_if` is `predict` with overrides. Each forecasts
+the window's last `PREDICTION_PATCHES` patches, and a context patch flagged
+`bg_masked` passes through as a CGM gap.
 
 ## Export
 
 `exporters/modified_forward.py` holds the modified forward every target shares —
-external struct mask, external one-hot slot selection, graph cut at `head_raw`,
+two inputs, the patches and an external struct mask; graph cut at `head_raw`;
 three outputs — and `exporters/` lowers it through one partitioner per target:
 `executorch_xnnpack.py`, `executorch_vulkan.py`, `litert_npu.py`.
 `descriptor.py` writes the sidecar all three emit, and it is the only place the

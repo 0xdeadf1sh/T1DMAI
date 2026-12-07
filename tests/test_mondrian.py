@@ -152,7 +152,7 @@ def test_grouped_apply_matches_per_group_and_the_2d_assert_is_intact():
           f"rejected by conformal's 2-D assert; zero delta identity ✓")
 
 
-def test_infill_fit_is_coarse_loud_and_never_shipped(capsys):
+def test_a_starved_bin_falls_back_loudly_and_only_forecast_is_fitted(capsys):
     rng = np.random.default_rng(4)
     q_lo, t_lo = _cohort(rng, 10, 95.0, 8.0, 15.0)     # deliberately under the floor
     q_hi, t_hi = _cohort(rng, 120, 150.0, 8.0, 15.0)
@@ -160,15 +160,18 @@ def test_infill_fit_is_coarse_loud_and_never_shipped(capsys):
     b = mondrian.region_bin(mondrian.forecast_destination(q, MED))
     pats = [f"p{i % 7}" for i in range(len(q))]
 
-    delta, marginal, meta = mondrian.fit_infill_conformal(
-        q, true, b, QUANTILE_LEVELS, MED, patients=pats)
+    delta, marginal, meta = mondrian.fit_mondrian(
+        q, true, b, QUANTILE_LEVELS, MED, patients=pats, verbose=True)
     out = capsys.readouterr().out
-    assert 'INFILL-CONFORMAL' in out and 'MARGINAL FALLBACK' in out, out
-    assert meta['shipped'] is False and meta['protocol'] == 'infill'
+    assert 'FORECAST-CONFORMAL' in out and 'MARGINAL FALLBACK' in out, out
+    assert meta['shipped'] is True and meta['protocol'] == 'forecast'
     assert meta['bins'][0]['own_fit'] is False
+    assert not hasattr(mondrian, 'fit_infill_conformal')
+    with pytest.raises(AssertionError):
+        mondrian.fit_mondrian(q, true, b, QUANTILE_LEVELS, MED, protocol='infill')
     assert np.array_equal(delta[0], marginal)
     assert all(r['n_patients'] is not None for r in meta['bins'])
     assert delta.shape == (mondrian.N_REGION_BINS, S, K)
-    print(f"\n[DUMP] infill fit shipped={meta['shipped']}, bins "
+    print(f"\n[DUMP] starved-bin fit shipped={meta['shipped']}, bins "
           f"{[(r['n'], r['n_patients'], r['own_fit']) for r in meta['bins']]}; "
           f"fallback announced on stdout ✓")

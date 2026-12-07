@@ -10,13 +10,10 @@ import torch
 from dataclasses import dataclass, field
 from typing import Any
 
-import config
-
 
 TOOL_NONE = 'none'
 TOOL_CURVE_EDITOR = 'curve_editor'
 TOOL_PENCIL = 'pencil'
-TOOL_MASK = 'mask'
 TOOL_MEAL_BUILDER = 'meal_builder'
 TOOL_BOLUS_BUILDER = 'bolus_builder'
 TOOL_SCENARIO = 'scenario'
@@ -76,206 +73,11 @@ class PencilStroke:
     ys: list[float] = field(default_factory=list)   # raw values (g/5min or U/5min)
 
 
-# Trailing span (n_ctx, n_pred) is mandatory: inference._resolve_mask_spans requires it masked.
-
-MASK_PRESET_FORECAST = 'forecast'
-MASK_PRESET_BEGIN_FILL = 'begin_fill'
-MASK_PRESET_INFILL = 'infill'
-MASK_PRESETS = (MASK_PRESET_FORECAST, MASK_PRESET_BEGIN_FILL, MASK_PRESET_INFILL)
-# any masked set the three presets do not name
-MASK_PRESET_CUSTOM = 'custom'
-
-MASK_PRESET_LABELS = {
-    MASK_PRESET_FORECAST: 'Forecast',
-    MASK_PRESET_BEGIN_FILL: 'Begin-fill',
-    MASK_PRESET_INFILL: 'Infill',
-    MASK_PRESET_CUSTOM: 'Custom',
-}
-
-
-@dataclass
-class MaskSpan:
-    """One user-masked span of the CONTEXT: the ``(start_patch, length)`` pair in absolute
-    patch units that ``data.sample_mask_spans`` draws.  The trailing forecast span is never
-    one of these — it is appended at emit time."""
-    start: int
-    length: int
-
-    @property
-    def end(self) -> int:
-        """One past the last masked patch."""
-        return self.start + self.length
-
-    @property
-    def last(self) -> int:
-        return self.start + self.length - 1
-
-    def as_tuple(self) -> tuple[int, int]:
-        return int(self.start), int(self.length)
-
-
-def user_mask_capacity(n_pred: int) -> int:
-    """CONTEXT patches the user may still mask: the head's ``MAX_MASKED_PATCHES`` slots less
-    the ``n_pred`` the mandatory trailing forecast span already spends."""
-    return max(0, int(config.MAX_MASKED_PATCHES) - int(n_pred))
-
-
-def merge_mask_spans(spans: list[MaskSpan]) -> list[MaskSpan]:
-    """Sort by start and fuse every overlapping OR ABUTTING pair into one span.
-
-    Two masked spans never abut: the separator makes the anchor, spline node sequence and DILATE
-    length bucket well defined (``utils._span_layout`` identifies spans by adjacency). An
-    abutting pair IS one longer span, so this fuses rather than rejects."""
-    out: list[MaskSpan] = []
-    for s in sorted(spans, key=lambda z: (z.start, z.length)):
-        if s.length < 1:
-            continue
-        if out and s.start <= out[-1].end:
-            prev = out[-1]
-            out[-1] = MaskSpan(prev.start, max(prev.end, s.end) - prev.start)
-        else:
-            out.append(MaskSpan(int(s.start), int(s.length)))
-    return out
-
-
-def validate_user_spans(spans: list[MaskSpan], n_ctx: int, n_pred: int) -> str:
-    """One-line reason ``spans`` cannot be emitted, or ``''`` when they can.
-
-    Assumes ``merge_mask_spans`` has run, so overlap and abutment are resolved rather than
-    reported; what is left is the head's slot budget and the window's edges.
-    """
-    cap = user_mask_capacity(n_pred)
-    total = sum(int(s.length) for s in spans)
-    if total > cap:
-        return (f"masked set is {total + n_pred} patches, over the head's "
-                f"{config.MAX_MASKED_PATCHES} slots ({cap} left after the forecast)")
-    for s in spans:
-        if s.length < 1:
-            return f"span at patch {s.start} has no patches"
-        if s.start < 0:
-            return f"span starts at patch {s.start}, before the window"
-        # the trailing span starts at n_ctx, so patch n_ctx - 1 stays visible as the separator
-        if s.last > n_ctx - 2:
-            return (f"span {s.start}-{s.last} reaches the forecast — leave patch "
-                    f"{n_ctx - 1} visible as the separator")
-    return ''
-
-
-def add_user_span(
-    spans: list[MaskSpan], new: MaskSpan, n_ctx: int, n_pred: int,
-) -> tuple[list[MaskSpan], str]:
-    """Add one span. Returns ``(spans, reason)``; ``''`` reason means success.
-
-    Refuses as a whole — on failure the set returned is the ORIGINAL one, never half-applied.
-    """
-    merged = merge_mask_spans(list(spans) + [new])
-    reason = validate_user_spans(merged, n_ctx, n_pred)
-    if reason:
-        return list(spans), reason
-    return merged, ''
-
-
-def emit_mask_spans(
-    spans: list[MaskSpan], n_ctx: int, n_pred: int,
-) -> list[tuple[int, int]]:
-    """``[(start_patch, length), ...]`` over ``n_ctx + n_pred``, for ``inference.predict``.
-
-    Sorted, non-abutting, inside the window, always ending with the trailing forecast span —
-    the four rules ``inference._resolve_mask_spans`` asserts.  ``spans`` need not be merged.
-    """
-    merged = merge_mask_spans(spans)
-    reason = validate_user_spans(merged, n_ctx, n_pred)
-    assert not reason, f"illegal masked set: {reason}"
-    return [s.as_tuple() for s in merged] + [(int(n_ctx), int(n_pred))]
-
-
-def preset_user_spans(preset: str, n_ctx: int, n_pred: int) -> list[MaskSpan]:
-    """The user spans one preset places, empty when it does not fit.
-
-    ``forecast`` places none; the trailing span still gets emitted. The other two place one span
-    of the forecast's length, differing only in WHERE it sits.
-    """
-    assert preset in MASK_PRESETS, f"unknown mask preset {preset!r}"
-    if preset == MASK_PRESET_FORECAST:
-        return []
-    length = min(int(n_pred), user_mask_capacity(n_pred), max(0, n_ctx - 2))
-    if length < 1:
-        return []
-    if preset == MASK_PRESET_BEGIN_FILL:
-        return [MaskSpan(0, length)]
-    # centred, never at patch 0 — that is begin-fill, anchored on its RIGHT neighbour
-    start = max(1, (n_ctx - length) // 2)
-    start = min(start, n_ctx - 1 - length)
-    if start < 1:
-        return []
-    return [MaskSpan(start, length)]
-
-
-def mask_span_ood(
-    spans: list[tuple[int, int]], n_ctx: int, n_pred: int,
-) -> dict[int, str]:
-    """``{span index: reason}`` for spans the sampler never supervised; a hint, not a block.
-
-    Only the ``MASK_MAX_SPANS`` condition ever fires today: the budget caps span length under
-    ``max(MASK_SPAN_LENGTHS)``, so ``d <= length`` subsumes the other two at any constants.
-    ``tests/test_gui_masking.py`` pins the relation."""
-    from data import _mask_slots
-    max_len = max(config.MASK_SPAN_LENGTHS)
-    seq_len = int(n_ctx) + int(n_pred)
-    out: dict[int, str] = {}
-    total = sum(int(L) for _s, L in spans)
-    if total > config.MAX_MASKED_PATCHES:
-        # unemittable, not unsupervised — no slot for the surplus in _mask_slots, so say so instead
-        return {i: (f"{total} masked patches exceeds the head's "
-                    f"{config.MAX_MASKED_PATCHES} slots")
-                for i in range(len(spans))}
-    _mask_idx, _valid, d, _anchor = _mask_slots(list(spans), seq_len)
-    if len(spans) > config.MASK_MAX_SPANS:
-        for i in range(len(spans)):
-            out[i] = (f"{len(spans)} spans — the sampler draws at most "
-                      f"{config.MASK_MAX_SPANS}")
-    slot = 0
-    for i, (_start, length) in enumerate(spans):
-        span_d = int(d[slot:slot + length].max()) if length else 0
-        slot += length
-        if length > max_len:
-            out[i] = f"span of {length} patches — the sampler draws at most {max_len}"
-        elif span_d > max_len:
-            out[i] = (f"{span_d} patches from the nearest visible reading — the "
-                      f"sampler never leaves more than {max_len}")
-    return out
-
-
-def mask_dose_fill(
-    policy: str, stats: dict[str, dict[str, float]] | None,
-) -> dict[int, float] | None:
-    """``{feat_idx: z}`` under the checkpoint's ``blind`` policy with stats to hand, else ``None``.
-
-    ``announced`` rides the recorded doses through a masked patch; ``blind`` pins them at
-    ``normalize(0)`` as training did — feeding recorded doses to such a checkpoint hands it
-    a channel it learned to read as constant."""
-    from data import MASKED_CHANNEL_POLICY_BLIND, zero_dose_fill
-    if policy != MASKED_CHANNEL_POLICY_BLIND or not stats:
-        return None
-    return zero_dose_fill(stats)
-
-
 def dose_painting_enabled(policy: str) -> bool:
     """False under ``blind``: those channels were pinned at the no-dose fill throughout
     training, so a painted override is silently inert rather than merely weak."""
     from data import MASKED_CHANNEL_POLICY_BLIND
     return policy != MASKED_CHANNEL_POLICY_BLIND
-
-
-def span_anchor_cell(start: int, length: int) -> tuple[int, int]:
-    """``(patch, step)`` of one span's anchor, in window coordinates.
-
-    Splits ``data._anchor_step_for_span``'s step index — the SAME one-sided, left-preferring
-    rule the model is handed. A span at patch 0 takes its RIGHT neighbour's first step, every
-    other its left's last."""
-    from data import _anchor_step_for_span
-    step = _anchor_step_for_span(int(start), int(length))
-    return step // config.PATCH_SIZE, step % config.PATCH_SIZE
 
 
 @dataclass
@@ -304,8 +106,6 @@ class PredictionResult:
     """
     median_bg: np.ndarray | None = None     # (P*S,) headline BG forecast (mg/dL)
     bands: np.ndarray | None = None         # (P, S, N_QUANTILES) per-τ band edges (mg/dL)
-    # (P,) ABSOLUTE patch per bands row (mask_idx); None = rows are the trailing forecast, in order
-    span_patches: np.ndarray | None = None
     n_rolls: int = 1                        # number of rolls for extended prediction
     is_what_if: bool = False                # whether this is an input-perturbation what-if
     overrides_raw: dict[int, np.ndarray] | None = None  # raw doses announced in the pred zone
@@ -313,7 +113,7 @@ class PredictionResult:
     tod_pred_hour: float | None = None      # model-decoded prediction-origin hour-of-day, [0, 24)
     tod_confidence: float | None = None     # resultant length R, [0,1], higher = more confident
     tod_bin_probs: np.ndarray | None = None  # (P, TIME_PROBE_N_BINS) belief; None if probe off
-    # attribution.Attribution for this span (masked set/doses keyed); None if off or failed
+    # attribution.Attribution for this forecast; None if off or failed
     attribution: Any = None
 
 
@@ -385,10 +185,6 @@ class GUIState:
 
         self.screenshot_count: int = 0
 
-        # Context-only spans, trailing span appended at emit; cleared on any context change
-        self.mask_spans: list[MaskSpan] = []
-        self.selected_mask_idx: int = -1       # index into mask_spans, -1 = the forecast
-        self.mask_preset: str = MASK_PRESET_FORECAST
         # checkpoint's stored_masked_channel_policy; 'blind' -> zero_dose_fill, painting disabled
         self.masked_channel_policy: str = 'announced'
 
@@ -398,9 +194,6 @@ class GUIState:
         # Off by default, costs an extra grad forward; attn_layer -1 = all layers rolled up
         self.attn_overlay_visible: bool = False
         self.attn_layer: int = -1
-
-        self.mask_drag_start: int = -1         # first patch of the in-flight drag
-        self.mask_drag_end: int = -1           # last patch of the in-flight drag
 
     def set_override(self, channel: int, values: np.ndarray) -> None:
         """``channel`` 0=carbs, 1=insulin; ``values`` ``(P, PATCH_SIZE)`` normalized."""
@@ -431,69 +224,8 @@ class GUIState:
         """Context length in patches, 0 when no patient is loaded."""
         return int(self.context.shape[0]) if self.context is not None else 0
 
-    def add_mask_span(self, start: int, length: int, n_pred: int) -> str:
-        """Mask ``length`` patches from absolute patch ``start``; ``''``, or why nothing changed."""
-        spans, reason = add_user_span(
-            self.mask_spans, MaskSpan(int(start), int(length)),
-            self.n_ctx(), n_pred,
-        )
-        if reason:
-            return reason
-        self.mask_spans = spans
-        self.selected_mask_idx = -1
-        self.mask_preset = MASK_PRESET_CUSTOM
-        return ''
-
-    def remove_mask_span(self, idx: int) -> None:
-        """Drop one user span by index; no-op out of range."""
-        if 0 <= idx < len(self.mask_spans):
-            del self.mask_spans[idx]
-            self.selected_mask_idx = -1
-            self.mask_preset = (
-                MASK_PRESET_FORECAST if not self.mask_spans else MASK_PRESET_CUSTOM
-            )
-
-    def clear_mask_spans(self) -> None:
-        self.mask_spans = []
-        self.selected_mask_idx = -1
-        self.mask_preset = MASK_PRESET_FORECAST
-        self.mask_drag_start = -1
-        self.mask_drag_end = -1
-
-    def apply_mask_preset(self, preset: str, n_pred: int) -> None:
-        self.mask_spans = preset_user_spans(preset, self.n_ctx(), n_pred)
-        self.mask_preset = preset
-        self.selected_mask_idx = -1
-
-    def emitted_mask_spans(self, n_pred: int) -> list[tuple[int, int]]:
-        """The masked set for ``inference.predict``, trailing span included."""
-        return emit_mask_spans(self.mask_spans, self.n_ctx(), n_pred)
-
-    def masked_patch_count(self, n_pred: int) -> int:
-        """Total masked patches, the mandatory trailing span included."""
-        return sum(s.length for s in merge_mask_spans(self.mask_spans)) + int(n_pred)
-
-    def mask_budget_left(self, n_pred: int) -> int:
-        used = sum(s.length for s in merge_mask_spans(self.mask_spans))
-        return max(0, user_mask_capacity(n_pred) - used)
-
-    def selected_span(self, n_pred: int) -> tuple[int, int]:
-        """``(start_patch, length)`` of the SELECTED span; the trailing forecast span when
-        nothing is selected, that being the one span always in the emitted set."""
-        if 0 <= self.selected_mask_idx < len(self.mask_spans):
-            return self.mask_spans[self.selected_mask_idx].as_tuple()
-        return (self.n_ctx(), int(n_pred))
-
-    def selected_anchor_cell(self, n_pred: int) -> tuple[int, int]:
-        """``(patch, step)`` of the SELECTED span's anchor; the context edge when nothing is
-        selected."""
-        start, length = self.selected_span(n_pred)
-        return span_anchor_cell(start, length)
-
     def set_tool(self, tool: str) -> None:
         self.active_tool = tool
-        self.mask_drag_start = -1
-        self.mask_drag_end = -1
         if tool == TOOL_NONE:
             self.builder_time_patch = -1.0
             self.builder_params = {}

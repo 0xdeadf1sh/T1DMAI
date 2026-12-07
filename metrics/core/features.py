@@ -9,6 +9,7 @@ from datetime import datetime
 
 import numpy as np
 
+import config  # noqa: F401  puts T1DMSIM on sys.path, which its padova import needs
 from T1DMSIM.simulator import (
     gamma_curve, gi_gamma_params, DT_MINUTES, BOLUS_GAMMA_K, BOLUS_GAMMA_THETA, BOLUS_DIA_BASE_HOURS,
     MEAL_GI_MEAN_MAX, MEAL_GI_DISCIPLINE_SPAN,

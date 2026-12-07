@@ -14,8 +14,7 @@ import torch
 from config import (N_INPUT_FEATURES, PATCH_SIZE, MAX_CONTEXT_PATCHES, PREDICTION_PATCHES,
                     PREDICTION_HORIZON_HOURS,
                     N_QUANTILES, TIME_PROBE_N_BINS, CHANNEL_TO_FEAT)
-from data import (_make_simulator, simulate_discard_warmup, _mask_slots,
-                  BG_MASKED_FEAT)
+from data import _make_simulator, simulate_discard_warmup, BG_MASKED_FEAT
 from normalization import CHANNEL_NAMES, normalize
 from inference import predict, predict_rolling
 from utils import time_of_day_decode_bins
@@ -52,19 +51,8 @@ PRED_STEPS = PREDICTION_PATCHES * PATCH_SIZE
 FIG_ROLLS = max(1, math.ceil(FIGURE_HORIZON_HOURS / PREDICTION_HORIZON_HOURS))
 FIG_STEPS = FIG_ROLLS * PRED_STEPS
 
-# Masked set from data._mask_slots; FORECAST_D bins on d, distance to visible evidence.
-
-# Right-edge span has no right neighbour: slot j sits at d=j+1, so 30/60/90/120 min ARE d=1..4.
-_fc_idx, _fc_valid, _fc_d, _fc_anchor_step = _mask_slots(
-    [(MAX_CONTEXT_PATCHES, PREDICTION_PATCHES)],
-    MAX_CONTEXT_PATCHES + PREDICTION_PATCHES,
-)
-FORECAST_D = tuple(int(x) for x in _fc_d[_fc_valid])
-assert FORECAST_D == tuple(range(1, PREDICTION_PATCHES + 1)), (
-    f"right-edge forecast d {FORECAST_D} is not one-sided 1..{PREDICTION_PATCHES}")
-# Anchor is ONE-SIDED, LEFT-PREFERRING (right neighbour only at patch 0); Window.last_bg is it.
-assert int(_fc_anchor_step[_fc_valid][0]) == CTX_STEPS - 1, (
-    "forecast anchor is not the last visible step")
+# The horizon is one-sided: patch j sits at d=j+1, so 30/60/90/120 min ARE d=1..4.
+FORECAST_D = tuple(range(1, PREDICTION_PATCHES + 1))
 
 # Fixed seed pools, one patient/seed, cal/test disjoint; a window costs 340 patches (170h).
 

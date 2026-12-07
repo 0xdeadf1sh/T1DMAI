@@ -1,5 +1,5 @@
 """Fit region-binned split-conformal quantile bands on the reserved partition; run after training.
-Writes ckpt['conformal_delta'] (forecast, shipped) and ckpt['conformal_delta_infill'] (not shipped).
+Writes ckpt['conformal_delta'], the forecast band that ships.
 Usage: python calibrate_conformal.py --checkpoint checkpoints/t1dmai_best.pt [--n-cal 64] [--blind]
 """
 from __future__ import annotations
@@ -19,7 +19,7 @@ import config
 import conformal
 import mondrian
 from model import T1DMAI
-from data import blind_masked_doses, masked_channel_policy, zero_dose_fill
+from data import masked_channel_policy
 from inference import predict
 from normalization import load_normalization_stats
 
@@ -27,20 +27,6 @@ H = config.PREDICTION_PATCHES * config.PATCH_SIZE
 LEVELS = config.QUANTILE_LEVELS
 MED = LEVELS.index(0.5)
 LO, HI, H10 = LEVELS.index(0.05), LEVELS.index(0.95), LEVELS.index(0.10)
-
-# Interior span, bracketed both sides: two-sided d = min(j+1, L-j) -> 1, 2, 2, 1 at L=4.
-INFILL_SPAN_LEN = 4
-INFILL_START_PATCH = config.MAX_CONTEXT_PATCHES // 2
-assert INFILL_SPAN_LEN + config.PREDICTION_PATCHES <= config.MAX_MASKED_PATCHES, (
-    "infill + forecast spans exceed the head's MAX_MASKED_PATCHES slots")
-assert 0 < INFILL_START_PATCH and \
-    INFILL_START_PATCH + INFILL_SPAN_LEN < config.MAX_CONTEXT_PATCHES, (
-        "the infill span must be interior — a visible patch on each side")
-
-# Per-STEP d of the infill span, patch-major: min(j+1, L-j) patches to nearest evidence.
-INFILL_D_PER_STEP = np.repeat(
-    np.array([min(j + 1, INFILL_SPAN_LEN - j) for j in range(INFILL_SPAN_LEN)]),
-    config.PATCH_SIZE)
 
 ANNOUNCE = (0, 1)                          # carb, insulin
 # Checked: an announced set short of CHANNEL_TO_FEAT leaves that slot at normalize(0).
@@ -68,38 +54,17 @@ def _check_policy(ckpt: dict, blind: bool) -> str:
     return stored
 
 
-def _blind_context(ctx, fill: dict[int, float]):
-    """A copy of ctx with the infill span's dose channels withheld (blind policy only).
+def _collect(model, seeds, stats, device, blind: bool = False) -> dict:
+    """Run the forecast over fresh sim patients: q/true/peak/exc/patient (N,...).
 
-    ctx: (n_ctx, PATCH_SIZE, N_INPUT_FEATURES), not modified. fill: zero_dose_fill's {feat: z}.
-    """
-    import torch
-    n_ctx = ctx.shape[0]
-    flat = ctx.reshape(n_ctx, config.PATCH_SIZE * config.N_INPUT_FEATURES).clone()
-    masked = torch.zeros(n_ctx, dtype=torch.bool)
-    masked[INFILL_START_PATCH:INFILL_START_PATCH + INFILL_SPAN_LEN] = True
-    blind_masked_doses(flat, masked, fill)
-    return flat.reshape(n_ctx, config.PATCH_SIZE, config.N_INPUT_FEATURES)
-
-
-def _collect(model, seeds, stats, device, infill: bool = True,
-             blind: bool = False) -> dict:
-    """Run the model over fresh sim patients under both protocols.
-
-    FORECAST: q/true/peak/exc/patient (N,...). INFILL: iq/itrue/ipatient (Ni,...), empty if
-    infill=False. blind matches train.py's blind policy; must match the ckpt.
+    blind matches train.py's blind policy; must match the ckpt.
     """
     import sim_data as S
     from sim_data import build_sim_feature_stack, _smooth_sim_bg, _future_overrides
     from metrics.core.features import context_window
     from metrics.core.calibrate import CTX_STEPS, PRED_STEPS
     n_ctx = config.MAX_CONTEXT_PATCHES
-    spans = [(INFILL_START_PATCH, INFILL_SPAN_LEN), (n_ctx, config.PREDICTION_PATCHES)]
-    # Window-relative first step of the infill span; the context block ends at ps.
-    infill_step0 = -CTX_STEPS + INFILL_START_PATCH * config.PATCH_SIZE
-    fill = zero_dose_fill(stats) if blind else None
     Q, T, J, E, P = [], [], [], [], []
-    IQ, IT, IP = [], [], []
     for pid, d in S.make_sim_runs(seeds, 96.0):
         feats = build_sim_feature_stack(d, stats)
         cgm = _smooth_sim_bg(d['bg_observed'])
@@ -119,26 +84,8 @@ def _collect(model, seeds, stats, device, infill: bool = True,
             J.append(int(np.argmax(np.abs(tr - lb))))
             E.append(tr.max() - tr.min() > 25)
             P.append(pid)
-            if infill:
-                ictx = _blind_context(ctx, fill) if fill is not None else ctx
-                iout = predict(model, ictx, normalization_stats=stats, device=device,
-                               overrides=ov, mask_spans=spans)
-                midx = iout['mask_idx'].detach().cpu().numpy()
-                keep = np.flatnonzero(midx < n_ctx)
-                assert keep.size == INFILL_SPAN_LEN, (
-                    f"infill rows {keep.size} != span length {INFILL_SPAN_LEN}")
-                bands = iout['bands'].detach().cpu().numpy()[keep]
-                IQ.append(bands.reshape(-1, config.N_QUANTILES))
-                a = ps + infill_step0
-                itr = cgm[a:a + INFILL_SPAN_LEN * config.PATCH_SIZE]
-                assert len(itr) == INFILL_SPAN_LEN * config.PATCH_SIZE, (
-                    f"infill truth {len(itr)} steps at ps={ps}")
-                IT.append(itr)
-                IP.append(pid)
-    res = {'q': np.asarray(Q), 'true': np.asarray(T), 'peak': np.asarray(J),
-           'exc': np.asarray(E), 'patient': list(P),
-           'iq': np.asarray(IQ), 'itrue': np.asarray(IT), 'ipatient': list(IP)}
-    return res
+    return {'q': np.asarray(Q), 'true': np.asarray(T), 'peak': np.asarray(J),
+            'exc': np.asarray(E), 'patient': list(P)}
 
 
 def _peak_coverage(q, true, j, exc):
@@ -167,14 +114,10 @@ def main() -> None:
                          "min_n_own_fit of 39, and silently falls back to the marginal "
                          "delta")
     ap.add_argument('--no-write', action='store_true', help='report only; do not modify the checkpoint')
-    ap.add_argument('--no-infill', action='store_true',
-                    help='skip the infill protocol (halves the forward passes); the '
-                         'shipped forecast delta is unaffected either way')
     ap.add_argument('--blind', action='store_true',
                     help="fit under the blind policy train.py trains with --blind: "
-                         "nothing announced in the future zone, and the infill span's "
-                         "doses withheld with its bg. Must match the checkpoint's "
-                         "masked_channel_policy — a mismatch is refused")
+                         "nothing announced in the future zone. Must match the "
+                         "checkpoint's masked_channel_policy — a mismatch is refused")
     args = ap.parse_args()
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -192,11 +135,9 @@ def main() -> None:
     cal_seeds = tuple(ms + config.CALIBRATION_RESERVE_SEED_OFFSET + i for i in range(args.n_cal))
     test_seeds = tuple(range(8000, 8012))   # disjoint test band (the sim eval seeds)
     print(f"fitting conformal on {args.n_cal} reserved patients; evaluating on {len(test_seeds)} test patients…")
-    do_infill = not args.no_infill
-    cal = _collect(model, cal_seeds, stats, device, infill=do_infill, blind=args.blind)
-    test = _collect(model, test_seeds, stats, device, infill=do_infill, blind=args.blind)
+    cal = _collect(model, cal_seeds, stats, device, blind=args.blind)
+    test = _collect(model, test_seeds, stats, device, blind=args.blind)
 
-    # The FORECAST protocol — the only one that ships.
     cal_bin = mondrian.region_bin(mondrian.forecast_destination(cal['q'], MED))
     test_bin = mondrian.region_bin(mondrian.forecast_destination(test['q'], MED))
     delta, marginal, meta = mondrian.fit_mondrian(
@@ -228,25 +169,6 @@ def main() -> None:
     mondrian.print_bin_report(fc_report, 0.90,
                               "forecast protocol, per region bin and per d")
 
-    # The INFILL protocol — its own coarse fit, never written to the band.
-    idelta = imeta = None
-    if do_infill and len(cal['iq']) and len(test['iq']):
-        print(f"\ninfill protocol: interior span ({INFILL_START_PATCH}, {INFILL_SPAN_LEN}), "
-              f"two-sided d per patch {sorted(set(INFILL_D_PER_STEP.tolist()))}")
-        ical_bin = mondrian.region_bin(mondrian.forecast_destination(cal['iq'], MED))
-        itest_bin = mondrian.region_bin(mondrian.forecast_destination(test['iq'], MED))
-        idelta, imarg, imeta = mondrian.fit_infill_conformal(
-            cal['iq'], cal['itrue'], ical_bin, LEVELS, MED, patients=cal['ipatient'])
-        iq_marg = conformal.apply_quantile_conformal(test['iq'], imarg, MED)
-        iq_mond = mondrian.apply_mondrian(test['iq'], idelta, itest_bin, MED)
-        iarms = {'raw': test['iq'], 'marginal': iq_marg, 'binned': iq_mond}
-        # Reported per d, never pooled: pooling mixes bracketed slots with forecast-reach ones.
-        mondrian.print_bin_report(
-            mondrian.bin_report(iarms, test['itrue'], itest_bin, LO, HI,
-                                patients=test['ipatient'],
-                                step_groups=mondrian.d_step_groups(INFILL_D_PER_STEP)),
-            0.90, "infill protocol, per region bin and per d (NOT shipped)")
-
     if not args.no_write:
         # torch tensor: weights_only=True torch.load can't unpickle a numpy delta.
 
@@ -256,20 +178,9 @@ def main() -> None:
         ckpt['conformal_delta_marginal'] = torch.from_numpy(marginal.astype(np.float32))
         ckpt['conformal_meta'] = {**meta, 'n_cal_patients': args.n_cal,
                                   'space': 'mgdl', 'source': 'sim'}
-        if idelta is not None:
-            # Never merged into the band: infill's residuals are the easy ones.
-            assert imeta['shipped'] is False and imeta['protocol'] == 'infill'
-            ckpt['conformal_delta_infill'] = torch.from_numpy(idelta.astype(np.float32))
-            ckpt['conformal_meta_infill'] = {
-                **imeta, 'space': 'mgdl', 'source': 'sim',
-                'span': [INFILL_START_PATCH, INFILL_SPAN_LEN],
-                'd_per_step': INFILL_D_PER_STEP.tolist()}
         torch.save(ckpt, args.checkpoint)
         print(f"\n  stored conformal_delta {tuple(delta.shape)} (n_bins, S, K) in "
-              f"{args.checkpoint}; marginal baseline under conformal_delta_marginal"
-              + ("" if idelta is None else
-                 f"; infill under conformal_delta_infill {tuple(idelta.shape)} "
-                 f"(shipped=False)"))
+              f"{args.checkpoint}; marginal baseline under conformal_delta_marginal")
 
 
 if __name__ == '__main__':

@@ -10,16 +10,17 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+import config  # noqa: F401  puts T1DMSIM on sys.path, which its padova import needs
 from T1DMSIM.simulator import BG_CLAMP_MIN
 
 from config import (
     D_MODEL, N_LAYERS, N_HEADS, HEAD_DIM, FFN_DIM,
-    PATCH_DIM, PATCH_SIZE,
+    PATCH_DIM, PATCH_SIZE, PREDICTION_PATCHES,
     ROPE_BASE, BG_HEAD_HIDDEN, N_SPREADS, BG_HEAD_INIT_SCALE,
     TIME_PROBE_ENABLED, TIME_PROBE_HIDDEN, TIME_PROBE_DETACH, TIME_PROBE_INIT_SCALE,
     TIME_PROBE_N_BINS, SPREAD_TIE_BETA,
 )
-from utils import assemble_quantiles, span_sides, step_states
+from utils import assemble_quantiles, step_states
 
 
 class RMSNorm(nn.Module):
@@ -290,26 +291,19 @@ class T1DMAI(nn.Module):
         patches: torch.Tensor,
         attn_mask: torch.Tensor,
         anchor_bg: torch.Tensor,
-        mask_idx: torch.Tensor,
         return_time: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor] | tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
         """
-        anchor_bg: (B, M) mg/dL, detached before f; padded slots need a legal value (units
-        tripwire reads all M) and are discarded via valid. mask_idx: padded slots gather patch 0.
-        return_time=False returns the 2-tuple bit-identically.
+        patches (B, T, PATCH_DIM), the horizon its last PREDICTION_PATCHES. anchor_bg: (B,)
+        mg/dL, detached before f. Returns q_tau (B, P, S, N_QUANTILES) and median (B, P, S),
+        risk space; return_time appends (B, P, TIME_PROBE_N_BINS) logits or None.
         """
         B, T, _ = patches.shape
-        assert mask_idx.dim() == 2 and mask_idx.shape[0] == B, (
-            f"mask_idx must be (B, M) with B={B}, got {tuple(mask_idx.shape)}"
+        P = PREDICTION_PATCHES
+        assert anchor_bg.shape == (B,), (
+            f"anchor_bg must be (B,)=({B},), got {tuple(anchor_bg.shape)}"
         )
-        assert mask_idx.dtype == torch.int64, (
-            f"mask_idx must be int64 (gather index), got {mask_idx.dtype}"
-        )
-        M = mask_idx.shape[1]
-        assert anchor_bg.shape == (B, M), (
-            f"anchor_bg must be (B, M)=({B}, {M}), got {tuple(anchor_bg.shape)}"
-        )
-        # Physical floor over all M: a z-space or risk-space batch fails it at its minimum.
+        # Physical floor: a z-space or risk-space batch fails it at its minimum.
         assert bool((anchor_bg >= BG_CLAMP_MIN - 1e-3).all()), (
             "anchor_bg below BG_CLAMP_MIN — non-mg/dL value routed into the anchor"
         )
@@ -336,24 +330,21 @@ class T1DMAI(nn.Module):
 
         x = self.final_norm(x)                           # (B, T, D_MODEL)
 
-        # Masked set is arbitrary; head reads slots by index, never a slice; padded gather 0.
-        h_steps = step_states(x, mask_idx, attn_mask)     # (B, M, PATCH_SIZE, D_MODEL)
+        # The collate left-pads, so the horizon is the last P patches of every row.
+        h_steps = step_states(x)                         # (B, P, PATCH_SIZE, D_MODEL)
         head_raw = self.bg_head(h_steps)
         assert head_raw.shape == (
-            B, M, PATCH_SIZE, 1 + 2 * N_SPREADS
+            B, P, PATCH_SIZE, 1 + 2 * N_SPREADS
         ), f"head_raw shape {tuple(head_raw.shape)} unexpected"
 
         q_tau, median = assemble_quantiles(
-            head_raw, anchor_bg.detach(), mask_idx, tie_beta=self.spread_tie_beta,
-            sides=span_sides(mask_idx, attn_mask))
+            head_raw, anchor_bg.detach(), tie_beta=self.spread_tie_beta)
         if not return_time:
             return q_tau, median
         time_pred = None
         if self.time_head is not None:
-            # Every gathered hidden state, no mean-pool, forces it to encode the absolute clock.
-
-            # Slot j is patch mask_idx[:, j]; hour target follows mask_idx, not a fixed offset.
-            pred = x.gather(1, mask_idx.unsqueeze(-1).expand(B, M, D_MODEL))
-            h = pred if not TIME_PROBE_DETACH else pred.detach()  # (B, M, D_MODEL)
-            time_pred = self.time_head(h)                         # (B, M, TIME_PROBE_N_BINS)
+            # Every horizon patch's state, no mean-pool, forces it to encode the absolute clock.
+            pred = x[:, T - P:]
+            h = pred if not TIME_PROBE_DETACH else pred.detach()  # (B, P, D_MODEL)
+            time_pred = self.time_head(h)                         # (B, P, TIME_PROBE_N_BINS)
         return q_tau, median, time_pred

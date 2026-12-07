@@ -241,7 +241,6 @@ class _ExportDataset(torch.utils.data.Dataset):
         return _assemble_sample(
             feats,
             np.nan_to_num(bg, nan=_BG_GAP_FILL_MGDL),
-            [(n_ctx, pp)],
             gap_patches,
             seq_len,
             n_ctx,
@@ -448,8 +447,7 @@ def main() -> None:
             q_tau, median = model(
                 batch["patches"].to(device),
                 batch["attn_mask"].to(device),
-                batch["anchor_bg"].to(device),
-                batch["mask_idx"].to(device),
+                batch["last_bg"].to(device),
             )
             B = median.shape[0]
             mgdl = (

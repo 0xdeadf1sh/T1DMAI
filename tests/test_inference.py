@@ -18,6 +18,7 @@ def _make_context(n_ctx: int | None = None) -> torch.Tensor:
         n_ctx = MIN_CONTEXT_PATCHES
     ctx = torch.randn(n_ctx, PATCH_SIZE, N_INPUT_FEATURES)
     ctx[:, :, 0] = 0.0  # bg z=0 decodes to the channel mean, in band
+    ctx[:, :, -1] = 0.0  # the bg_masked bit: every context patch is observed
     return ctx
 
 

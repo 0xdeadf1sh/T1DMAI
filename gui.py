@@ -1,4 +1,4 @@
-"""Pygame front end: context window, checkpoint forward, per-tau BG band, doses/masked spans.
+"""Pygame front end: context window, checkpoint forward, per-tau BG band, announced doses.
 
     python gui.py --checkpoint checkpoints/t1dmai_best.pt --seed 42
     python gui.py --no-model    # UI testing with random weights
@@ -102,13 +102,8 @@ OVERRIDE_POINT_RADIUS = ui_px(6)
 CURVE_EVENT_FILL_ALPHA = 60
 CONTROL_POINT_HIT_RADIUS = ui_px(12)
 
-# Masked span hides true BG; overlay marks it, _draw_chart clips the context curve there.
-MASK_SPAN_COLOR = (150, 120, 210)
-MASK_SPAN_ALPHA = 46
-MASK_SPAN_SELECTED_ALPHA = 78
-MASK_DRAG_ALPHA = 30
-MASK_EDGE_COLOR = (185, 160, 240)
-MASK_OOD_COLOR = (240, 175, 70)
+HORIZON_EDGE_COLOR = (185, 160, 240)
+POLICY_WARN_COLOR = (240, 175, 70)
 # Attention is positive-only (one hue ramp); saliency is signed (diverging, up raises forecast).
 ATTN_ROW_H = ui_px(11)
 ATTN_ROW_GAP = ui_px(2)
@@ -118,7 +113,7 @@ ATTN_ROW_BG = (34, 34, 44)
 ATTN_MASS_COLOR = (120, 190, 250)
 SALIENCY_UP_COLOR = (240, 110, 110)
 SALIENCY_DOWN_COLOR = (90, 150, 240)
-ATTN_SPAN_EDGE_COLOR = MASK_EDGE_COLOR
+ATTN_SPAN_EDGE_COLOR = HORIZON_EDGE_COLOR
 # Row order follows CHANNEL_NAMES (Attribution.channels column order); only abbreviations local.
 ATTN_CHANNEL_ABBREV = {
     'bg_absolute': 'BG',
@@ -711,30 +706,6 @@ def _preview_horizon_patches_for_state(state) -> int:
     return int(n)
 
 
-def _masked_context(state, spans: list[tuple[int, int]]):
-    """``state.context`` with the masked CONTEXT spans' dose channels withheld.
-
-    Blind policy only, context spans only; mirrors ``calibrate_conformal._blind_context``.
-    Returns a new tensor under ``blind``, ``state.context`` itself otherwise.
-    """
-    from config import N_INPUT_FEATURES, PATCH_SIZE
-    from data import blind_masked_doses
-    from gui_state import mask_dose_fill
-
-    fill = mask_dose_fill(state.masked_channel_policy, state.norm_stats)
-    if fill is None:
-        return state.context
-    n_ctx = int(state.context.shape[0])
-    flat = state.context.reshape(n_ctx, PATCH_SIZE * N_INPUT_FEATURES).clone()
-    masked = torch.zeros(n_ctx, dtype=torch.bool)
-    for start, length in spans:
-        lo, hi = max(0, start), min(n_ctx, start + length)
-        if hi > lo:
-            masked[lo:hi] = True
-    blind_masked_doses(flat, masked, fill)
-    return flat.reshape(n_ctx, PATCH_SIZE, N_INPUT_FEATURES)
-
-
 def _run_prediction(
     state,
     model,
@@ -743,7 +714,6 @@ def _run_prediction(
     basal_ramp_down_h: float,
     basal_duration_h: float,
 ) -> None:
-    import inference
     from inference import predict
     from config import PATCH_SIZE, PREDICTION_PATCHES
 
@@ -754,13 +724,7 @@ def _run_prediction(
         hour = _hour_at_pred_start(state)
         state.active_band_label = f"{hour:0.1f}h"
         n_ctx = state.context.shape[0]
-        # inference.PREDICTION_PATCHES, not config's: main rewrites it to the checkpoint's horizon.
-        n_pred = int(inference.PREDICTION_PATCHES)
-        mask_spans = state.emitted_mask_spans(n_pred)
-        # Snapshotted HERE so a mid-compute mask edit can't hand explain() a span not forwarded.
-        target_span = state.selected_span(n_pred)
-        ctx = _masked_context(state, mask_spans)
-        # Anchor rule is one-sided, LEFT-PREFERRING; see gui_state.span_anchor_cell.
+        ctx = state.context
         last_bg_idx = n_ctx * PATCH_SIZE - 1
         if state.bg_raw is not None and last_bg_idx >= 0:
             state.last_bg = float(state.bg_raw[last_bg_idx])
@@ -795,13 +759,11 @@ def _run_prediction(
                     basal_ramp_up_h, basal_ramp_down_h, basal_duration_h,
                     pencil_strokes=state.pencil_strokes,
                 )
-            # predict_what_if is right-edge only; a masked-set call goes to predict directly.
             result = predict(
                 model, ctx, state.patient_seed,
                 overrides=torch_overrides,
                 normalization_stats=state.norm_stats,
                 device=device,
-                mask_spans=mask_spans,
             )
             state.prediction.is_what_if = True
             state.mode_label = f"What-If · {state.active_band_label}"
@@ -813,7 +775,6 @@ def _run_prediction(
                 model, ctx, state.patient_seed,
                 normalization_stats=state.norm_stats,
                 device=device,
-                mask_spans=mask_spans,
             )
             state.prediction.is_what_if = False
             state.mode_label = f"Standard · {state.active_band_label}"
@@ -823,8 +784,6 @@ def _run_prediction(
 
         state.prediction.median_bg = result['median_bg'].cpu().numpy()
         state.prediction.bands = result['bands'].cpu().numpy()
-        # Slot j is patch mask_idx[j]; a fixed offset from context end is right only for forecast.
-        state.prediction.span_patches = result['mask_idx'].cpu().numpy()
         state.prediction.n_rolls = 1
 
         # Decoded off the SAME context as the shown bands; None when the probe is off.
@@ -839,9 +798,7 @@ def _run_prediction(
         state.last_forward = {
             'rolls': [{
                 'context': ctx,
-                'mask_spans': mask_spans,
                 'overrides': probe_overrides,
-                'span': target_span,
                 'offset': 0,
                 'label': '',
             }],
@@ -890,8 +847,6 @@ def _fill_attribution(state, model, device) -> str:
         state.prediction.attribution = explain(
             model, roll['context'], state.norm_stats,
             overrides=roll['overrides'],
-            mask_spans=roll['mask_spans'],
-            span=roll['span'],
             device=device,
             window_offset=roll['offset'],
         )
@@ -913,8 +868,9 @@ def _run_attribution(state, model, device) -> None:
         else:
             roll = _selected_roll(state) or {}
             n_rolls = len(state.last_forward['rolls']) if state.last_forward else 1
-            start = attrib.span[0] + attrib.window_offset
-            where = f"patches {start}-{start + attrib.span[1] - 1}"
+            from config import PREDICTION_PATCHES
+            start = int(roll['context'].shape[0]) + int(roll['offset'])
+            where = f"patches {start}-{start + PREDICTION_PATCHES - 1}"
             state.status_message = (
                 f"Attention: {roll['label']} of {n_rolls}, {where}"
                 if roll.get('label') else f"Attention: {where}"
@@ -989,51 +945,6 @@ def _smooth_1d(x: np.ndarray, window: int) -> np.ndarray:
     kernel /= kernel.sum()
     padded = np.pad(x, pad, mode='edge')
     return np.convolve(padded, kernel, mode='valid').astype(x.dtype, copy=False)
-
-
-def _contiguous_runs(patches: np.ndarray) -> list[tuple[int, int]]:
-    """``(P,)`` ascending patch indices as ``[(lo, hi), ...]`` half-open ranges INTO ``patches``.
-
-    A visible separator is guaranteed between spans, so a break in the sequence IS a span
-    boundary — the adjacency rule ``utils._span_layout`` groups slots by.
-    """
-    if len(patches) == 0:
-        return []
-    runs: list[tuple[int, int]] = []
-    lo = 0
-    for i in range(1, len(patches)):
-        if int(patches[i]) != int(patches[i - 1]) + 1:
-            runs.append((lo, i))
-            lo = i
-    runs.append((lo, len(patches)))
-    return runs
-
-
-def _split_at_masked(
-    times: np.ndarray, values: np.ndarray, spans,
-) -> list[tuple[np.ndarray, np.ndarray]]:
-    """The stretches of a context curve that are NOT masked, runs of 2+ samples only.
-
-    ``times`` are absolute patch units, so a sample belongs to patch ``floor(t)``.
-    """
-    if len(times) == 0:
-        return []
-    hidden = np.zeros(len(times), dtype=bool)
-    patch_of = np.floor(times).astype(np.int64)
-    for s in spans:
-        hidden |= (patch_of >= s.start) & (patch_of <= s.last)
-    out: list[tuple[np.ndarray, np.ndarray]] = []
-    start = None
-    for i, h in enumerate(hidden):
-        if not h and start is None:
-            start = i
-        elif h and start is not None:
-            if i - start >= 2:
-                out.append((times[start:i], values[start:i]))
-            start = None
-    if start is not None and len(times) - start >= 2:
-        out.append((times[start:], values[start:]))
-    return out
 
 
 def _draw_band_polygon(
@@ -1183,9 +1094,6 @@ class T1DMAIGui:
                    callback=self._do_basal_plus),
             Button(10 + btn_w + 10, 0, btn_w, bh, "Basal -1 U/h",
                    callback=self._do_basal_minus),
-            Button(10, 0, btn_w, bh, "Mask [M]", callback=self._do_mask_tool),
-            Button(10 + btn_w + 10, 0, btn_w, bh, "Clear Masks",
-                   callback=self._do_clear_masks),
         ]
         # Disabled under a blind checkpoint, where dose painting is inert; matched by LABEL.
         from gui_state import dose_painting_enabled
@@ -1391,67 +1299,10 @@ class T1DMAIGui:
                 "masked-patch carb / insulin pinned at the no-dose "
                 "fill — a painted override is invisible to it.")
 
-    def _do_mask_tool(self) -> None:
-        from gui_state import TOOL_MASK, TOOL_NONE
-        if self.state.active_tool == TOOL_MASK:
-            self.state.set_tool(TOOL_NONE)
-            self.state.status_message = "Mask tool off"
-        else:
-            self.state.set_tool(TOOL_MASK)
-            left = self.state.mask_budget_left(self._n_pred())
-            self.state.status_message = (
-                f"Mask ON — drag over the context to mask patches ({left} free). "
-                "1/2/3 on the numpad row = forecast / begin-fill / infill preset."
-            )
-        self._needs_redraw = True
-
-    def _do_clear_masks(self) -> None:
-        self.state.clear_mask_spans()
-        self._clear_prediction()
-        self.state.status_message = "Masks cleared — forecast only"
-        self._needs_redraw = True
-
-    def _do_mask_preset(self, preset: str) -> None:
-        from gui_state import MASK_PRESET_LABELS
-        if self.state.context is None:
-            return
-        self.state.apply_mask_preset(preset, self._n_pred())
-        self._clear_prediction()
-        spans = self.state.emitted_mask_spans(self._n_pred())
-        # Frame the requested span, not the emitted set — trailing sits far from a backcast one.
-        chosen = [(sp.start, sp.length) for sp in self.state.mask_spans]
-        self._scroll_to_patches(chosen or spans)
-        self.state.status_message = (
-            f"{MASK_PRESET_LABELS[preset]} preset — masked set {spans}"
-        )
-        self._needs_redraw = True
-
-    def _scroll_to_patches(self, spans) -> None:
-        """Pan, never zoom, so every span in ``spans`` is on the chart.
-
-        The view opens on the trailing hours of a multi-day window, so a backcast span at patch
-        0 and an interior infill both land off the left edge — drawn correctly, seen by nobody.
-        """
-        if not spans:
-            return
-        ct = self.chart_transform
-        lo = min(float(s) for s, _L in spans)
-        hi = max(float(s + L) for s, L in spans)
-        width = ct.cx_max - ct.cx_min
-        if lo >= ct.cx_min and hi <= ct.cx_max:
-            return
-        if hi - lo >= width:                      # too wide to frame: show its head
-            new_min = max(0.0, lo - 1.0)
-        else:
-            new_min = max(0.0, (lo + hi) / 2.0 - width / 2.0)
-        ct.update(chart_x_min=new_min, chart_x_max=new_min + width)
-
     def _clear_prediction(self) -> None:
-        """Drop the shown forecast: its rows are keyed to the patches the head was asked about,
-        so any change to the masked set or the context would draw one set's fan over another's."""
+        """Drop the shown forecast: it is keyed to the context it was run on."""
         self.state.prediction.median_bg = None
         self.state.prediction.bands = None
-        self.state.prediction.span_patches = None
         self.state.prediction.overrides_raw = None
         self.state.prediction.attribution = None
         self.state.last_forward = None
@@ -1543,8 +1394,6 @@ class T1DMAIGui:
             self.state.status_message = "Sim advance produced no new patches"
             return
         self.state.clear_overrides()
-        # Context grew, so spans sit on different data now; reset rather than re-anchor silently.
-        self.state.clear_mask_spans()
         self._clear_prediction()
         # Keep zoom but follow NOW; n_added is the NET shift, 0 once the buffer is saturated.
         if n_added:
@@ -1619,7 +1468,6 @@ class T1DMAIGui:
 
         # Evaluated window is context now; the band's prediction zone no longer exists.
         self._clear_prediction()
-        self.state.clear_mask_spans()
 
         self.state.status_message = (
             f"Eval: MAE {mae:.1f} · RMSE {rmse:.1f} · "
@@ -1667,7 +1515,6 @@ class T1DMAIGui:
         if self.state.bg_raw is not None:
             self.state.bg_raw[:] = DISPLAY_CHANNEL_CLEAR_DEFAULTS[0]
         self.state.clear_overrides()
-        self.state.clear_mask_spans()
         self._clear_prediction()
         self.state.status_message = "Cleared all curves — paint and press Enter"
         self._needs_redraw = True
@@ -1676,7 +1523,6 @@ class T1DMAIGui:
         import random
         self.state.patient_seed = random.randint(0, 100000)
         self.state.clear_overrides()
-        self.state.clear_mask_spans()
         self.state.last_eval = None
         # the previous patient's band was built for a different context and last_bg
         self._clear_prediction()
@@ -1925,122 +1771,6 @@ class T1DMAIGui:
         self._compile_curve_overrides()
 
 
-    def _patch_at(self, mx: int) -> int:
-        """The patch under screen x, floored: the head emits one slot per masked patch, so a
-        half-patch mask has no representation."""
-        cx, _cy = self.chart_transform.screen_to_chart(float(mx), float(self.chart_transform.sy))
-        return int(math.floor(cx))
-
-    def _handle_mask_down(self, mx: int, my: int) -> None:
-        """Begin a drag, or select an existing span; ctrl-click removes one."""
-        if self.state.context is None or not self._is_in_chart(mx, my):
-            return
-        patch = self._patch_at(mx)
-        for idx, span in enumerate(self.state.mask_spans):
-            if span.start <= patch <= span.last:
-                if self.pygame.key.get_mods() & self.pygame.KMOD_CTRL:
-                    self.state.remove_mask_span(idx)
-                    self._clear_prediction()
-                    self.state.status_message = "Span removed"
-                else:
-                    self.state.selected_mask_idx = idx
-                    self.state.status_message = self._anchor_readout()
-                    # Strips explain ONE span; selection moved, so re-aim rather than drop.
-                    if self.state.attn_overlay_visible:
-                        self.state.prediction.attribution = None
-                        roll = _selected_roll(self.state)
-                        if roll is not None:
-                            roll['span'] = self.state.selected_span(self._n_pred())
-                        if not self._run_attribution_async():
-                            self.state.status_message += ' — predict to remap'
-                self._needs_redraw = True
-                return
-        self.state.mask_drag_start = patch
-        self.state.mask_drag_end = patch
-        self._needs_redraw = True
-
-    def _handle_mask_motion(self, mx: int, my: int) -> None:
-        if self.state.mask_drag_start < 0:
-            return
-        self.state.mask_drag_end = self._patch_at(mx)
-        self._needs_redraw = True
-
-    def _handle_mask_release(self, mx: int, my: int) -> None:
-        """Commit the drag as one span, or report why it was refused."""
-        if self.state.mask_drag_start < 0:
-            return
-        lo = min(self.state.mask_drag_start, self.state.mask_drag_end)
-        hi = max(self.state.mask_drag_start, self.state.mask_drag_end)
-        self.state.mask_drag_start = -1
-        self.state.mask_drag_end = -1
-        n_ctx = self.state.n_ctx()
-        # Clamp before asking: patch n_ctx-1 is the trailing span's separator, already masked.
-        lo = max(0, lo)
-        hi = min(hi, n_ctx - 2)
-        if hi < lo:
-            self.state.status_message = (
-                f"Nothing to mask there — the forecast already covers patch "
-                f"{n_ctx} on, and patch {n_ctx - 1} is its separator"
-            )
-            self._needs_redraw = True
-            return
-        reason = self.state.add_mask_span(lo, hi - lo + 1, self._n_pred())
-        if reason:
-            self.state.status_message = f"Refused: {reason}"
-        else:
-            from config import MAX_MASKED_PATCHES
-            self._clear_prediction()
-            left = self.state.mask_budget_left(self._n_pred())
-            self.state.status_message = (
-                f"Masked patches {lo}–{hi} · "
-                f"{self.state.masked_patch_count(self._n_pred())}/"
-                f"{MAX_MASKED_PATCHES} slots, {left} free"
-            )
-        self._needs_redraw = True
-
-    def _forecast_rows(self) -> tuple[np.ndarray | None, int]:
-        """``(median_bg over the forecast rows, count of other masked patches)``, ``(None, 0)``
-        with no prediction.
-
-        Rows at patch ``>= n_ctx`` are the trailing span; backcast/infill rows pool separately.
-        """
-        pred = self.state.prediction
-        if pred.median_bg is None or len(pred.median_bg) == 0:
-            return None, 0
-        patches = pred.span_patches
-        if patches is None or pred.bands is None:
-            return pred.median_bg, 0
-        P = pred.bands.shape[0]
-        if len(patches) != P or len(pred.median_bg) % P:
-            return pred.median_bg, 0
-        rows = np.asarray(pred.median_bg).reshape(P, -1)
-        keep = np.asarray(patches) >= self.state.n_ctx()
-        if not keep.any():
-            return pred.median_bg, 0
-        return rows[keep].reshape(-1), int((~keep).sum())
-
-    def _anchor_readout(self) -> str:
-        """The SELECTED span's anchor in mg/dL, the forecast's when none is.
-
-        One-sided, left-preferring: left neighbour's last step, or right's first at patch 0.
-        """
-        from config import PATCH_SIZE
-        if self.state.bg_raw is None:
-            return "Anchor: —"
-        patch, step = self.state.selected_anchor_cell(self._n_pred())
-        idx = patch * PATCH_SIZE + step
-        if not 0 <= idx < len(self.state.bg_raw):
-            return "Anchor: —"
-        idx_sel = self.state.selected_mask_idx
-        if 0 <= idx_sel < len(self.state.mask_spans):
-            span = self.state.mask_spans[idx_sel]
-            which = f"span {span.start}–{span.last}"
-            side = "right" if span.start == 0 else "left"
-        else:
-            which, side = "forecast", "left"
-        return (f"Anchor: {float(self.state.bg_raw[idx]):.0f} mg/dL "
-                f"({which}, {side} · patch {patch})")
-
     def _compile_curve_overrides(self) -> None:
         """Recompile the painted announcement for the canvas preview.
 
@@ -2146,12 +1876,6 @@ class T1DMAIGui:
     def _run_rolling_async(self) -> None:
         if self.state.context is None or self.model is None:
             return
-        # predict_rolling is right-edge only; drop spans rather than shade a span it ignores.
-        if self.state.mask_spans:
-            self.state.clear_mask_spans()
-            self.state.status_message = (
-                "Rolling is right-edge only — masked spans cleared"
-            )
         # Claimed synchronously; stops a second _do_roll_forward over-incrementing prediction_rolls.
         self.state.is_computing = True
 
@@ -2204,15 +1928,11 @@ class T1DMAIGui:
                 # per-roll medians concatenated, with their per-τ envelope
                 self.state.prediction.median_bg = result['pred_bg'].cpu().numpy()
                 self.state.prediction.bands = result['bands'].cpu().numpy()
-                # Rolling is right-edge; clear any per-span mapping the last masked prediction left.
-                self.state.prediction.span_patches = None
                 # Record every roll's inputs; the strips read whichever roll the user steps to.
                 self.state.prediction.attribution = None
                 self.state.last_forward = {
                     'rolls': [{
                         'context': ri['context'],
-                        'mask_spans': None,
-                        'span': None,
                         'overrides': ri['overrides'],
                         'offset': int(ri['offset']),
                         'label': f"roll {k}",
@@ -2456,45 +2176,22 @@ class T1DMAIGui:
             cy += TOGGLE_ROW_PITCH
         y += ch_card_h + ui_px(10)
 
-        # the masked set is what the model was asked about, so it sits beside the patient
-        from config import MAX_MASKED_PATCHES
-        from gui_state import MASK_PRESET_LABELS
-        n_pred_ui = self._n_pred()
-        span_rows = self.state.mask_spans[:4]
         mask_card_h = (
             ui_px(14)
             + self._font_large.get_height() + ui_px(4)
-            + (3 + len(span_rows)) * LINE_GAP_SM
+            + LINE_GAP_SM
             + ui_px(8)
         )
         self._draw_panel_card(surface, inner_x, y, inner_w, mask_card_h)
         cy = y + ui_px(10)
         cx = inner_x + ui_px(12)
         cw = inner_w - ui_px(24)
-        cy = self._draw_section_header(surface, cx, cy, "Mask", ACCENT_ACTIONS)
-        self._draw_kv(surface, cx, cy, cw, "Preset",
-                      MASK_PRESET_LABELS.get(self.state.mask_preset, "custom"))
-        cy += LINE_GAP_SM
-        self._draw_kv(
-            surface, cx, cy, cw, "Slots",
-            f"{self.state.masked_patch_count(n_pred_ui)} / {MAX_MASKED_PATCHES}"
-            f"  ({self.state.mask_budget_left(n_pred_ui)} free)",
-        )
-        cy += LINE_GAP_SM
+        cy = self._draw_section_header(surface, cx, cy, "Horizon", ACCENT_ACTIONS)
         self._draw_kv(surface, cx, cy, cw, "Doses",
                       self.state.masked_channel_policy,
-                      val_color=(MASK_OOD_COLOR
+                      val_color=(POLICY_WARN_COLOR
                                  if self.state.masked_channel_policy != 'announced'
                                  else TEXT_COLOR))
-        cy += LINE_GAP_SM
-        for i, span in enumerate(span_rows):
-            sel = (i == self.state.selected_mask_idx)
-            self._draw_kv(
-                surface, cx, cy, cw,
-                f"{'▸' if sel else ' '} patches", f"{span.start}–{span.last}",
-                val_color=MASK_EDGE_COLOR if sel else TEXT_DIM_COLOR,
-            )
-            cy += LINE_GAP_SM
         y += mask_card_h + ui_px(10)
 
         display_label = self._font_small.render(
@@ -2509,8 +2206,7 @@ class T1DMAIGui:
         y += ui_px(4)
         y += ui_px(8)
 
-        # FORECAST rows only; pooling backcast/infill in would mix two different questions.
-        pred_bg, n_filled = self._forecast_rows()
+        pred_bg = self.state.prediction.median_bg
         if pred_bg is not None and len(pred_bg) > 0:
             from config import PATCH_SIZE
             n_steps = len(pred_bg)
@@ -2525,7 +2221,7 @@ class T1DMAIGui:
                 + self._font_large.get_height() + ui_px(4)
                 + bar_h + ui_px(6)               # TIR bar
                 + self._font_small.get_height() + ui_px(8)  # TIR label
-                + (5 if n_filled else 4) * LINE_GAP_SM
+                + 4 * LINE_GAP_SM
                 + SECTION_GAP_SM + 3 * LINE_GAP_SM  # Clock sub-block (up to 3 rows)
                 + ui_px(8)
             )
@@ -2560,11 +2256,6 @@ class T1DMAIGui:
 
             self._draw_kv(surface, cx, cy, cw, "Horizon", f"{horizon_h:.1f} h")
             cy += LINE_GAP_SM
-            if n_filled:
-                self._draw_kv(surface, cx, cy, cw, "Also filled",
-                              f"{n_filled} masked patches",
-                              val_color=MASK_EDGE_COLOR)
-                cy += LINE_GAP_SM
             self._draw_kv(surface, cx, cy, cw, "Range",
                           f"{pred_min:.0f} – {pred_max:.0f} mg/dL",
                           val_color=TEXT_COLOR)
@@ -3066,26 +2757,15 @@ class T1DMAIGui:
                         ctx_vals[visible_start:visible_end],
                         raw_min, raw_max, cy_min, cy_max,
                     )
-                    if disp_ch == 0 and self.state.mask_spans:
-                        # Break the truth line under a masked span rather than reveal the answer.
-                        for seg_t, seg_y in _split_at_masked(
-                            ctx_times, y_ctx, self.state.mask_spans,
-                        ):
-                            draw_curve(surf, local_transform, seg_t, seg_y,
-                                       color, width=2)
-                    else:
-                        draw_curve(surf, local_transform, ctx_times, y_ctx,
-                                   color, width=2)
+                    draw_curve(surf, local_transform, ctx_times, y_ctx,
+                               color, width=2)
 
-            # One fan PER SPAN: span_patches is predict's mask_idx, slot j is patch mask_idx[j].
             if has_pred and disp_ch == 0:
                 pred_bg = np.asarray(median_bg, dtype=np.float32)
                 P = bands.shape[0]
                 rows = pred_bg.reshape(P, -1)
-                patches = self.state.prediction.span_patches
-                if patches is None or len(patches) != P:
-                    patches = n_ctx + np.arange(P, dtype=np.int64)
-                for lo, hi in _contiguous_runs(np.asarray(patches, dtype=np.int64)):
+                patches = n_ctx + np.arange(P, dtype=np.int64)
+                for lo, hi in ((0, P),):
                     seg = rows[lo:hi].reshape(-1)
                     seg_drawn = (
                         _smooth_1d(seg, MU_SMOOTH_STEPS)
@@ -3120,70 +2800,10 @@ class T1DMAIGui:
                            width=2, alpha=PREDICTION_LINE_ALPHA)
 
         self._draw_curve_events(surf, local_transform, n_ctx)
-        self._draw_mask_spans(surf, local_transform, n_ctx)
-
         draw_now_line(surf, local_transform, n_ctx,
                       font=self._font_small, text_color=TEXT_DIM_COLOR)
 
         return surf
-
-    def _draw_mask_spans(
-        self,
-        surf: 'pygame.Surface',
-        local_transform,
-        n_ctx: int,
-    ) -> None:
-        """Shade the user's masked spans and the drag in flight.
-
-        Not the trailing forecast span: the NOW line and the prediction-zone shading mark it
-        already, and the user cannot remove it.
-        """
-        pygame = self.pygame
-        h = int(local_transform.sh)
-        w = int(local_transform.sw)
-        if h <= 0 or w <= 0:
-            return
-
-        ood = {}
-        if self.state.mask_spans and self.state.context is not None:
-            from gui_state import mask_span_ood
-            n_pred = self._n_pred()
-            try:
-                emitted = self.state.emitted_mask_spans(n_pred)
-                ood = mask_span_ood(emitted, n_ctx, n_pred)
-            except AssertionError:
-                ood = {}
-
-        def _shade(lo: float, hi: float, alpha: int, edge: bool) -> None:
-            sx_l = int(max(0.0, local_transform.x_to_screen(lo)))
-            sx_r = int(min(float(w), local_transform.x_to_screen(hi)))
-            if sx_r <= sx_l:
-                return
-            band = pygame.Surface((sx_r - sx_l, h), pygame.SRCALPHA)
-            band.fill((*MASK_SPAN_COLOR, alpha))
-            surf.blit(band, (sx_l, 0))
-            if edge:
-                pygame.draw.line(surf, MASK_EDGE_COLOR, (sx_l, 0), (sx_l, h), 1)
-                pygame.draw.line(surf, MASK_EDGE_COLOR, (sx_r - 1, 0), (sx_r - 1, h), 1)
-
-        for idx, span in enumerate(self.state.mask_spans):
-            selected = (idx == self.state.selected_mask_idx)
-            _shade(float(span.start), float(span.end),
-                   MASK_SPAN_SELECTED_ALPHA if selected else MASK_SPAN_ALPHA,
-                   edge=True)
-            label = f"{span.start}–{span.last}"
-            sx = int(local_transform.x_to_screen(float(span.start))) + 4
-            img = self._font_small.render(label, True, MASK_EDGE_COLOR)
-            surf.blit(img, (sx, 4))
-            # A HINT, never a block: the fan is drawn, just uncalibrated by the sampler.
-            if idx in ood:
-                warn = self._font_small.render("OOD", True, MASK_OOD_COLOR)
-                surf.blit(warn, (sx, 4 + img.get_height() + 2))
-
-        if self.state.mask_drag_start >= 0:
-            lo = min(self.state.mask_drag_start, self.state.mask_drag_end)
-            hi = max(self.state.mask_drag_start, self.state.mask_drag_end)
-            _shade(float(lo), float(hi + 1), MASK_DRAG_ALPHA, edge=False)
 
     def _draw_curve_events(
         self,
@@ -3284,30 +2904,10 @@ class T1DMAIGui:
         pygame.draw.rect(surface, (22, 22, 30), (cp_x, cp_y, cp_w, cp_h))
         pygame.draw.line(surface, GRID_COLOR, (cp_x, cp_y), (cp_x + cp_w, cp_y))
 
-        from gui_state import TOOL_CURVE_EDITOR, TOOL_MASK, TOOL_PENCIL
+        from gui_state import TOOL_CURVE_EDITOR, TOOL_PENCIL
         tool = self.state.active_tool
 
-        if tool == TOOL_MASK:
-            from config import MAX_MASKED_PATCHES
-            n_pred = self._n_pred()
-            n_ctx = self.state.n_ctx()
-            lines = [
-                f"Mask — drag over the context to mask patches. "
-                f"{self.state.masked_patch_count(n_pred)}/{MAX_MASKED_PATCHES} slots, "
-                f"{self.state.mask_budget_left(n_pred)} free.",
-                f"1 = forecast  2 = begin-fill  3 = infill. Click a span to select "
-                f"(its anchor is shown), Ctrl+click or Del to remove.",
-                f"The trailing {n_pred} patches from {n_ctx} on are always masked — "
-                f"the future carries no reading. M = exit tool.",
-            ]
-            line_h = self._font_small.get_height() + ui_px(4)
-            for j, line in enumerate(lines):
-                img = self._font_small.render(line, True, TEXT_COLOR)
-                surface.blit(img, (cp_x + 10, cp_y + 10 + j * line_h))
-            img = self._font_small.render(
-                self._anchor_readout(), True, MASK_EDGE_COLOR)
-            surface.blit(img, (cp_x + 10, cp_y + 10 + len(lines) * line_h))
-        elif tool == TOOL_CURVE_EDITOR:
+        if tool == TOOL_CURVE_EDITOR:
             ch_name = self.state.channel_names[self.state.selected_edit_channel]
             lines = [
                 f"Curve Editor — channel: {ch_name}  (Tab to cycle)",
@@ -3331,7 +2931,7 @@ class T1DMAIGui:
                 surface.blit(img, (cp_x + 10, cp_y + 10 + j * line_h))
         else:
             lines = [
-                "SPC=Predict 2h  L/Shift+SPC=Long Predict  W=What-If  P=Pencil  M=Mask  F=Roll  G=Sim Fwd  V=Eval  R=Reset",
+                "SPC=Predict 2h  L/Shift+SPC=Long Predict  W=What-If  P=Pencil  F=Roll  G=Sim Fwd  V=Eval  R=Reset",
                 "E=Curve Editor  Tab=Cycle edit channel  C=Clear All curves  N=New Patient  S=Screenshot",
                 "1-3=Toggle channels (BG/Carbs/Insulin)  A=Toggle all  "
                 "T=Attention strips  [ / ]=Attention layer  , / .=Attention roll  Q=Quit",
@@ -3437,11 +3037,10 @@ class T1DMAIGui:
         pygame.draw.line(surface, GRID_COLOR, (0, bar_y), (self.width, bar_y))
 
         n_ctx = self.state.context.shape[0] if self.state.context is not None else 0
-        n_pred = self._n_pred()
         status_text = (
             f"Mode: {self.state.mode_label} | "
             f"Context: {n_ctx} patches | "
-            f"Masked: {self.state.masked_patch_count(n_pred)} | "
+            f"Horizon: {self._n_pred()} | "
             f"Policy: {self.state.masked_channel_policy} | "
             f"Seed: {self.state.patient_seed} | "
             f"{self.state.status_message}"
@@ -3493,7 +3092,7 @@ class T1DMAIGui:
         # Cells with no input to attribute: masked BG, plus dose channels under a blind policy.
         from gui_state import dose_painting_enabled
         withheld = np.zeros(attrib.channels.shape[0], dtype=bool)
-        withheld[attrib.masked_patches] = True
+        withheld[int(attrib.n_ctx):] = True
         blind = not dose_painting_enabled(self.state.masked_channel_policy)
         # ONE scale across every channel, else a per-row scale flattens their relative import.
         scale = self._display_scale(attrib.channels, lo, hi)
@@ -3571,8 +3170,8 @@ class T1DMAIGui:
             pygame.draw.line(surface, GRID_COLOR, (now_x, block_y),
                              (now_x, block_y + ATTN_BLOCK_HEIGHT))
         if attrib is not None:
-            start, length = attrib.span
-            start += offset
+            start = int(attrib.n_ctx) + offset
+            length = attrib.channels.shape[0] - int(attrib.n_ctx)
             sx_l = max(block_x, min(int(round(ct.x_to_screen(float(start)))),
                                     block_x + block_w))
             sx_r = max(block_x, min(int(round(ct.x_to_screen(float(start + length)))),
@@ -3648,7 +3247,7 @@ class T1DMAIGui:
                     f'{float(mass[patch_idx]):.4f} ({share:.2f}x even)',
                     ATTN_MASS_COLOR,
                 ))
-                masked_here = patch_idx in set(attrib.masked_patches.tolist())
+                masked_here = patch_idx >= int(attrib.n_ctx)
                 from gui_state import dose_painting_enabled
                 blind = not dose_painting_enabled(self.state.masked_channel_policy)
                 for ch, ch_label in enumerate(ATTN_ROW_LABELS[1:]):
@@ -3769,9 +3368,6 @@ class T1DMAIGui:
         elif key == pygame.K_p:
             self._do_pencil()
 
-        elif key == pygame.K_m:
-            self._do_mask_tool()
-
         elif key == pygame.K_f:
             self._do_roll_forward()
 
@@ -3791,17 +3387,8 @@ class T1DMAIGui:
             self._do_screenshot()
 
         elif key in (pygame.K_1, pygame.K_2, pygame.K_3):
-            from gui_state import (
-                MASK_PRESET_BEGIN_FILL, MASK_PRESET_FORECAST, MASK_PRESET_INFILL,
-                TOOL_MASK,
-            )
             idx = key - pygame.K_1
-            # 1/2/3 place the presets while the mask tool is up, else toggle channels
-            presets = (MASK_PRESET_FORECAST, MASK_PRESET_BEGIN_FILL,
-                       MASK_PRESET_INFILL)
-            if self.state.active_tool == TOOL_MASK and idx < len(presets):
-                self._do_mask_preset(presets[idx])
-            elif idx < len(self.state.channel_visible):
+            if idx < len(self.state.channel_visible):
                 self.state.toggle_channel(idx)
                 self._toggles[idx].state = self.state.channel_visible[idx]
                 self._needs_redraw = True
@@ -3884,14 +3471,7 @@ class T1DMAIGui:
                 self._do_undo()
 
         elif key == pygame.K_DELETE:
-            from gui_state import TOOL_MASK
-            if (self.state.active_tool == TOOL_MASK
-                    and 0 <= self.state.selected_mask_idx < len(self.state.mask_spans)):
-                self.state.remove_mask_span(self.state.selected_mask_idx)
-                self._clear_prediction()
-                self.state.status_message = "Span removed"
-                self._needs_redraw = True
-            elif (0 <= self.state.selected_event_idx < len(self.state.curve_events)):
+            if (0 <= self.state.selected_event_idx < len(self.state.curve_events)):
                 self._snapshot_for_undo()
                 del self.state.curve_events[self.state.selected_event_idx]
                 self.state.selected_event_idx = -1
@@ -3962,18 +3542,16 @@ class T1DMAIGui:
                     if self._panning:
                         self._handle_pan_motion(event.pos[0])
                     else:
-                        from gui_state import TOOL_CURVE_EDITOR, TOOL_MASK, TOOL_PENCIL
+                        from gui_state import TOOL_CURVE_EDITOR, TOOL_PENCIL
                         if (self.state.active_tool == TOOL_CURVE_EDITOR
                                 and self.state.dragging_point is not None):
                             self._handle_curve_drag(event.pos[0], event.pos[1])
                         elif (self.state.active_tool == TOOL_PENCIL
                                 and self._pencil_drawing):
                             self._handle_pencil_motion(event.pos[0], event.pos[1])
-                        elif self.state.active_tool == TOOL_MASK:
-                            self._handle_mask_motion(event.pos[0], event.pos[1])
 
                 elif event.type == pygame.MOUSEBUTTONDOWN:
-                    from gui_state import TOOL_CURVE_EDITOR, TOOL_MASK, TOOL_PENCIL
+                    from gui_state import TOOL_CURVE_EDITOR, TOOL_PENCIL
                     if (event.button == 1
                             and self._is_in_events_panel(event.pos[0], event.pos[1])):
                         if self._handle_events_panel_click(event.pos[0], event.pos[1]):
@@ -3990,10 +3568,6 @@ class T1DMAIGui:
                             and self.state.active_tool == TOOL_PENCIL
                             and self._is_in_chart(event.pos[0], event.pos[1])):
                         self._handle_pencil_down(event.pos[0], event.pos[1])
-                    elif (event.button == 1
-                            and self.state.active_tool == TOOL_MASK
-                            and self._is_in_chart(event.pos[0], event.pos[1])):
-                        self._handle_mask_down(event.pos[0], event.pos[1])
 
                 elif event.type == pygame.MOUSEBUTTONUP:
                     if event.button in (2, 3):
@@ -4001,7 +3575,6 @@ class T1DMAIGui:
                     if event.button == 1:
                         self._handle_curve_release(event.pos[0], event.pos[1])
                         self._handle_pencil_release(event.pos[0], event.pos[1])
-                        self._handle_mask_release(event.pos[0], event.pos[1])
 
                 elif event.type == pygame.MOUSEWHEEL:
                     if self._is_in_sidebar(last_mx, last_my):

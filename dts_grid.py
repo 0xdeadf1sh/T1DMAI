@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import numpy as np
 
+import config  # noqa: F401  puts T1DMSIM on sys.path, which its padova import needs
 # the suite's physical BG floor, imported rather than restated; feeds the units tripwire below
 from T1DMSIM.simulator import BG_CLAMP_MIN
 

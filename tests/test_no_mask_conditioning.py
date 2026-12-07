@@ -74,7 +74,7 @@ def test_masked_patches_withhold_bg_and_announce_the_bit():
     a withheld patch as OBSERVED, at the right shapes and with a legal-looking z in
     the bg slot. Assert it REPRODUCES the mask, not that it is somewhere non-zero."""
     from data import T1DMDataset, BG_MASKED_FEAT
-    from config import PATCH_SIZE, N_INPUT_FEATURES, CHANNEL_TO_FEAT
+    from config import PATCH_SIZE, N_INPUT_FEATURES, CHANNEL_TO_FEAT, PREDICTION_PATCHES
     from normalization import CHANNEL_NAMES, normalize
 
     stats = _get_stats()
@@ -100,16 +100,16 @@ def test_masked_patches_withhold_bg_and_announce_the_bit():
         T = patches.shape[0]
         feat_grid = patches.reshape(T, PATCH_SIZE, N_INPUT_FEATURES)
 
-        bfd = s['bg_formula_data']
         masked = np.zeros(T, dtype=bool)
-        masked[bfd['mask_idx'][bfd['valid']]] = True
+        masked[int(s['n_context_patches']):] = True
+        assert int(masked.sum()) == PREDICTION_PATCHES
         n_masked_seen += int(masked.sum())
 
         # per-patch bit, step-major: all PATCH_SIZE columns of the bg_masked feat
         bit = feat_grid[:, :, BG_MASKED_FEAT]
         assert np.array_equal(bit, np.repeat(masked[:, None], PATCH_SIZE, axis=1)
                               .astype(np.float32)), (
-            f"feat {BG_MASKED_FEAT} does not reproduce the sampled mask "
+            f"feat {BG_MASKED_FEAT} does not reproduce the horizon "
             f"(sample {idx}): announced {sorted(np.flatnonzero(bit.any(axis=1)))} "
             f"vs masked {sorted(np.flatnonzero(masked))}")
 
@@ -145,7 +145,7 @@ def test_masked_patches_withhold_bg_and_announce_the_bit():
 def test_collate_no_reveal_mask():
     """The announcement bit survives the left-pad, rebased onto the padded axis."""
     from data import T1DMDataset, collate_fn, BG_MASKED_FEAT
-    from config import PATCH_DIM, N_INPUT_FEATURES, PATCH_SIZE
+    from config import PATCH_DIM, N_INPUT_FEATURES, PATCH_SIZE, PREDICTION_PATCHES
 
     stats = _get_stats()
     dataset = T1DMDataset(master_seed=42, total_steps=8, batch_size=4,
@@ -160,14 +160,18 @@ def test_collate_no_reveal_mask():
 
     bit = batch['patches'][..., BG_MASKED_FEAT::N_INPUT_FEATURES]   # (B, max_T, S)
     assert bit.shape[-1] == PATCH_SIZE
-    mask_idx = batch['bg_formula_data']['mask_idx']
-    valid = batch['bg_formula_data']['valid']
+    max_T = batch['patches'].shape[1]
+    expected = list(range(max_T - PREDICTION_PATCHES, max_T))
+    attn = batch['attn_mask']
     for i in range(len(samples)):
         announced = torch.nonzero(bit[i].any(dim=-1)).flatten().tolist()
-        expected = sorted(set(mask_idx[i][valid[i]].tolist()))
         assert announced == expected, (
-            f"sample {i}: announced patches {announced} != masked set {expected} "
+            f"sample {i}: announced patches {announced} != horizon {expected} "
             "on the PADDED axis")
+        n_pad = max_T - samples[i]['n_context_patches'] - PREDICTION_PATCHES
+        # evidence never reads a prediction; a horizon row reads every real column
+        assert not attn[i, n_pad:max_T - PREDICTION_PATCHES, expected].any()
+        assert attn[i, expected, n_pad:].all()
     print(f"\n[DUMP] collate | keys={sorted(batch.keys())}; patch last-dim="
           f"{int(batch['patches'].shape[-1])}; feat {BG_MASKED_FEAT} matches the "
-          f"rebased mask_idx ✓")
+          f"padded horizon and the attention mask follows it ✓")

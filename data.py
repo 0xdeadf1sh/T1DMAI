@@ -16,7 +16,6 @@ from config import (
     PATCH_SIZE, N_INPUT_FEATURES, PATCH_DIM, INPUT_LAYOUT, INPUT_LAYOUTS,
     CHANNEL_TO_FEAT, NON_MASKABLE_FEATS, MASKABLE_FEATS,
     MIN_CONTEXT_PATCHES, MAX_CONTEXT_PATCHES, PREDICTION_PATCHES,
-    MASK_MAX_SPANS, MASK_RIGHT_EDGE_QUOTA, MASK_SPAN_LENGTHS, MAX_MASKED_PATCHES,
     PATIENT_UNIFORM_SAMPLE_PROB,
     SIMULATOR_WARMUP_HOURS,
     TIME_PROBE_ENABLED, TIME_PROBE_CROSS_WINDOW_WEIGHT,
@@ -673,129 +672,25 @@ def make_calibration_dataset(
     )
 
 
-def sample_mask_spans(
-    seq_len: int,
-    rng: np.random.Generator,
-    pin_right: int | None = None,
-) -> list[tuple[int, int]]:
-    """The masked spans of one sample over a ``seq_len``-patch window, left to right.
+def anchor_step(n_ctx: int) -> int:
+    """Window-relative step of the forecast anchor: the last step of the last context patch."""
+    return n_ctx * PATCH_SIZE - 1
 
-    ``(start_patch, length)`` pairs; semantics in this repo's CLAUDE.md, mirrored in
-    ``d_balance``. ``pin_right`` fixes the last span flush right at that length.
+
+def mask_horizon(patches: torch.Tensor, n_ctx: int,
+                 blind_fill: dict[int, float] | None = None) -> None:
+    """Withhold bg over the trailing PREDICTION_PATCHES of ``patches`` (T, PATCH_DIM), in place.
+
+    Sets the bg_masked bit there; under ``blind_fill`` the doses are withheld too.
     """
-    assert pin_right is None or 0 < pin_right <= MAX_MASKED_PATCHES, (
-        f"pin_right={pin_right} must fit MAX_MASKED_PATCHES={MAX_MASKED_PATCHES}")
-    lengths_pool = np.asarray(MASK_SPAN_LENGTHS, dtype=np.int64)
-    n_spans = int(rng.integers(1, MASK_MAX_SPANS + 1))
-
-    # Rejection is on the LENGTH VECTOR as a whole.
-    while True:
-        span_lengths = rng.choice(lengths_pool, size=n_spans, replace=True)
-        if pin_right is not None:
-            span_lengths[-1] = pin_right
-        if int(span_lengths.sum()) <= MAX_MASKED_PATCHES:
-            break
-
-    total_masked = int(span_lengths.sum())
-    # One mandatory visible patch per interior boundary, charged up front.
-    slack = seq_len - total_masked - (n_spans - 1)
-    if slack < 0:
-        raise RuntimeError(
-            f"window of {seq_len} patches cannot hold {n_spans} spans of "
-            f"total length {total_masked} with separators"
-        )
-
-    def _compose(slack_: int, n_gaps_: int) -> np.ndarray:
-        """``slack_`` stars into ``n_gaps_`` ordered bins, uniform over compositions.
-
-        Choosing the ``n_gaps_ - 1`` bar positions out of ``slack_ + n_gaps_ - 1``
-        slots without replacement is exactly that uniform draw.
-        """
-        if n_gaps_ == 1:
-            return np.array([slack_], dtype=np.int64)
-        bars_ = np.sort(rng.choice(slack_ + n_gaps_ - 1, size=n_gaps_ - 1,
-                                   replace=False))
-        g = np.empty(n_gaps_, dtype=np.int64)
-        g[0] = bars_[0]
-        g[1:-1] = bars_[1:] - bars_[:-1] - 1
-        g[-1] = slack_ + n_gaps_ - 2 - bars_[-1]
-        return g
-
-    spans: list[tuple[int, int]] = []
-    # Pins the LAST span at the final patch; rest compose over the prefix, trailing gap fixed at 0.
-    last = int(span_lengths[-1])
-    right_edge = pin_right is not None or (
-        MASK_RIGHT_EDGE_QUOTA > 0.0 and rng.random() < MASK_RIGHT_EDGE_QUOTA)
-
-    if right_edge and n_spans == 1:
-        spans.append((seq_len - last, last))
-    elif right_edge:
-        gaps = _compose(slack, n_spans)          # n_spans-1 spans -> n_spans gaps
-        pos = 0
-        for i in range(n_spans - 1):
-            pos += int(gaps[i])
-            spans.append((pos, int(span_lengths[i])))
-            pos += int(span_lengths[i]) + 1
-        spans.append((seq_len - last, last))
-    else:
-        gaps = _compose(slack, n_spans + 1)
-        pos = 0
-        for i in range(n_spans):
-            pos += int(gaps[i])
-            spans.append((pos, int(span_lengths[i])))
-            pos += int(span_lengths[i])
-            if i < n_spans - 1:
-                pos += 1                  # the mandatory visible separator
-        assert pos + int(gaps[-1]) == seq_len
-
-    assert all(
-        spans[i][0] > spans[i - 1][0] + spans[i - 1][1] for i in range(1, n_spans)
-    ), f"abutting masked spans {spans} at seq_len={seq_len}"
-    assert spans[0][0] >= 0 and spans[-1][0] + spans[-1][1] <= seq_len, (
-        f"masked spans {spans} fall outside a {seq_len}-patch window")
-    return spans
-
-
-def _anchor_step_for_span(start_patch: int, length: int) -> int:
-    """Window-relative step index of one masked span's anchor.
-
-    ONE-SIDED, LEFT-PREFERRING: last step of the left neighbour, or first of the right at patch 0.
-    """
-    if start_patch > 0:
-        return start_patch * PATCH_SIZE - 1
-    return (start_patch + length) * PATCH_SIZE
-
-
-def _mask_slots(
-    spans: list[tuple[int, int]],
-    seq_len: int,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Spans expanded into the head's fixed ``MAX_MASKED_PATCHES`` (= M) slots.
-
-    ``(mask_idx, valid, d, anchor_step)``, length M; padded slots gather patch 0, valid=False.
-    ``d`` (nearest-side) and the anchor (ONE-SIDED left-preferring) disagree by construction.
-    """
-    M = MAX_MASKED_PATCHES
-    mask_idx = np.zeros(M, dtype=np.int64)
-    valid = np.zeros(M, dtype=bool)
-    d = np.zeros(M, dtype=np.int64)
-    anchor_step = np.zeros(M, dtype=np.int64)
-
-    slot = 0
-    for start_patch, length in spans:
-        has_left = start_patch > 0
-        has_right = start_patch + length < seq_len
-        step = _anchor_step_for_span(start_patch, length)
-        for j in range(length):
-            mask_idx[slot] = start_patch + j
-            valid[slot] = True
-            anchor_step[slot] = step
-            left = j + 1 if has_left else length + seq_len
-            right = length - j if has_right else length + seq_len
-            d[slot] = min(left, right)
-            slot += 1
-    assert slot <= M, f"{slot} masked patches exceeds MAX_MASKED_PATCHES={M}"
-    return mask_idx, valid, d, anchor_step
+    rows = torch.arange(n_ctx, n_ctx + PREDICTION_PATCHES)
+    for feat_idx in NON_MASKABLE_FEATS:
+        patches[rows, feat_idx::N_INPUT_FEATURES] = 0.0
+    if blind_fill is not None:
+        flags = torch.zeros(patches.shape[0], dtype=torch.bool)
+        flags[rows] = True
+        blind_masked_doses(patches, flags, blind_fill)
+    patches[rows, BG_MASKED_FEAT::N_INPUT_FEATURES] = 1.0
 
 
 def _build_sample(
@@ -900,50 +795,30 @@ def _build_sample(
     patches_3d = window.reshape(total_patches_needed, PATCH_SIZE, N_INPUT_FEATURES)
 
     seq_len = total_patches_needed
-    # The tail is a behaviour-off counterfactual, so it is the horizon and never model input.
-    spans = sample_mask_spans(
-        seq_len, rng, pin_right=PREDICTION_PATCHES if boundary else None)
-    masked_patches = np.concatenate(
-        [np.arange(s, s + L, dtype=np.int64) for s, L in spans]
-    )
-    mask_idx, valid, mask_d, anchor_step = _mask_slots(spans, seq_len)
 
     # step-major PATCH_DIM: a feature's columns are the f::N_INPUT_FEATURES stride.
     all_patches_t = torch.from_numpy(
         patches_3d[:seq_len].reshape(seq_len, PATCH_SIZE * N_INPUT_FEATURES).copy()
     )
-    masked_rows = torch.from_numpy(masked_patches)
-    # A masked patch withholds bg (feat 0, the only NON_MASKABLE_FEATS entry).
-    for feat_idx in NON_MASKABLE_FEATS:
-        all_patches_t[masked_rows, feat_idx::N_INPUT_FEATURES] = 0.0
-    # Under blind, the same patches withhold doses too, at zero-RAW fill rather than z=0.
+    # The horizon withholds bg; under blind, its doses too, at zero-RAW fill rather than z=0.
     blind_fill = zero_dose_fill(stats) if blind else None
-    if blind_fill is not None:
-        blind_flags = torch.zeros(seq_len, dtype=torch.bool)
-        blind_flags[masked_rows] = True
-        blind_masked_doses(all_patches_t, blind_flags, blind_fill)
-    # Masking is not inferable from position (z=0 decodes to an ordinary reading), hence the bit.
-    all_patches_t[masked_rows, BG_MASKED_FEAT::N_INPUT_FEATURES] = 1.0
+    mask_horizon(all_patches_t, n_ctx, blind_fill)
     assert all_patches_t.shape[-1] == PATCH_DIM, (
         f"patch row width {all_patches_t.shape[-1]} != PATCH_DIM {PATCH_DIM}"
     )
 
-    # RAW BG (mg/dL) per head slot, NOT f-transformed here; the risk transform is in the loss.
+    # RAW horizon BG (mg/dL), NOT f-transformed here; the risk transform is in the loss.
     pred_start_in_window = n_ctx * PATCH_SIZE
-    bg_patches = bg_window[:seq_len * PATCH_SIZE].reshape(seq_len, PATCH_SIZE)
-    targets_t = torch.from_numpy(bg_patches[mask_idx].copy())   # (M, S) mg/dL
-
-    # RAW prediction-zone BG, sourced here and never from a left-padded context[-1, -1, 0].
     true_bg_traj = bg_window[
         pred_start_in_window:pred_start_in_window + PREDICTION_PATCHES * PATCH_SIZE
     ]
-    # Padded slots hold last_bg (a LEGAL mg/dL), so the forward's units tripwire never fires.
-    last_bg = float(bg_window[_anchor_step_for_span(n_ctx, PREDICTION_PATCHES)])
-    anchor_bg = np.full(MAX_MASKED_PATCHES, last_bg, dtype=np.float32)
-    anchor_bg[valid] = bg_window[anchor_step[valid]]
+    targets_t = torch.from_numpy(
+        true_bg_traj.reshape(PREDICTION_PATCHES, PATCH_SIZE).copy())   # (P, S) mg/dL
+    last_bg = float(bg_window[anchor_step(n_ctx)])
 
-    # Per-slot TRUE hour of day, at the masked patch's own first step (not derived/interpolated).
-    slot_hour = hour_of_day[start_step + mask_idx * PATCH_SIZE].astype(np.float32)
+    # Per-patch TRUE hour of day, at each horizon patch's own first step.
+    slot_hour = hour_of_day[
+        pred_start_step + np.arange(PREDICTION_PATCHES) * PATCH_SIZE].astype(np.float32)
 
     # Announced horizon carbs and insulin, (steps, dose channels) in CHANNEL_TO_FEAT order.
     _hz = slice(pred_start_in_window, pred_start_in_window + n_pred_steps)
@@ -954,13 +829,8 @@ def _build_sample(
     pred_start_hour = float(hour_of_day[pred_start_step])
 
     bg_formula_data = {
-        # (M,) with M=MAX_MASKED_PATCHES; padded slots gather patch 0, valid is what drops them.
-        'mask_idx': mask_idx,          # (M,) int64  patch index per head slot
-        'valid': valid,                # (M,) bool
-        'anchor_bg': anchor_bg,        # (M,) float32 mg/dL
-        'd': mask_d,                   # (M,) int64  patches to nearest visible, EITHER side
-        'slot_hour': slot_hour,        # (M,) float32 true hour of day per slot
-        'last_bg': last_bg,
+        'slot_hour': slot_hour,        # (P,) float32 true hour of day per horizon patch
+        'last_bg': last_bg,            # mg/dL, the forecast anchor
         'true_bg_trajectory': true_bg_traj.copy(),
         'pred_start_hour': pred_start_hour,
         # SPEC/cache.md §3-4: the tail arm this horizon came from, with its boundary doses.
@@ -991,52 +861,29 @@ def _build_sample(
             next_start = start_step - _step
         next_offset = next_start - start_step
         next_valid = next_start >= 0 and next_start + seq_len * PATCH_SIZE <= N_trimmed
-        next_spans = [(n_ctx, PREDICTION_PATCHES)]
-        next_mask_idx, next_slot_valid, next_d, next_anchor_step = _mask_slots(
-            next_spans, seq_len
-        )
-        next_masked_rows = torch.arange(n_ctx, n_ctx + PREDICTION_PATCHES)
         if next_valid:
             next_bg_window = bg[next_start:next_start + seq_len * PATCH_SIZE]
             next_patches_t = torch.from_numpy(
                 features[next_start:next_start + seq_len * PATCH_SIZE]
                 .reshape(seq_len, PATCH_SIZE * N_INPUT_FEATURES).copy()
             )
-            for feat_idx in NON_MASKABLE_FEATS:
-                next_patches_t[next_masked_rows, feat_idx::N_INPUT_FEATURES] = 0.0
-            next_patches_t[next_masked_rows, BG_MASKED_FEAT::N_INPUT_FEATURES] = 1.0
             next_pred_start_step = pred_start_step + next_offset
-            next_last_bg = float(
-                next_bg_window[_anchor_step_for_span(n_ctx, PREDICTION_PATCHES)]
-            )                                                # raw mg/dL (clamped, physical)
-            next_anchor_bg = np.full(MAX_MASKED_PATCHES, next_last_bg, dtype=np.float32)
-            next_anchor_bg[next_slot_valid] = next_bg_window[
-                next_anchor_step[next_slot_valid]
-            ]
+            next_last_bg = float(next_bg_window[anchor_step(n_ctx)])   # raw mg/dL, clamped
             next_pred_start_hour = float(hour_of_day[next_pred_start_step])
             next_slot_hour = hour_of_day[
-                next_start + next_mask_idx * PATCH_SIZE
+                next_pred_start_step + np.arange(PREDICTION_PATCHES) * PATCH_SIZE
             ].astype(np.float32)
         else:
             # Finite placeholder, masked out downstream; reuses window k's legal last_bg.
             next_patches_t = torch.zeros(seq_len, PATCH_DIM, dtype=torch.float32)
-            next_patches_t[next_masked_rows, BG_MASKED_FEAT::N_INPUT_FEATURES] = 1.0
             next_last_bg = last_bg
-            next_anchor_bg = np.full(MAX_MASKED_PATCHES, last_bg, dtype=np.float32)
             next_pred_start_hour = pred_start_hour
-            next_slot_hour = np.full(MAX_MASKED_PATCHES, pred_start_hour, dtype=np.float32)
+            next_slot_hour = np.full(PREDICTION_PATCHES, pred_start_hour, dtype=np.float32)
         # Both windows of the pair are drawn under one convention, placeholder branch included.
-        if blind_fill is not None:
-            next_blind_flags = torch.zeros(seq_len, dtype=torch.bool)
-            next_blind_flags[next_masked_rows] = True
-            blind_masked_doses(next_patches_t, next_blind_flags, blind_fill)
+        mask_horizon(next_patches_t, n_ctx, blind_fill)
         assert next_patches_t.shape == (seq_len, PATCH_DIM)
         sample['next_window'] = {
             'patches': next_patches_t.float(),
-            'mask_idx': next_mask_idx,
-            'valid_slots': next_slot_valid,
-            'anchor_bg': next_anchor_bg,
-            'd': next_d,
             'slot_hour': next_slot_hour,
             'last_bg': float(next_last_bg),
             'pred_start_hour': float(next_pred_start_hour),
@@ -1046,104 +893,66 @@ def _build_sample(
     return sample
 
 
+def _pad_and_mask(
+    rows: list[torch.Tensor], n_pads: list[int], max_T: int, is_pad: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Left-pad per-sample (T_i, PATCH_DIM) rows to (B, max_T, PATCH_DIM) and build the mask.
+
+    The withheld set is read off the bg_masked bit, so a CGM gap in the context and the
+    horizon are blocked alike. Returns (patches, attn_mask (B, max_T, max_T) bool).
+    """
+    patches = torch.zeros(len(rows), max_T, PATCH_DIM, dtype=torch.float32)
+    for i, row in enumerate(rows):
+        patches[i, n_pads[i]:, :] = row
+    bit = patches[..., BG_MASKED_FEAT::N_INPUT_FEATURES]         # (B, max_T, PATCH_SIZE)
+    assert bit.shape[-1] == PATCH_SIZE, (
+        f"feat {BG_MASKED_FEAT} stride slice gave {bit.shape[-1]} columns, "
+        f"expected PATCH_SIZE={PATCH_SIZE} — the step-major layout is broken"
+    )
+    assert bool((bit == bit[..., :1]).all()), (
+        "the bg_masked bit differs across a patch's step-major columns"
+    )
+    masked = bit[..., 0] > 0.5
+    assert bool(masked[:, max_T - PREDICTION_PATCHES:].all()), (
+        "a row's horizon is not flagged bg_masked"
+    )
+    # Diagonal is forced True at EVERY position (padding included) so no row is all-False.
+    attn = utils.create_attention_mask_from_visible(~masked, is_pad)
+    assert attn.any(dim=-1).all(), "an all-False attention row NaNs softmax"
+    return patches, attn
+
+
 def collate_fn(samples: list[dict[str, Any]]) -> dict[str, Any]:
     """Collate variable-length samples into a padded batch.
 
-    Left-pads to ``max_T = max(seq_lens)``, the BATCH max, never ``MAX_SEQ_LEN``. Head-slot
-    ``p`` rebases to ``n_pad + p``; padded slots keep index 0, discarded by ``valid``.
+    Left-pads to ``max_T = max(seq_lens)``, the BATCH max, never ``MAX_SEQ_LEN``, so every
+    row's horizon is its last PREDICTION_PATCHES.
     """
     B = len(samples)
-    M = MAX_MASKED_PATCHES
     n_contexts = [s['n_context_patches'] for s in samples]
     seq_lens = [n + PREDICTION_PATCHES for n in n_contexts]
     max_T = max(seq_lens)
     n_pads = [max_T - sl for sl in seq_lens]
 
-    # Left-padding zeros are fine: the attention mask is what disables padding positions.
-    patches_batch = torch.zeros(B, max_T, PATCH_DIM, dtype=torch.float32)
-    targets_batch = torch.stack([s['targets'] for s in samples])           # (B, M, PATCH_SIZE)
+    targets_batch = torch.stack([s['targets'] for s in samples])           # (B, P, PATCH_SIZE)
     n_ctx_tensor = torch.tensor(n_contexts, dtype=torch.long)
-
-    valid_batch = torch.from_numpy(
-        np.stack([s['bg_formula_data']['valid'] for s in samples])
-    )                                                                      # (B, M) bool
-    mask_idx_batch = torch.zeros(B, M, dtype=torch.long)
     is_pad = torch.zeros(B, max_T, dtype=torch.bool)
-    masked = torch.zeros(B, max_T, dtype=torch.bool)
-
-    for i, s in enumerate(samples):
-        n_pad = n_pads[i]
-
-        # Data at [n_pad:max_T], so the prediction horizon sits at the right edge for every sample.
-        patches_batch[i, n_pad:, :] = s['patches']
-
+    for i, n_pad in enumerate(n_pads):
         is_pad[i, :n_pad] = True
-        row_valid = valid_batch[i]
-        idx = torch.from_numpy(s['bg_formula_data']['mask_idx']) + n_pad
-        mask_idx_batch[i, row_valid] = idx[row_valid]
-        masked[i, mask_idx_batch[i, row_valid]] = True
 
-    # Diagonal is forced True at EVERY position (padding included) so no row is all-False.
-    attn_masks = utils.create_attention_mask_from_visible(~masked, is_pad)
-    assert attn_masks.any(dim=-1).all(), "an all-False attention row NaNs softmax"
+    patches_batch, attn_masks = _pad_and_mask(
+        [s['patches'] for s in samples], n_pads, max_T, is_pad)
 
-    # The bg_masked feat must agree with the set that built attn_mask; nothing else catches drift.
-    _bit = patches_batch[..., BG_MASKED_FEAT::N_INPUT_FEATURES]   # (B, max_T, PATCH_SIZE)
-    assert _bit.shape[-1] == PATCH_SIZE, (
-        f"feat {BG_MASKED_FEAT} stride slice gave {_bit.shape[-1]} columns, "
-        f"expected PATCH_SIZE={PATCH_SIZE} — the step-major layout is broken"
-    )
-    assert bool((_bit == _bit[..., :1]).all()), (
-        "the bg_masked bit differs across a patch's step-major columns"
-    )
-    assert torch.equal(_bit[..., 0], masked.to(_bit.dtype)), (
-        "the bg_masked feat does not reproduce the sampled mask that built attn_mask"
-    )
-
-    # Window k+1 shares k's n_ctx/n_pad but not the masked set, so it gets its own attn_mask.
+    # Window k+1 shares k's n_ctx/n_pad, so the same is_pad serves it.
     next_window_batched = None
     if 'next_window' in samples[0]:
-        nw_patches = torch.zeros(B, max_T, PATCH_DIM, dtype=torch.float32)
-        nw_valid_slots = torch.from_numpy(
-            np.stack([s['next_window']['valid_slots'] for s in samples])
-        )                                                                            # (B, M) bool
-        nw_mask_idx = torch.zeros(B, M, dtype=torch.long)
-        nw_masked = torch.zeros(B, max_T, dtype=torch.bool)
-        for i, s in enumerate(samples):
-            n_pad = n_pads[i]                        # identical to window k's n_pad
-            nw_patches[i, n_pad:, :] = s['next_window']['patches']
-            row_valid = nw_valid_slots[i]
-            idx = torch.from_numpy(s['next_window']['mask_idx']) + n_pad
-            nw_mask_idx[i, row_valid] = idx[row_valid]
-            nw_masked[i, nw_mask_idx[i, row_valid]] = True
-
-        nw_attn_masks = utils.create_attention_mask_from_visible(~nw_masked, is_pad)
-        assert nw_attn_masks.any(dim=-1).all(), "an all-False attention row NaNs softmax"
-
-        # Same feat-4-versus-mask agreement as above, against THIS window's masked set.
-        _nw_bit = nw_patches[..., BG_MASKED_FEAT::N_INPUT_FEATURES]   # (B, max_T, PATCH_SIZE)
-        assert _nw_bit.shape[-1] == PATCH_SIZE, (
-            f"feat {BG_MASKED_FEAT} stride slice gave {_nw_bit.shape[-1]} columns, "
-            f"expected PATCH_SIZE={PATCH_SIZE} — the step-major layout is broken"
-        )
-        assert bool((_nw_bit == _nw_bit[..., :1]).all()), (
-            "the next_window bg_masked bit differs across a patch's step-major columns"
-        )
-        assert torch.equal(_nw_bit[..., 0], nw_masked.to(_nw_bit.dtype)), (
-            "the next_window bit does not reproduce the mask that built its attn_mask"
-        )
-
+        nw_patches, nw_attn_masks = _pad_and_mask(
+            [s['next_window']['patches'] for s in samples], n_pads, max_T, is_pad)
         next_window_batched = {
             'patches': nw_patches,  # (B, max_T, PATCH_DIM)
             'attn_mask': nw_attn_masks,  # (B, max_T, max_T) bool
-            'mask_idx': nw_mask_idx,  # (B, M) long, padded axis
-            'valid_slots': nw_valid_slots,  # (B, M) bool
-            'anchor_bg': torch.from_numpy(
-                np.stack([s['next_window']['anchor_bg'] for s in samples])),  # (B, M) mg/dL
-            'd': torch.from_numpy(
-                np.stack([s['next_window']['d'] for s in samples])),  # (B, M) long
             'slot_hour': torch.from_numpy(
-                np.stack([s['next_window']['slot_hour'] for s in samples])),  # (B, M) hours
+                np.stack([s['next_window']['slot_hour'] for s in samples])),  # (B, P) hours
             'last_bg': torch.tensor(
                 [s['next_window']['last_bg'] for s in samples], dtype=torch.float32),  # (B,) mg/dL
             'pred_start_hour': torch.tensor(  # (B,)
@@ -1154,15 +963,8 @@ def collate_fn(samples: list[dict[str, Any]]) -> dict[str, Any]:
 
     # horizon_* arrays are deliberately NOT stacked: only consumed from UN-COLLATED samples.
     bg_formula_batched: dict[str, Any] = {
-        # The masked set, on the PADDED patch axis. Every one of these is (B, M).
-        'mask_idx': mask_idx_batch,
-        'valid': valid_batch,
-        'anchor_bg': torch.from_numpy(
-            np.stack([s['bg_formula_data']['anchor_bg'] for s in samples])),   # mg/dL
-        'd': torch.from_numpy(
-            np.stack([s['bg_formula_data']['d'] for s in samples])),
         'slot_hour': torch.from_numpy(
-            np.stack([s['bg_formula_data']['slot_hour'] for s in samples])),   # hours
+            np.stack([s['bg_formula_data']['slot_hour'] for s in samples])),   # (B, P) hours
         'last_bg': torch.tensor(
             [s['bg_formula_data']['last_bg'] for s in samples], dtype=torch.float32),
         'true_bg_trajectory': torch.tensor(

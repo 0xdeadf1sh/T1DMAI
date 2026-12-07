@@ -1,14 +1,12 @@
-"""model.py — ``forward(patches, attn_mask, anchor_bg, mask_idx) -> (q_tau, median)`` in RISK space.
+"""model.py — ``forward(patches, attn_mask, anchor_bg) -> (q_tau, median)`` in RISK space.
 
-The head GATHERS ``M`` masked patches by index, one anchor per slot, never a
-trailing slice. ``T`` is the batch's longest sample, ``<= MAX_SEQ_LEN``."""
-
-import math
+The head reads the trailing ``PREDICTION_PATCHES``, one anchor per sample. ``T`` is the
+batch's longest sample, ``<= MAX_SEQ_LEN``."""
 
 import pytest
 import torch
 
-from tests.forward_inputs import masked_set_inputs, right_edge_inputs
+from tests.forward_inputs import gap_inputs, right_edge_inputs
 
 
 def test_model_instantiation():
@@ -47,18 +45,17 @@ def test_old_heads_removed():
 
 
 def test_forward_shape():
-    """The slot axis is ``M``, the width of ``mask_idx``; a right-edge forecast sets it
-    to ``PREDICTION_PATCHES``."""
+    """The head axis is ``PREDICTION_PATCHES``, the horizon."""
     from model import T1DMAI
     from config import PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES
     model = T1DMAI()
     model.eval()
 
     B = 2
-    patches, attn_mask, anchor_bg, mask_idx = right_edge_inputs(B, seed=0)
+    patches, attn_mask, anchor_bg = right_edge_inputs(B, seed=0)
 
     with torch.no_grad():
-        out = model(patches, attn_mask, anchor_bg, mask_idx)
+        out = model(patches, attn_mask, anchor_bg)
     assert len(out) == 2, "forward must return the 2-tuple (q_tau, median)"
     q_tau, median = out
 
@@ -74,44 +71,28 @@ def test_forward_shape():
     print(f"[DUMP] forward | median mean: {median.mean():.4f}, std: {median.std():.4f}")
 
 
-def test_forward_gathers_an_arbitrary_masked_set():
-    """Backcast, infill and forecast through one forward at ``M = MAX_MASKED_PATCHES``.
-
-    A trailing slice would emit these same shapes and the wrong patches, so what is
-    asserted is the gather: slot ``j`` is the hidden state at ``mask_idx[:, j]``.
-    """
+def test_forward_with_a_context_gap_keeps_the_horizon_shape():
+    """A flagged CGM gap is context: it adds no head row and visible rows never read it."""
     from model import T1DMAI
-    from config import MAX_MASKED_PATCHES, PATCH_SIZE, N_QUANTILES, PREDICTION_PATCHES
+    from config import N_INPUT_FEATURES, PATCH_SIZE, N_QUANTILES, PREDICTION_PATCHES
     model = T1DMAI().eval()
 
     n_ctx = 16
-    spans_per_row = [
-        [(0, 3)],                       # backcast: span starts at patch 0
-        [(4, 2), (9, 1)],               # infill: interior spans, separated
-        [(n_ctx, PREDICTION_PATCHES)],  # forecast: span ends at T-1
-    ]
-    patches, attn_mask, anchor_bg, mask_idx, valid = masked_set_inputs(
-        spans_per_row, n_ctx, seed=3)
-    B = len(spans_per_row)
+    patches, attn_mask, anchor_bg = gap_inputs([[], [4, 5], [9]], n_ctx, seed=3)
+    B = patches.shape[0]
 
     with torch.no_grad():
-        q_tau, median = model(patches, attn_mask, anchor_bg, mask_idx)
-    assert q_tau.shape == (B, MAX_MASKED_PATCHES, PATCH_SIZE, N_QUANTILES)
-    assert median.shape == (B, MAX_MASKED_PATCHES, PATCH_SIZE)
+        q_tau, median = model(patches, attn_mask, anchor_bg)
+    assert q_tau.shape == (B, PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES)
+    assert median.shape == (B, PREDICTION_PATCHES, PATCH_SIZE)
     assert torch.isfinite(q_tau).all() and torch.isfinite(median).all()
 
-    # Only gather index moves; patches/mask/span length fixed, positional slice would match.
-    moved = mask_idx.clone()
-    moved[1, :2] = torch.tensor([6, 7])   # still ascending, still separated from 9
-    with torch.no_grad():
-        q_moved, _ = model(patches, attn_mask, anchor_bg, moved)
-    assert not torch.allclose(q_moved[1, :2], q_tau[1, :2], atol=1e-6), \
-        "moving a span's mask_idx did not move the head slots — positional slice?"
-    assert torch.allclose(q_moved[0], q_tau[0], atol=1e-6), \
-        "an untouched row's slots must be unaffected"
-    print(f"\n[DUMP] gather | backcast/infill/forecast in one batch, "
-          f"q_tau {tuple(q_tau.shape)}, valid counts "
-          f"{valid.sum(dim=1).tolist()} ✓")
+    vis_rows = [r for r in range(n_ctx) if r not in (4, 5)]
+    assert not attn_mask[1, vis_rows][:, [4, 5]].any(), "visible rows must not read a gap"
+    assert not attn_mask[1, vis_rows][:, n_ctx:].any(), "visible rows must not read the horizon"
+    assert attn_mask[1, n_ctx:, :].all(), "the horizon reads every real patch"
+    assert (patches[1, 4, 0::N_INPUT_FEATURES] == 0).all(), "a gap's bg must be withheld"
+    print(f"\n[DUMP] gap | q_tau {tuple(q_tau.shape)} with gaps [[], [4, 5], [9]] ✓")
 
 
 def test_forward_no_nan():
@@ -120,11 +101,11 @@ def test_forward_no_nan():
     model.eval()
 
     B = 2
-    patches, attn_mask, anchor_bg, mask_idx = right_edge_inputs(
+    patches, attn_mask, anchor_bg = right_edge_inputs(
         B, seed=1, all_true_mask=True)
 
     with torch.no_grad():
-        q_tau, median = model(patches, attn_mask, anchor_bg, mask_idx)
+        q_tau, median = model(patches, attn_mask, anchor_bg)
 
     assert not torch.isnan(q_tau).any(), "NaN detected in q_tau"
     assert not torch.isnan(median).any(), "NaN detected in median"
@@ -133,30 +114,29 @@ def test_forward_no_nan():
 
 
 def test_forward_anchor_required_and_validated():
-    """``anchor_bg`` is a required ``(B, M)`` mg/dL tensor.
+    """``anchor_bg`` is a required ``(B,)`` mg/dL tensor.
 
-    The units guarantee is pool-independent: every legal z satisfies
-    z_max < BG_CLAMP_MIN - 1e-3, the floor the assert reads, over ALL M slots.
+    The units tripwire reads every row: a z-space value sits below the physical floor.
     """
     from model import T1DMAI
     model = T1DMAI().eval()
 
     B = 2
-    patches, attn_mask, anchor_bg, mask_idx = right_edge_inputs(B, seed=2)
+    patches, attn_mask, anchor_bg = right_edge_inputs(B, seed=2)
 
     with torch.no_grad():
         # a z-space anchor is the bug the assert exists to catch
         with pytest.raises(AssertionError):
-            model(patches, attn_mask, torch.full_like(anchor_bg, -1.5), mask_idx)
-        # one bad slot is enough: the tripwire reads every slot, not slot 0
+            model(patches, attn_mask, torch.full_like(anchor_bg, -1.5))
+        # one bad row is enough: the tripwire reads every row, not row 0
         one_bad = anchor_bg.clone()
-        one_bad[1, -1] = 0.7
+        one_bad[1] = 0.7
         with pytest.raises(AssertionError):
-            model(patches, attn_mask, one_bad, mask_idx)
-        # a (B,) broadcast anchor is refused outright
+            model(patches, attn_mask, one_bad)
+        # a per-slot (B, P) anchor is refused outright
         with pytest.raises(AssertionError):
-            model(patches, attn_mask, anchor_bg[:, 0], mask_idx)
-    print("\n[DUMP] forward | z-space anchor (any slot) and (B,) anchor both trip ✓")
+            model(patches, attn_mask, anchor_bg.unsqueeze(1).expand(-1, 4).contiguous())
+    print("\n[DUMP] forward | z-space anchor (any row) and (B, P) anchor both trip ✓")
 
 
 def test_forward_variable_context():
@@ -251,9 +231,9 @@ def test_bidirectional_pred_forward_finite():
     torch.manual_seed(0)
     model = T1DMAI().eval()
     B = 3
-    patches, attn_mask, anchor_bg, mask_idx = right_edge_inputs(B, seed=6)
+    patches, attn_mask, anchor_bg = right_edge_inputs(B, seed=6)
     with torch.no_grad():
-        q_tau, median = model(patches, attn_mask, anchor_bg, mask_idx)
+        q_tau, median = model(patches, attn_mask, anchor_bg)
     assert torch.isfinite(q_tau).all() and torch.isfinite(median).all(), \
         "bidirectional-pred forward produced a non-finite output"
     print(f"\n[DUMP] rope | bidirectional-pred forward finite "
@@ -262,19 +242,19 @@ def test_bidirectional_pred_forward_finite():
 
 def test_init_median_is_persistence():
     """BG_HEAD_INIT_SCALE small with zero bias ⇒ median delta ≈ 0, so the initial
-    forecast persists from each slot's OWN anchor."""
+    forecast persists from each row's OWN anchor."""
     from model import T1DMAI
     from utils import kovatchev_f
 
     torch.manual_seed(0)
     m = T1DMAI().eval()
     B = 4
-    patches, attn_mask, anchor_bg, mask_idx = right_edge_inputs(B, seed=7)
+    patches, attn_mask, anchor_bg = right_edge_inputs(B, seed=7)
     # a different anchor per row: the median must follow each row's own value
-    anchor_bg = torch.tensor([90.0, 120.0, 150.0, 200.0]).unsqueeze(1).expand_as(anchor_bg)
+    anchor_bg = torch.tensor([90.0, 120.0, 150.0, 200.0])
     with torch.no_grad():
-        _, median = m(patches, attn_mask, anchor_bg.contiguous(), mask_idx)
-    anchor = kovatchev_f(anchor_bg[:, 0]).view(B, 1, 1)
+        _, median = m(patches, attn_mask, anchor_bg)
+    anchor = kovatchev_f(anchor_bg).view(B, 1, 1)
     max_dev = float((median - anchor).abs().max())
     print(f"\n[DUMP] init_persistence | max|median - f(anchor_bg)| = {max_dev:.4f}")
     assert max_dev < 0.5, (
@@ -289,10 +269,10 @@ def test_gradient_flow():
     model = T1DMAI()
 
     B = 2
-    patches, attn_mask, anchor_bg, mask_idx = right_edge_inputs(
+    patches, attn_mask, anchor_bg = right_edge_inputs(
         B, seed=8, all_true_mask=True)
 
-    q_tau, median = model(patches, attn_mask, anchor_bg, mask_idx)
+    q_tau, median = model(patches, attn_mask, anchor_bg)
     # sum every quantile band so each head slot gets a grad
     loss = q_tau.sum() + median.sum()
     loss.backward()

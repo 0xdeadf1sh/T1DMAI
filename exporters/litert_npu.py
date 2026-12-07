@@ -1,5 +1,5 @@
 """LiteRT (.tflite) NPU-path exporter, via litert-torch (formerly ai-edge-torch). Same modified
-forward as XNNPACK: struct mask, slot_sel, cut at head_raw. fp32 CPU XNNPACK stays the
+forward as XNNPACK: struct mask, cut at head_raw. fp32 CPU XNNPACK stays the
 authority; both precisions are checked on host against eager first. Engine litert_npu_fp32/fp16.
 """
 
@@ -45,10 +45,10 @@ def _import_litert_torch():
 
 
 def _run_tflite(
-    edge_model, patches: torch.Tensor, struct: torch.Tensor, slot_sel: torch.Tensor,
+    edge_model, patches: torch.Tensor, struct: torch.Tensor,
 ) -> list[np.ndarray]:
     """Run the converted LiteRT model -> outputs as numpy, in the interpreter's order."""
-    outs = edge_model(patches, struct, slot_sel)
+    outs = edge_model(patches, struct)
     if isinstance(outs, (list, tuple)):
         seq = list(outs)
     else:
@@ -72,15 +72,14 @@ def main() -> None:
     wrapper = HeadRawForward(model).eval()
 
     w = build_representative_input(stats)
-    patches, struct, slot_sel = w.patches, w.struct, w.slot_sel
-    print(f"[input] patches={tuple(patches.shape)} struct={tuple(struct.shape)} "
-          f"slot_sel={tuple(slot_sel.shape)} slots={w.n_masked}")
+    patches, struct = w.patches, w.struct
+    print(f"[input] patches={tuple(patches.shape)} struct={tuple(struct.shape)}")
 
-    hr_shape = (1, cfg.MAX_MASKED_PATCHES, cfg.PATCH_SIZE, 1 + 2 * cfg.N_SPREADS)
-    tl_shape = (1, cfg.MAX_MASKED_PATCHES, cfg.TIME_PROBE_N_BINS)
+    hr_shape = (1, cfg.PREDICTION_PATCHES, cfg.PATCH_SIZE, 1 + 2 * cfg.N_SPREADS)
+    tl_shape = (1, cfg.PREDICTION_PATCHES, cfg.TIME_PROBE_N_BINS)
 
     with torch.no_grad():
-        hr_eager, tl_eager_mod, _hd = wrapper(patches, struct, slot_sel)
+        hr_eager, tl_eager_mod, _hd = wrapper(patches, struct)
     tl_eager = eager_time_logits(model, w)   # stock return_time path
     d_stock = float((hr_eager - stock_head_raw(model, w)).abs().max())
     print(f"[verify] modified(struct) vs stock(bool) head_raw  max|Δ| = {d_stock:.3e}")
@@ -88,18 +87,18 @@ def main() -> None:
     os.makedirs(args.out_dir, exist_ok=True)
 
     def convert_and_check(tag: str, tol: float, quant_config=None) -> tuple[str, float, float, bool]:
-        print(f"\n[convert] {tag}: {mod_name}.convert(wrapper, (patches, struct, slot_sel)) ...")
+        print(f"\n[convert] {tag}: {mod_name}.convert(wrapper, (patches, struct)) ...")
         if quant_config is not None:
-            edge = aet.convert(wrapper, (patches, struct, slot_sel), quant_config=quant_config)
+            edge = aet.convert(wrapper, (patches, struct), quant_config=quant_config)
         else:
-            edge = aet.convert(wrapper, (patches, struct, slot_sel))
+            edge = aet.convert(wrapper, (patches, struct))
         tfl_name = f"{args.model_id}.tflite" if tag == "fp32" else f"{args.model_id}.{tag}.tflite"
         tfl_path = os.path.join(args.out_dir, tfl_name)
         edge.export(tfl_path)
         sz = os.path.getsize(tfl_path)
         print(f"[export] wrote {tfl_path} ({sz} bytes)")
 
-        outs = _run_tflite(edge, patches, struct, slot_sel)
+        outs = _run_tflite(edge, patches, struct)
         assert len(outs) >= 1, f"{tag}: .tflite returned no outputs"
         # by shape: the converter may reorder outputs
         hr_t = tl_t = None
@@ -112,9 +111,8 @@ def main() -> None:
             hr_t = torch.from_numpy(np.ascontiguousarray(outs[0])).reshape(hr_shape)
         if tl_t is None and len(outs) >= 2:
             tl_t = torch.from_numpy(np.ascontiguousarray(outs[1])).reshape(tl_shape)
-        n = w.n_masked   # surplus slots gather patch 0 and are discarded
-        d_hr = float((hr_t[:, :n] - hr_eager[:, :n]).abs().max())
-        d_tl = float((tl_t[:, :n] - tl_eager[:, :n]).abs().max()) if tl_t is not None else float("nan")
+        d_hr = float((hr_t - hr_eager).abs().max())
+        d_tl = float((tl_t - tl_eager).abs().max()) if tl_t is not None else float("nan")
         print(f"[verify] {tag} .tflite vs eager head_raw   max|Δ| = {d_hr:.3e} (tol {tol:.1e})")
         print(f"[verify] {tag} .tflite vs eager time_logits max|Δ| = {d_tl:.3e}")
         return tfl_path, d_hr, d_tl, (d_hr < tol)

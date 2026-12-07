@@ -52,12 +52,12 @@ def test_blind_withholds_every_dose_cell_of_a_masked_patch_and_nothing_else():
     # Announcement bit IS the masked set; require agreement before comparing anything keyed on it.
     bit_p = p[:, BG_MASKED_FEAT::N_INPUT_FEATURES][:, 0] > 0.5
     bit_b = b[:, BG_MASKED_FEAT::N_INPUT_FEATURES][:, 0] > 0.5
-    assert torch.equal(bit_p, bit_b), "the blind flag moved the sampled mask"
-    assert torch.equal(
-        torch.from_numpy(plain['bg_formula_data']['mask_idx']),
-        torch.from_numpy(blind['bg_formula_data']['mask_idx'])), "mask_idx moved"
+    assert torch.equal(bit_p, bit_b), "the blind flag moved the masked set"
+    assert plain['n_context_patches'] == blind['n_context_patches'], "n_ctx moved"
     n_masked = int(bit_b.sum())
-    assert n_masked > 0, "the fixed seed drew no masked patch — pick another"
+    from config import PREDICTION_PATCHES
+    assert n_masked == PREDICTION_PATCHES and bool(bit_b[-PREDICTION_PATCHES:].all()), (
+        "the masked set must be the trailing horizon")
 
     print(f"\n[DUMP] seq_len={p.shape[0]} masked={n_masked} "
           f"fill={{{', '.join(f'{f}: {z:+.4f}' for f, z in sorted(fill.items()))}}}")
@@ -170,7 +170,7 @@ def test_the_fill_is_the_no_dose_baseline_inference_already_writes():
     fill = zero_dose_fill(stats)
     n_ctx = 8
     ctx = torch.zeros(n_ctx, PATCH_SIZE, N_INPUT_FEATURES)
-    patches, _ = _build_patches_tensor(ctx, None, stats, None)
+    patches, _ = _build_patches_tensor(ctx, None, stats)
     pred = patches[n_ctx:]                             # the un-announced zone
 
     for feat_idx in MASKABLE_FEATS:

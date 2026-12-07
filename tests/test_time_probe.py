@@ -1,7 +1,7 @@
-"""The time-of-day probe: per-slot hour-of-day logits over TIME_PROBE_N_BINS bins, no mean-pool.
+"""The time-of-day probe: per-patch hour-of-day logits over TIME_PROBE_N_BINS bins, no mean-pool.
 
 TIME_PROBE_DETACH=False co-trains the trunk; forecast VALUE is unaffected either way.
-Slot j is patch mask_idx[:, j]. Bin helpers are covered in test_time_probe_bins.py.
+Row j is horizon patch j. Bin helpers are covered in test_time_probe_bins.py.
 """
 
 import math
@@ -15,7 +15,7 @@ from tests.forward_inputs import right_edge_inputs
 
 
 def _forward_inputs(B: int = 2):
-    """``(patches, attn_mask, anchor_bg, mask_idx)`` right-edge, every slot valid."""
+    """``(patches, attn_mask, anchor_bg)`` for a forecast window."""
     return right_edge_inputs(B, all_true_mask=True)
 
 
@@ -90,11 +90,11 @@ def test_forward_return_time_arity():
     torch.manual_seed(0)
     B = 2
     model = T1DMAI().eval()
-    patches, attn_mask, anchor_bg, mask_idx = _forward_inputs(B)
+    patches, attn_mask, anchor_bg = _forward_inputs(B)
 
     with torch.no_grad():
-        out2 = model(patches, attn_mask, anchor_bg, mask_idx)
-        out3 = model(patches, attn_mask, anchor_bg, mask_idx, return_time=True)
+        out2 = model(patches, attn_mask, anchor_bg)
+        out3 = model(patches, attn_mask, anchor_bg, return_time=True)
 
     assert len(out2) == 2, f"return_time=False must give a 2-tuple, got len {len(out2)}"
     assert len(out3) == 3, f"return_time=True must give a 3-tuple, got len {len(out3)}"
@@ -119,11 +119,11 @@ def test_probe_does_not_perturb_forecast():
     torch.manual_seed(0)
     model = T1DMAI().eval()
     # One input set for both calls; forward draws no RNG, so any difference comes from the probe.
-    patches, attn_mask, anchor_bg, mask_idx = _forward_inputs(B=2)
+    patches, attn_mask, anchor_bg = _forward_inputs(B=2)
 
     with torch.no_grad():
-        q0, m0 = model(patches, attn_mask, anchor_bg, mask_idx)
-        q1, m1, _ = model(patches, attn_mask, anchor_bg, mask_idx, return_time=True)
+        q0, m0 = model(patches, attn_mask, anchor_bg)
+        q1, m1, _ = model(patches, attn_mask, anchor_bg, return_time=True)
 
     max_q = float((q0 - q1).abs().max())
     max_m = float((m0 - m1).abs().max())
@@ -141,9 +141,9 @@ def test_detach_isolates_trunk():
 
     torch.manual_seed(0)
     model = T1DMAI()
-    patches, attn_mask, anchor_bg, mask_idx = _forward_inputs(B=2)
+    patches, attn_mask, anchor_bg = _forward_inputs(B=2)
 
-    _, _, time_pred = model(patches, attn_mask, anchor_bg, mask_idx, return_time=True)
+    _, _, time_pred = model(patches, attn_mask, anchor_bg, return_time=True)
     assert time_pred is not None, "enabled probe must return a time_pred"
     # probe-only objective: MSE to a fixed non-trivial target
     target = torch.ones_like(time_pred)
@@ -175,9 +175,9 @@ def test_undetached_probe_shapes_trunk():
 
     torch.manual_seed(0)
     model = T1DMAI()
-    patches, attn_mask, anchor_bg, mask_idx = _forward_inputs(B=2)
+    patches, attn_mask, anchor_bg = _forward_inputs(B=2)
 
-    _, _, time_pred = model(patches, attn_mask, anchor_bg, mask_idx, return_time=True)
+    _, _, time_pred = model(patches, attn_mask, anchor_bg, return_time=True)
     assert time_pred is not None, "enabled probe must return a time_pred"
     target = torch.ones_like(time_pred)
     loss = (time_pred - target).pow(2).mean()
@@ -277,25 +277,24 @@ def test_cross_window_training_step_smoke():
     attn_mask = batch['attn_mask']
     bfd = batch['bg_formula_data']
 
-    # Windows share n_ctx and left-pad, but NOT the masked set: k+1 needs its own anchor/mask/attn.
+    # Windows share n_ctx and left-pad; k+1 still needs its own anchor and its own attn mask.
 
     # The rebuild below is an ORACLE, not the input; forward runs on the shipped field alone.
     max_T = patches.shape[1]
     is_pad = torch.zeros(B, max_T, dtype=torch.bool)
     nw_masked = torch.zeros(B, max_T, dtype=torch.bool)
+    nw_masked[:, max_T - PREDICTION_PATCHES:] = True
     for i in range(B):
         n_pad = max_T - (int(batch['n_context_patches'][i]) + PREDICTION_PATCHES)
         is_pad[i, :n_pad] = True
-        nw_masked[i, nw['mask_idx'][i][nw['valid_slots'][i]]] = True
     rebuilt_attn_mask = create_attention_mask_from_visible(~nw_masked, is_pad)
     assert torch.equal(nw['attn_mask'], rebuilt_attn_mask), (
-        "next_window['attn_mask'] is not the mask window k+1's own masked set builds")
+        "next_window['attn_mask'] is not the mask window k+1's own horizon builds")
 
-    _, _, time_pred_k = model(patches, attn_mask, bfd['anchor_bg'].float(),
-                              bfd['mask_idx'], return_time=True)
+    _, _, time_pred_k = model(patches, attn_mask, bfd['last_bg'].float(),
+                              return_time=True)
     _, _, time_pred_next = model(nw['patches'], nw['attn_mask'],
-                                 nw['anchor_bg'].float(), nw['mask_idx'],
-                                 return_time=True)
+                                 nw['last_bg'].float(), return_time=True)
     assert time_pred_k is not None and time_pred_next is not None
     assert time_pred_k.shape == time_pred_next.shape
 

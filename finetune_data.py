@@ -1,8 +1,8 @@
 """MetaboNet + DiaData merge into a finetuning cache; gap-aware datasets over it.
 
 ``python finetune_data.py build`` writes bg/carb/insulin channels via the
-event-to-curve rules of ``T1DMCOMMON/SPEC/invariants.md`` §5; a gap masks the head
-slot, never the loss. ``_normalize_features`` mirrors ``data._build_sample``'s transform."""
+event-to-curve rules of ``T1DMCOMMON/SPEC/invariants.md`` §5; a gap patch is
+flagged bg_masked. ``_normalize_features`` mirrors ``data._build_sample``'s transform."""
 
 import argparse
 import io
@@ -23,17 +23,14 @@ if os.environ.get(_PATCH_ENV):
 
 from config import (
     PATCH_SIZE, N_INPUT_FEATURES, PATCH_DIM, PREDICTION_PATCHES,
-    MIN_CONTEXT_PATCHES, MAX_CONTEXT_PATCHES, MAX_MASKED_PATCHES,
+    MIN_CONTEXT_PATCHES, MAX_CONTEXT_PATCHES,
     NON_MASKABLE_FEATS, INPUT_LAYOUT, INPUT_LAYOUTS,
 )
 from normalization import (
     CHANNEL_NAMES, RISK_SPACE_CHANNELS, SPARSE_LOG1P_CHANNELS,
     LOG_RATIO_REFS, LOG_RATIO_STATS, log_ratio,
 )
-from data import (
-    sample_mask_spans, _mask_slots, BG_MASKED_FEAT, blind_masked_doses, zero_dose_fill,
-)
-import utils
+from data import BG_MASKED_FEAT, _pad_and_mask, blind_masked_doses, zero_dose_fill
 from utils import kovatchev_f_np
 from T1DMSIM.simulator import (
     DT_MINUTES, BG_CLAMP_MIN, BG_CLAMP_MAX,
@@ -658,16 +655,18 @@ def _require_events(cache: 'FinetuneCache') -> None:
 _BG_GAP_FILL_MGDL = 120.0  # written only into masked patches, whose bg input is zeroed
 
 
-def _assemble_sample(feats: np.ndarray, bg: np.ndarray, spans: list[tuple[int, int]],
+def _assemble_sample(feats: np.ndarray, bg: np.ndarray,
                      gap_patches: np.ndarray, seq_len: int, n_ctx: int,
                      blind_fill: dict[int, float] | None = None) -> dict[str, Any]:
-    """Shared tail of the train/eval sample builders. ``bg`` raw mg/dL with NaN gaps.
+    """Shared tail of the train/eval sample builders. ``bg`` raw mg/dL with NaN context gaps.
 
-    ``blind_fill``: every masked patch, CGM gaps included, withholds its doses too."""
-    mask_idx, valid, mask_d, anchor_step = _mask_slots(spans, seq_len)
-    span_patches = np.concatenate(
-        [np.arange(s, s + L, dtype=np.int64) for s, L in spans])
-    masked_all = np.union1d(span_patches, gap_patches)
+    The horizon and every context gap patch are withheld and flagged bg_masked; under
+    ``blind_fill`` the horizon withholds its doses too, a gap keeps what was logged. The anchor
+    is the last measured context step."""
+    assert seq_len == n_ctx + PREDICTION_PATCHES, (seq_len, n_ctx)
+    assert not len(gap_patches) or int(gap_patches.max()) < n_ctx, (
+        "a gap patch sits in the horizon")
+    masked_all = np.union1d(np.arange(n_ctx, seq_len, dtype=np.int64), gap_patches)
 
     patches_t = torch.from_numpy(
         feats[:seq_len * PATCH_SIZE].reshape(seq_len, PATCH_DIM).copy())
@@ -677,29 +676,25 @@ def _assemble_sample(feats: np.ndarray, bg: np.ndarray, spans: list[tuple[int, i
     patches_t[rows, BG_MASKED_FEAT::N_INPUT_FEATURES] = 1.0
     if blind_fill is not None:
         withheld = torch.zeros(seq_len, dtype=torch.bool)
-        withheld[rows] = True
+        withheld[n_ctx:] = True
         blind_masked_doses(patches_t, withheld, blind_fill)
 
     bg_filled = np.clip(np.nan_to_num(bg, nan=_BG_GAP_FILL_MGDL),
                         BG_CLAMP_MIN, BG_CLAMP_MAX).astype(np.float32)
     bg_patches = bg_filled[:seq_len * PATCH_SIZE].reshape(seq_len, PATCH_SIZE)
-    targets_t = torch.from_numpy(bg_patches[mask_idx].copy())
+    targets_t = torch.from_numpy(bg_patches[n_ctx:].copy())
+    assert np.isfinite(bg[n_ctx * PATCH_SIZE:seq_len * PATCH_SIZE]).all(), (
+        "the horizon carries an unmeasured step")
 
-    last_visible = np.flatnonzero(np.isfinite(bg[:n_ctx * PATCH_SIZE]))
-    assert len(last_visible), "window has no measured context bg"
-    last_bg = float(np.clip(bg[last_visible[-1]], BG_CLAMP_MIN, BG_CLAMP_MAX))
-    anchor_bg = np.full(MAX_MASKED_PATCHES, last_bg, dtype=np.float32)
-    anchor_bg[valid] = bg_filled[anchor_step[valid]]
-    assert np.isfinite(anchor_bg).all()
+    measured = np.flatnonzero(np.isfinite(bg[:n_ctx * PATCH_SIZE]))
+    assert len(measured), "window has no measured context bg"
+    anchor = bg[measured[-1]]
 
     return {
         'patches': patches_t.float(),
         'targets': targets_t.float(),
         'n_context_patches': n_ctx,
-        'mask_idx': mask_idx,
-        'valid': valid,
-        'anchor_bg': anchor_bg,
-        'masked_all': masked_all,
+        'last_bg': np.float32(np.clip(anchor, BG_CLAMP_MIN, BG_CLAMP_MAX)),
     }
 
 
@@ -791,34 +786,18 @@ class FinetuneTrainDataset(torch.utils.data.Dataset):
         if len(gap_patches) > self.gap_budget * seq_len:
             return None
 
-        spans = None
-        for _ in range(20):
-            cand = sample_mask_spans(seq_len, rng)
-            ok = all(
-                visible[s:s + L].all()
-                and (s == 0 or visible[s - 1])
-                and (s + L == seq_len or visible[s + L])
-                for s, L in cand
-            )
-            if ok:
-                spans = cand
-                break
-        if spans is None:
-            zone = seq_len - PREDICTION_PATCHES
-            if visible[zone:].all() and visible[zone - 1]:
-                spans = [(zone, PREDICTION_PATCHES)]
-            else:
-                return None
+        # The horizon is the target and the patch before it the anchor: both fully measured.
+        if not visible[n_ctx - 1:].all():
+            return None
 
         if raw:
             return {**ch, 'bg': bg, 'start': start, 'seq_len': seq_len}
         assert self.stats is not None, 'stats=None dataset is for raw draws only'
         feats = _normalize_features(
             np.nan_to_num(bg, nan=_BG_GAP_FILL_MGDL), ch, self.stats, self.no_carbs)
-        sample = _assemble_sample(feats, bg, spans, gap_patches, seq_len, n_ctx,
-                                  self.blind_fill)
-        # Time-probe hour/slot: slot j reads patch mask_idx[j], step start+mask_idx[j]*PATCH_SIZE.
-        abs_s = int(rec['t0']) + (start + sample['mask_idx'] * PATCH_SIZE) * STEP_S
+        sample = _assemble_sample(feats, bg, gap_patches, seq_len, n_ctx, self.blind_fill)
+        horizon = np.arange(n_ctx, seq_len, dtype=np.int64)
+        abs_s = int(rec['t0']) + (start + horizon * PATCH_SIZE) * STEP_S
         sample['slot_hour'] = ((abs_s % 86400) / 3600.0).astype(np.float32)
         return sample
 
@@ -851,39 +830,23 @@ class FinetuneTrainDataset(torch.utils.data.Dataset):
 
 
 def finetune_collate_fn(samples: list[dict[str, Any]]) -> dict[str, Any]:
-    """Left-padded batch; the attention mask covers the FULL masked set (gaps included)."""
+    """Left-padded batch; the attention mask is read off the bit, so context gaps are withheld.
+
+    Keys: patches (B,T,PATCH_DIM), targets (B,P,S) mg/dL, attn_mask (B,T,T), last_bg (B,)."""
     B = len(samples)
-    M = MAX_MASKED_PATCHES
     seq_lens = [s['n_context_patches'] + PREDICTION_PATCHES for s in samples]
     max_T = max(seq_lens)
     n_pads = [max_T - sl for sl in seq_lens]
-
-    patches = torch.zeros(B, max_T, PATCH_DIM, dtype=torch.float32)
-    targets = torch.stack([s['targets'] for s in samples])
-    valid = torch.from_numpy(np.stack([s['valid'] for s in samples]))
-    mask_idx = torch.zeros(B, M, dtype=torch.long)
-    anchor_bg = torch.from_numpy(np.stack([s['anchor_bg'] for s in samples]))
     is_pad = torch.zeros(B, max_T, dtype=torch.bool)
-    masked = torch.zeros(B, max_T, dtype=torch.bool)
-
-    for i, s in enumerate(samples):
-        n_pad = n_pads[i]
-        patches[i, n_pad:, :] = s['patches']
+    for i, n_pad in enumerate(n_pads):
         is_pad[i, :n_pad] = True
-        row_valid = valid[i]
-        idx = torch.from_numpy(s['mask_idx']) + n_pad
-        mask_idx[i, row_valid] = idx[row_valid]
-        masked[i, torch.from_numpy(s['masked_all']) + n_pad] = True
-
-    attn_mask = utils.create_attention_mask_from_visible(~masked, is_pad)
-    assert attn_mask.any(dim=-1).all(), "an all-False attention row NaNs softmax"
-    _bit = patches[..., BG_MASKED_FEAT::N_INPUT_FEATURES]
-    assert torch.equal(_bit[..., 0], masked.to(_bit.dtype)), (
-        "the bg_masked feat does not reproduce the masked set that built attn_mask")
+    patches, attn_mask = _pad_and_mask(
+        [s['patches'] for s in samples], n_pads, max_T, is_pad)
 
     out = {
-        'patches': patches, 'targets': targets, 'attn_mask': attn_mask,
-        'mask_idx': mask_idx, 'valid': valid, 'anchor_bg': anchor_bg,
+        'patches': patches, 'attn_mask': attn_mask,
+        'targets': torch.stack([s['targets'] for s in samples]),
+        'last_bg': torch.from_numpy(np.stack([s['last_bg'] for s in samples])),
     }
     if 'slot_hour' in samples[0]:
         out['slot_hour'] = torch.from_numpy(
@@ -989,7 +952,6 @@ class FinetuneEvalDataset(torch.utils.data.Dataset):
         visible = np.isfinite(bg).reshape(seq_len, PATCH_SIZE).all(axis=1)
         visible[n_ctx:] = False
         gap_patches = np.flatnonzero(~visible[:n_ctx]).astype(np.int64)
-        spans = [(n_ctx, PREDICTION_PATCHES)]
 
         feats = _normalize_features(
             np.nan_to_num(bg, nan=_BG_GAP_FILL_MGDL), ch, self.stats, self.no_carbs)
@@ -997,7 +959,7 @@ class FinetuneEvalDataset(torch.utils.data.Dataset):
         bg_for_sample = bg.copy()
         zone_lo = n_ctx * PATCH_SIZE
         bg_for_sample[zone_lo:] = np.nan_to_num(bg[zone_lo:], nan=_BG_GAP_FILL_MGDL)
-        sample = _assemble_sample(feats, bg_for_sample, spans, gap_patches,
+        sample = _assemble_sample(feats, bg_for_sample, gap_patches,
                                   seq_len, n_ctx, self.blind_fill)
         sample['true_bg_horizon'] = true_horizon
         return sample

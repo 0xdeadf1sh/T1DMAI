@@ -60,23 +60,13 @@ set_input_layout(_os.environ.get(INPUT_LAYOUT_ENV, INPUT_LAYOUT_DEFAULT))
 MAX_CONTEXT_PATCHES = 336  # patches, not hours: hours = / _PATCHES_PER_HOUR
 MIN_CONTEXT_PATCHES = 48
 
-# Fixed FORECAST protocol span: a dense right-edge run of PREDICTION_PATCHES masked patches.
+# The horizon: every window's last PREDICTION_PATCHES, the only patches the head predicts.
 PREDICTION_HORIZON_HOURS = 2
 _PATCHES_PER_HOUR = 60 // (PATCH_SIZE * 5)
 PREDICTION_PATCHES = PREDICTION_HORIZON_HOURS * _PATCHES_PER_HOUR
 MAX_SEQ_LEN = MAX_CONTEXT_PATCHES + PREDICTION_PATCHES
 
-# Sampler: n_spans ~ U{1..MASK_MAX_SPANS}; sum(L)>MAX_MASKED_PATCHES resamples the WHOLE vector.
-MASK_MAX_SPANS = 3
-MASK_SPAN_LENGTHS = (1, 2, 3, 4, 5, 6, 7, 8)
-# Sampler cap on sum(L), and M, the head's slot count; surplus slots pad, discard via ``valid``.
-MAX_MASKED_PATCHES = 12
-# Share of UNPINNED windows ending flush right; invalidates SAMPLER_REFERENCE if moved.
-
-# cov90@30: 0.9149 vs control 0.8805 at step 12000; plateaus at 0.15, no gain past 0.60.
-MASK_RIGHT_EDGE_QUOTA = 0.50
-
-# q_tau[..., i] indexes QUANTILE_LEVELS[i], assembled per slot around f(anchor_bg).
+# q_tau[..., i] indexes QUANTILE_LEVELS[i], assembled around f(anchor_bg).
 
 # head raw cols: 0 median delta | 1-3 tau>.5 spreads .75/.9/.95 | 4-6 tau<.5 .25/.1/.05.
 QUANTILE_LEVELS = (0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95)  # ascending τ
@@ -160,12 +150,12 @@ AUG_CARB_SCALE_SD = 0.0  # log-space sd of a logged-carb scale
 AUG_CARB_SHIFT_MAX = 0  # steps; logged carb curve shifted uniformly in [-k, k]
 # Outside the Kendall fusion, so the trade against L_D is this number and not log_sigma_D's.
 CURVATURE_LAMBDA = (
-    10.0  # weight on the median's mean squared second difference, per span
+    10.0  # weight on the median's mean squared second difference
 )
 KENDALL_LOGVAR_INIT = 0.0  # init for log_sigma_Q / log_sigma_D; clamped [-7, 7]
 
 # Provenance only: stamped into checkpoint/JSON/descriptor, compared by nothing at load time.
-ARCH_VERSION = "risk-v5"
+ARCH_VERSION = "risk-v6"
 LOSS_SCHEMA = "kendall-pinball-dilate-mse-v4"
 
 # mg/dL hypo/hyper cutoffs, also the CG-EGA/Clarke/TIR regions; TIR mirrors train.py's 70-180.

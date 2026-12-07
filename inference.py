@@ -5,7 +5,6 @@ space (head output). normalize/denormalize bridges (a)<->(b); kovatchev_f/f_inv 
 (b)<->(c); this module owns the (c)->(b) step."""
 
 import argparse
-from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -13,12 +12,11 @@ import torch
 
 from config import (
     PREDICTION_PATCHES, PATCH_SIZE, N_INPUT_FEATURES, N_QUANTILES, N_SPREADS,
-    MAX_CONTEXT_PATCHES, MAX_MASKED_PATCHES,
-    CHANNEL_TO_FEAT, MASKABLE_FEATS, NON_MASKABLE_FEATS, QUANTILE_LEVELS,
+    MAX_CONTEXT_PATCHES,
+    CHANNEL_TO_FEAT, MASKABLE_FEATS, QUANTILE_LEVELS,
     TIME_PROBE_N_BINS,
 )
-# Slot expansion, anchor rule, bg_masked index: single definition in data.py — never re-derive.
-from data import BG_MASKED_FEAT, _mask_slots
+from data import BG_MASKED_FEAT
 from model import T1DMAI
 from normalization import (
     load_normalization_stats, CHANNEL_NAMES, normalize,
@@ -32,10 +30,6 @@ from utils import (
 # τ=0.5 median index in the ascending fan; conformal recalibration holds this column fixed.
 _MEDIAN_IDX = QUANTILE_LEVELS.index(0.5)
 
-# One masked span as (start_patch, length) over the window's patch axis (data.sample_mask_spans).
-MaskSpans = Sequence[tuple[int, int]]
-
-
 def _conformal_to_np(delta: Any) -> np.ndarray:
     """Conformal delta → host numpy; ``apply_quantile_conformal`` is pure numpy."""
     if torch.is_tensor(delta):
@@ -43,75 +37,11 @@ def _conformal_to_np(delta: Any) -> np.ndarray:
     return np.asarray(delta)
 
 
-def _resolve_mask_spans(mask_spans: MaskSpans | None, n_ctx: int) -> list[tuple[int, int]]:
-    """Validate a masked set over the window, or build the default trailing forecast.
-
-    Rules: spans strictly increase and never abut (one visible separator patch is required
-    between spans); sum(length) <= MAX_MASKED_PATCHES; every patch of [n_ctx, T) is masked
-    (no visible future BG); at least one patch stays visible so every span has an anchor."""
-    seq_len = n_ctx + PREDICTION_PATCHES
-    if mask_spans is None:
-        return [(n_ctx, PREDICTION_PATCHES)]
-    spans = [(int(s), int(L)) for s, L in mask_spans]
-    assert spans, "mask_spans is empty — the head must be given at least one masked patch"
-    total = sum(L for _s, L in spans)
-    assert total <= MAX_MASKED_PATCHES, (
-        f"masked set of {total} patches exceeds the head's "
-        f"MAX_MASKED_PATCHES={MAX_MASKED_PATCHES} slots"
-    )
-    prev_end = -1
-    for start, length in spans:
-        assert length >= 1, f"span length must be >= 1, got {length}"
-        assert 0 <= start and start + length <= seq_len, (
-            f"span ({start}, {length}) leaves the {seq_len}-patch window"
-        )
-        assert start > prev_end, (
-            f"masked spans {spans} abut or overlap — one mandatory visible patch "
-            f"must separate neighbours"
-        )
-        prev_end = start + length          # a separator patch sits at prev_end
-    masked = {p for start, length in spans for p in range(start, start + length)}
-    future = set(range(n_ctx, seq_len))
-    assert future <= masked, (
-        f"future patches {sorted(future - masked)} are not masked — the prediction "
-        f"zone carries no observed BG, so leaving it visible announces z = 0 as a "
-        f"reading"
-    )
-    assert len(masked) < seq_len, "the whole window is masked — no visible evidence left"
-    return spans
-
-
-def _anchor_cells(
-    mask_idx: np.ndarray, valid: np.ndarray, anchor_step: np.ndarray, n_ctx: int,
-) -> tuple[np.ndarray, np.ndarray]:
-    """(patch_idx, step_idx) of each head slot's anchor cell in the context.
-
-    Anchor is ONE-SIDED, LEFT-PREFERRING: last step of the left neighbour, or first step of
-    the right neighbour only when the span starts at patch 0; same value for a whole span.
-    Padded slots take slot 0's cell (legal mg/dL); every anchor cell is a VISIBLE context cell."""
-    patch_idx = anchor_step // PATCH_SIZE
-    step_idx = anchor_step % PATCH_SIZE
-    patch_idx = np.where(valid, patch_idx, patch_idx[0])
-    step_idx = np.where(valid, step_idx, step_idx[0])
-    assert bool((patch_idx < n_ctx).all()), (
-        f"anchor patch {patch_idx.max()} is outside the {n_ctx}-patch context — "
-        f"its bg is not observed"
-    )
-    assert not bool(np.isin(patch_idx, mask_idx[valid]).any()), (
-        f"anchor patches {patch_idx.tolist()} intersect the masked set "
-        f"{mask_idx[valid].tolist()} — a masked cell decodes to a plausible "
-        f"anchor rather than an error"
-    )
-    return patch_idx, step_idx
-
-
-def _assert_mask_announced(
-    patches: torch.Tensor, mask_idx: torch.Tensor, valid: torch.Tensor,
-) -> None:
-    """Assert the bg_masked feat of ``patches`` reproduces the requested masked set, exactly.
-    Run before EVERY forward: unwritten by MASKABLE_FEATS/NON_MASKABLE_FEATS, so a forgetful
-    builder leaves it 0.0 (forecast zone announced as observed). Checks the bit is 0.0/1.0,
-    uniform across PATCH_SIZE columns, and matches the requested set (valid slots only)."""
+def _assert_mask_announced(patches: torch.Tensor) -> torch.Tensor:
+    """Check the bg_masked feat of ``patches`` (B, T, PATCH_DIM); return ``masked`` (B, T) bool.
+    Run before EVERY forward: the bit must be 0.0/1.0 and uniform across PATCH_SIZE columns, the
+    horizon must be flagged (else it is announced as observed), and the last context patch must
+    be visible, since the anchor is read off it."""
     bits = patches[..., BG_MASKED_FEAT::N_INPUT_FEATURES]        # (B, T, PATCH_SIZE)
     assert bits.shape[-1] == PATCH_SIZE, (
         f"feat {BG_MASKED_FEAT} spans {bits.shape[-1]} columns, expected "
@@ -124,35 +54,30 @@ def _assert_mask_announced(
         f"the bg_masked bit is per PATCH — all {PATCH_SIZE} columns of feat "
         f"{BG_MASKED_FEAT} must agree"
     )
-    announced = bits[..., 0] > 0.5                               # (B, T)
-    requested = torch.zeros_like(announced)
-    batch = torch.arange(
-        mask_idx.shape[0], device=mask_idx.device
-    ).unsqueeze(1).expand_as(mask_idx)
-    requested[batch[valid], mask_idx[valid]] = True
-    assert torch.equal(announced, requested), (
-        f"feat {BG_MASKED_FEAT} announces patches "
-        f"{announced.nonzero().tolist()} but the requested masked set is "
-        f"{requested.nonzero().tolist()}"
+    masked = bits[..., 0] > 0.5                                  # (B, T)
+    assert bool(masked[:, -PREDICTION_PATCHES:].all()), (
+        f"feat {BG_MASKED_FEAT} leaves a horizon patch unflagged — it would be "
+        f"announced as an observed reading"
     )
+    assert not bool(masked[:, -PREDICTION_PATCHES - 1].any()), (
+        "the last context patch is flagged bg_masked — the anchor is read off it"
+    )
+    return masked
 
 
 def _build_patches_tensor(
     context: torch.Tensor,
     overrides: dict[int, torch.Tensor] | None = None,
     normalization_stats: dict[str, dict[str, float]] | None = None,
-    mask_spans: MaskSpans | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """(T, PATCH_DIM) patches tensor and (T, T) attn mask for one masked set.
+    """(T, PATCH_DIM) patches tensor and (T, T) attn mask for one forecast.
     Un-overridden dose slots use normalize(0) (needs normalization_stats), NOT the z=0
     sentinel, which decodes to a phantom dose. Overrides route via CHANNEL_TO_FEAT; BG is
-    never overrideable; mask_spans=None selects the trailing forecast span."""
+    never overrideable. A context patch flagged bg_masked (a CGM gap) stays withheld."""
     assert context.ndim == 3 and context.shape[-1] == N_INPUT_FEATURES, (
         f"context must be (n_ctx, PATCH_SIZE, {N_INPUT_FEATURES}), got {tuple(context.shape)}"
     )
     n_ctx = context.shape[0]
-    seq_len = n_ctx + PREDICTION_PATCHES
-    spans = _resolve_mask_spans(mask_spans, n_ctx)
 
     # Flatten (PATCH_SIZE, N_INPUT_FEATURES) -> PATCH_DIM; feature values pass through verbatim.
     ctx_patches = context.reshape(n_ctx, PATCH_SIZE * N_INPUT_FEATURES)  # (n_ctx, PATCH_DIM)
@@ -181,20 +106,12 @@ def _build_patches_tensor(
     # ``cat`` allocates, so the writes below never reach back into the caller's context.
     patches = torch.cat([ctx_patches, pred_patches], dim=0)  # (T, PATCH_DIM)
 
-    # Withhold bg then announce it; slot expansion via data._mask_slots, shared with training.
-    mask_idx, valid, _d, _anchor_step = _mask_slots(spans, seq_len)
-    masked_rows = torch.from_numpy(mask_idx[valid])
-    # Zeroes bg on masked CONTEXT patches (backcast/infill); the dose feats pass through.
-    for feat_idx in NON_MASKABLE_FEATS:
-        patches[masked_rows, feat_idx::N_INPUT_FEATURES] = 0.0
-    # The bit spans PATCH_SIZE step-major cols; unwritten, a masked patch announces as observed.
-    patches[:, BG_MASKED_FEAT::N_INPUT_FEATURES] = 0.0
-    patches[masked_rows, BG_MASKED_FEAT::N_INPUT_FEATURES] = 1.0
+    # The bit spans PATCH_SIZE step-major cols; unwritten, the horizon announces as observed.
+    patches[n_ctx:, BG_MASKED_FEAT::N_INPUT_FEATURES] = 1.0
 
-    # Built from visible/masked labels, not position; single sample so (1,T,T) collapses to (T,T).
-    visible = torch.ones(1, seq_len, dtype=torch.bool)
-    visible[0, masked_rows] = False
-    attn_mask = create_attention_mask_from_visible(visible)[0]
+    # Built from the bit, so a flagged context gap is withheld like the horizon.
+    masked = _assert_mask_announced(patches.unsqueeze(0))
+    attn_mask = create_attention_mask_from_visible(~masked)[0]
 
     return patches, attn_mask
 
@@ -204,69 +121,42 @@ def _run_forward(
     context: torch.Tensor,
     anchor_stats: dict[str, dict[str, float]],
     overrides: dict[int, torch.Tensor] | None = None,
-    mask_spans: MaskSpans | None = None,
     device: torch.device | None = None,
     return_time: bool = False,
     grad: bool = False,
 ) -> dict[str, Any]:
-    """Build one sample, announce its masked set, check it, then forward.
-    Sole chokepoint for every forward here: the feat-4 assert always runs, and anchors cross
+    """Build one forecast sample, check its announced mask, then forward.
+    Sole chokepoint for every forward here: the bit assert always runs, and the anchor crosses
     the denormalize bridge (last_bg_mgdl_from_context) exactly once per call. grad=True builds
     a live autograd graph for attribution; the forward VALUE is unchanged either way."""
     if device is None:
         device = next(model.parameters()).device
-    n_ctx = int(context.shape[0])
-    spans = _resolve_mask_spans(mask_spans, n_ctx)
-    seq_len = n_ctx + PREDICTION_PATCHES
 
     patches, attn_mask = _build_patches_tensor(
         context, overrides=overrides, normalization_stats=anchor_stats,
-        mask_spans=spans,
     )
     patches = patches.unsqueeze(0).to(device)    # (1, T, PATCH_DIM)
     attn_mask = attn_mask.to(device)             # (T, T)
 
-    mask_idx, valid, _d, anchor_step = _mask_slots(spans, seq_len)
-    anchor_patch, anchor_within = _anchor_cells(mask_idx, valid, anchor_step, n_ctx)
-    # M anchors + edge (-1,-1), one transfer; edge = last_bg = bg_window[n_ctx*PATCH_SIZE-1].
-    cells_p = np.concatenate([anchor_patch, np.array([-1], dtype=np.int64)])
-    cells_s = np.concatenate([anchor_within, np.array([-1], dtype=np.int64)])
-    anchors = last_bg_mgdl_from_context(
-        context, anchor_stats, patch_idx=cells_p, step_idx=cells_s,
-    )                                            # (M + 1,) mg/dL
-    M = mask_idx.shape[0]
-    anchor_bg = anchors[:M].to(device).unsqueeze(0).float()          # (1, M) mg/dL
-    last_bg = float(anchors[M].item())
-    mask_idx_t = torch.from_numpy(mask_idx).to(device).unsqueeze(0)  # (1, M) int64
-    valid_t = torch.from_numpy(valid).to(device).unsqueeze(0)        # (1, M) bool
-
-    # The bit must match the requested masked set — checked here, not trusted from the builder.
-    _assert_mask_announced(patches, mask_idx_t, valid_t)
+    # The anchor is the last step of the last context patch, visible by the assert above.
+    anchor_bg = last_bg_mgdl_from_context(context, anchor_stats).to(device).float()  # (1,)
+    last_bg = float(anchor_bg.item())
 
     if grad:
         patches.requires_grad_(True)
-        out = model(
-            patches, attn_mask, anchor_bg, mask_idx_t, return_time=return_time,
-        )
+        out = model(patches, attn_mask, anchor_bg, return_time=return_time)
     else:
         with torch.no_grad():
-            out = model(
-                patches, attn_mask, anchor_bg, mask_idx_t, return_time=return_time,
-            )
+            out = model(patches, attn_mask, anchor_bg, return_time=return_time)
     q_tau, median = out[0], out[1]
     time_pred = out[2] if return_time else None
 
     return {
-        'q_tau': q_tau.squeeze(0),                          # (M, PATCH_SIZE, N_QUANTILES)
-        'median': median.squeeze(0),                        # (M, PATCH_SIZE)
+        'q_tau': q_tau.squeeze(0),                          # (P, PATCH_SIZE, N_QUANTILES)
+        'median': median.squeeze(0),                        # (P, PATCH_SIZE)
         'time_pred': None if time_pred is None else time_pred.squeeze(0),
-        'mask_idx': mask_idx_t.squeeze(0),                  # (M,) patch index per slot
-        'valid': valid_t.squeeze(0),                        # (M,) bool
-        'anchor_bg': anchor_bg.squeeze(0),                  # (M,) mg/dL
         'last_bg': last_bg,
         'patches': patches,                                 # (1, T, PATCH_DIM)
-        'anchor_patch': anchor_patch,                       # (M,) context patch of each anchor
-        'anchor_within': anchor_within,                     # (M,) step inside that patch
     }
 
 
@@ -279,12 +169,10 @@ def predict(
     overrides: dict[int, torch.Tensor] | None = None,
     conformal_delta: np.ndarray | None = None,
     return_time: bool = False,
-    mask_spans: MaskSpans | None = None,
 ) -> dict[str, torch.Tensor]:
-    """Standard prediction: one forward pass over one masked set.
-    RISK-space quantiles/median, inverted to mg/dL via kovatchev_f_inv. Default masked set
-    is the trailing PREDICTION_PATCHES zone (a forecast). normalization_stats=None returns
-    only raw q_tau/median and falls back to the on-disk file, raising if absent."""
+    """Standard prediction: one forward pass forecasting the trailing PREDICTION_PATCHES.
+    RISK-space quantiles/median, inverted to mg/dL via kovatchev_f_inv. normalization_stats=None
+    returns only raw q_tau/median and falls back to the on-disk file, raising if absent."""
     del patient_seed  # unused by the model
     if device is None:
         device = next(model.parameters()).device
@@ -307,31 +195,25 @@ def predict(
     # overrides announce prediction-zone doses; unset dose slots take normalize(0), never z=0.
     out = _run_forward(
         model, context, anchor_stats, overrides=overrides,
-        mask_spans=mask_spans, device=device, return_time=return_time,
+        device=device, return_time=return_time,
     )
 
-    # Keep VALID slots only — padded slots gather patch 0, a plausible forecast nobody asked for.
-    valid = out['valid']
-    q_tau = out['q_tau'][valid]                  # (P, PATCH_SIZE, N_QUANTILES)
-    median = out['median'][valid]                # (P, PATCH_SIZE)
-    mask_idx = out['mask_idx'][valid]            # (P,)
+    q_tau = out['q_tau']                         # (P, PATCH_SIZE, N_QUANTILES)
+    median = out['median']                       # (P, PATCH_SIZE)
     last_bg = out['last_bg']
-    n_masked = int(valid.sum().item())
-    assert q_tau.shape == (n_masked, PATCH_SIZE, N_QUANTILES), (
+    assert q_tau.shape == (PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES), (
         f"q_tau shape {tuple(q_tau.shape)} != "
-        f"{(n_masked, PATCH_SIZE, N_QUANTILES)}"
+        f"{(PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES)}"
     )
 
     result: dict[str, torch.Tensor] = {
         'q_tau': q_tau,
         'median': median,
-        'mask_idx': mask_idx,
     }
 
     if return_time:
         # (P, TIME_PROBE_N_BINS) raw logits or None; decode/softmax stays in utils, emit raw here.
-        time_pred = out['time_pred']
-        result['time_pred'] = None if time_pred is None else time_pred[valid]
+        result['time_pred'] = out['time_pred']
 
     if normalization_stats is not None:
         # (c)->(b): f_inv is the SOLE risk->mg/dL bridge, clamped to [BG_CLAMP_MIN, BG_CLAMP_MAX].
@@ -356,8 +238,8 @@ def predict_origin_hour(
     device: torch.device | None = None,
 ) -> tuple[float, float]:
     """Decode the auxiliary time-of-day probe at the forecast origin.
-    Shares predict's forward chokepoint (_run_forward); slot 0 of the per-slot bin logits is
-    the origin patch since the masked set is the trailing forecast. normalization_stats=None
+    Shares predict's forward chokepoint (_run_forward); row 0 of the per-patch bin logits is
+    the first horizon patch. normalization_stats=None
     falls back to the on-disk file, raising if absent. Returns (hour, R) in [0,24)x[0,1], or
     (nan, nan) when TIME_PROBE_ENABLED is False."""
     if device is None:
@@ -377,15 +259,14 @@ def predict_origin_hour(
             ) from exc
 
     out = _run_forward(
-        model, context, anchor_stats, overrides=None, mask_spans=None,
+        model, context, anchor_stats, overrides=None,
         device=device, return_time=True,
     )
-    time_pred = out['time_pred']                 # (M, TIME_PROBE_N_BINS) or None
+    time_pred = out['time_pred']                 # (P, TIME_PROBE_N_BINS) or None
 
     if time_pred is None:  # TIME_PROBE_ENABLED is False ⇒ probe head not built
         return float('nan'), float('nan')
 
-    # Slot 0 of the trailing forecast is the origin patch, valid by construction.
     hours, R = time_of_day_decode_bins(time_pred[:1, :], TIME_PROBE_N_BINS)
     hour = float(hours.reshape(-1)[0].item())
     conf_r = float(R.reshape(-1)[0].item())

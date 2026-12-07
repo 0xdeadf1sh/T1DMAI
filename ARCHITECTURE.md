@@ -26,7 +26,7 @@ not.
 
 - [Overview](#overview)
 - [Dimensions](#dimensions)
-- [The masked objective](#the-masked-objective)
+- [The forecast objective](#the-forecast-objective)
 - [Inputs](#inputs)
 - [Encoder](#encoder)
 - [Heads](#heads)
@@ -44,16 +44,14 @@ not.
 ## Overview
 
 An encoder-only transformer over patches of CGM glucose, carbohydrate
-appearance and insulin action. Every patch of a window is
-either **visible** — its glucose observed — or **masked**, its glucose withheld
-while the other two channels keep their true or announced values. The model
-emits a fan of `N_QUANTILES` blood-glucose quantiles per 5-minute step of every
-masked patch.
+appearance and insulin action. A window is a **context** of observed patches
+followed by a **horizon** of `PREDICTION_HORIZON_HOURS`, whose glucose is
+withheld while the other two channels keep their true or announced values. The
+model emits a fan of `N_QUANTILES` blood-glucose quantiles per 5-minute step of
+every horizon patch.
 
-A masked span ending at the last patch is a **forecast**, one starting at patch 0
-a **backcast**, anything between visible patches an **infill**: three cases of one
-objective, not three modes. Training samples all of them. The deployed case is
-the forecast, whose span is `PREDICTION_HORIZON_HOURS`.
+The model forecasts and does nothing else: the withheld patches are always the
+window's last `PREDICTION_PATCHES`, in training, in validation and at inference.
 
 One model covers every hour of the day; there is no day/night split and no
 per-patient parameter.
@@ -91,14 +89,6 @@ back to the math kernel and materialises the full `T × T` matrix — and unless
 | `MIN_CONTEXT_PATCHES` | `--min-context-patches` | Shortest sampled context |
 | `MAX_CONTEXT_PATCHES` | `--max-context-patches` | Longest context, and the left-pad ceiling |
 
-The mask sampler (see [The masked objective](#the-masked-objective)):
-
-| Constant | Meaning |
-| --- | --- |
-| `MASK_SPAN_LENGTHS` | The pool each masked span's length is drawn from |
-| `MAX_MASKED_PATCHES` | `M` — the sampler's cap on masked patches per sample, and the head's fixed slot count |
-| `MASK_RIGHT_EDGE_QUOTA` | Share of windows whose last span is pinned flush against the final patch |
-
 Derived, not settable:
 
 | Constant | Definition |
@@ -111,70 +101,39 @@ Derived, not settable:
 | `N_SPREADS` | 3 — spreads per side; the head emits `1 + 2·N_SPREADS` values per step |
 
 At the released defaults a patch is 30 minutes, the context runs 168–336 patches
-(84–168 h), and the forecast protocol's span is 4 patches (2 h). The floor sits
+(84–168 h), and the horizon is 4 patches (2 h). The floor sits
 far above every autocorrelation length `T1DMSIM/diff/README.md` §0.5 measures,
 covers several full basal cycles, and leaves ample context for the 8-hour
 nocturnal roll.
 
 
-## The masked objective
+## The forecast objective
 
-A sample's window is `T` patches, `T ≤ MAX_SEQ_LEN`. `data.sample_mask_spans`
-draws its masked set:
+A sample's window is `T = n_ctx + PREDICTION_PATCHES` patches, `T ≤ MAX_SEQ_LEN`:
+`n_ctx` context patches followed by the horizon. Training draws `n_ctx` uniformly
+in `[MIN_CONTEXT_PATCHES, MAX_CONTEXT_PATCHES]` per sample.
 
-```
-n_spans   ~ U{1 .. MASK_MAX_SPANS}
-each L_i  ~ U(MASK_SPAN_LENGTHS), independently
-sum(L) > MAX_MASKED_PATCHES  ⇒  resample the WHOLE length vector
-placement, with probability MASK_RIGHT_EDGE_QUOTA:
-            the LAST span flush against patch T-1, the rest over the prefix
-placement, otherwise:
-            stars-and-bars over the n_spans + 1 gaps
-```
+`data.mask_horizon` writes the horizon: on the window's last
+`PREDICTION_PATCHES` patches the glucose feature is zeroed and the `bg_masked`
+bit is set, and under the blind policy the two dose features take the zero-dose
+fill there as well. The collate left-pads, so the horizon is the trailing slice
+of every batch row whatever its `n_ctx`, and the head reads it by slice. There is
+no span sampler, no padded head slot and no validity flag.
 
-The over-budget rejection redraws the whole length vector rather than one
-element: per-element redrawing yields a different length distribution, and so a
-different `d` histogram. Placement is rejected on nothing, and there is no
-curriculum and no annealing. The right-edge quota is the one departure from
-uniform placement, and it changes only where the last span lands: both branches
-draw `n_spans` and the length vector identically, so the span-length histogram is
-quota-independent and only the `d` histogram moves. Under uniform placement alone
-a forecast — the case the model is deployed as — falls out as an accident of
-about 3 % of windows, and the band it emits there loses coverage over training
-while every selection scalar improves. A simulator-cache sample skips the branch
-draw entirely: its trailing `PREDICTION_PATCHES` are the row's behaviour-off
-counterfactual tail, so they are pinned masked every time and the quota reaches
-only the real-data windows and the scoring protocols. One **mandatory visible separator** sits
-between neighbouring spans,
-so two masked spans never abut; the separator is what makes the anchor, the
-spline's node sequence and the DILATE length bucket well defined per span.
+`d` — the horizon patch number, `1..PREDICTION_PATCHES` — is the axis every fan
+metric bins on. Each window supplies exactly one patch at each `d`, and the
+30 / 60 / 90 / 120-minute columns are `d = 1..4`.
 
-`data._mask_slots` expands the spans into the head's `M = MAX_MASKED_PATCHES`
-fixed slots. A sample with fewer masked patches pads the surplus; a padded slot
-gathers patch 0, so its output is a real number against a real target, and every
-loss and metric path discards it by the `(B, M)` `valid` flag.
+### CGM gaps in the context
 
-`d` — a masked patch's distance in patches to the nearest visible evidence on
-**either** side — is the difficulty axis every masked-BG metric bins on. It is
-never span length, which confounds one-sided and two-sided cases at equal
-difficulty. Under the forecast protocol slot `j` sits at
-`d = j + 1` one-sided, which is what makes the 30 / 60 / 90 / 120-minute columns
-`d = 1..4`.
-
-### The sampler's `d` histogram
-
-`d_balance.d_distribution` enumerates both placement branches exactly, over the
-window-length mixture the sampler draws from. It is an enumeration rather than a
-measurement: at 10⁵ draws the per-position 1σ is several times the effect being
-measured, so a correct sampler misreports the histogram in every replicate.
-`metrics/protocols.py`'s `SAMPLER_REFERENCE` is produced from it and pinned to
-the knobs it was enumerated under, and `sampler_reference_applies()` refuses the
-comparison once one of those knobs moves.
-
-The three sampler constants ride in every checkpoint's `training_config`, and a
-loader compares them against the live config before accepting the weights: no
-parameter shape depends on the sampler, so a strict state-dict load accepts
-weights trained under any of them.
+The `bg_masked` bit also marks a context patch whose glucose was not measured —
+a sensor gap in a real-data window. A gap patch withholds its glucose, keeps its
+logged doses under either dose policy, is blocked from visible rows by the
+attention mask, and has no head row. The attention mask is built from the bit,
+never from position, so a gap and the horizon are withheld by one rule. The last
+context patch is never a gap: the anchor is read off it, and
+`inference._assert_mask_announced` refuses a window that flags it. Simulator
+windows carry no gaps.
 
 
 ## Inputs
@@ -232,18 +191,17 @@ slice `[:, f::N_INPUT_FEATURES]`. On a **masked** patch:
   simulator's exported values during training, the caller's announcement at
   inference.
 
-The masked set is **announced, not inferred**. Masking is not a position rule,
+The masked set is **announced, not inferred**. A context gap is not positional,
 and `z = 0` in a withheld glucose slot decodes to an ordinary reading rather than
-a sentinel, so feat 3 is the only thing that tells the model which patches it
-must predict. `data.collate_fn` and `inference._assert_mask_announced` each assert
-that the bit reproduces the masked set — the one the attention mask was built from
-on the training path, the one the head gathers by `mask_idx` on the inference path
-— and that the bit is constant across a patch's columns.
+a sentinel, so feat 3 is the only thing that tells the model which patches carry
+no glucose. `data._pad_and_mask` and `inference._assert_mask_announced` each
+assert that the bit is constant across a patch's columns and that every horizon
+patch carries it, and both build the attention mask from it.
 
 The model is therefore always conditioned on a declared plan. There is no
 conditioned/unconditioned split, which is why what-if forecasting is a property
 of the forward pass rather than a separate mode — announcing a different plan
-just writes different values into those three slots.
+just writes different values into the two dose slots.
 
 `config.CHANNEL_TO_FEAT` is the single mapping from an announceable output
 channel to its input feature slot. Both the data pipeline and the inference
@@ -251,12 +209,10 @@ override path read it, so no second offset literal exists.
 
 ### The anchor
 
-One anchor per head slot, in mg/dL. It is **one-sided and left-preferring**: the
-last step of the span's left neighbour patch, or — when the span starts at patch
-0 and there is no left neighbour — the first step of the right neighbour. Every
-slot of a contiguous span carries the same value, and `assemble_quantiles` anchors
-that slot's median at `f(anchor_bg)`. A right-edge span reduces to the last
-visible glucose before the forecast, so no separate origin rule exists.
+One anchor per window, in mg/dL, reaching the model as `(B,)`: the last step of
+the last context patch (`data.anchor_step`), the last glucose observed before the
+forecast. `assemble_quantiles` anchors every horizon step's median at
+`f(anchor_bg)`.
 
 Training and inference reach the value by two paths that agree in value but not
 in mechanism: `data._build_sample` reads the raw mg/dL trajectory at the anchor
@@ -265,13 +221,6 @@ context cell via `utils.last_bg_mgdl_from_context` — un-z-score, then the inve
 risk transform — matching to a sub-ulp round-trip difference. Only a visible cell
 may be indexed: feat 0 of a masked patch is a legal-looking `z` that decodes to a
 plausible glucose, so a wrong index yields a wrong anchor rather than an error.
-
-The anchor is not the distance the metrics bin on. Ignoring the near side leaves
-the last slot of a two-sided span anchored from the far end while sitting one
-patch from visible evidence on the other, which is a large minority of
-supervision under the sampler (`data._mask_slots` carries the enumerated
-fraction). It costs no information — a masked row attends in both directions —
-and only makes the head's offset parameterisation work harder.
 
 
 ## Encoder
@@ -322,20 +271,21 @@ The mask follows the visible/masked/padding labelling, not a position rule:
 | **from visible** | attend | **blocked** |
 | **from masked** | attend | attend |
 
-Masked patches are decoded jointly, so they attend to each other in both
-directions. The one blocked region is what prevents a future leak: nothing the
-model must predict can influence the evidence's representation.
+A masked patch is a horizon patch or a context gap. Horizon patches are decoded
+jointly, so they attend to each other in both directions. The one blocked region
+is what prevents a future leak: nothing the model must predict can influence the
+evidence's representation.
 
 Shorter contexts are left-padded to the batch maximum, never to `MAX_SEQ_LEN`.
 Padding rows and columns are blocked outright; the diagonal is then forced True
 at every position, padding included, so a padding row attends only to itself and
 its softmax is never fully masked. Padding outputs are never read — the heads
-gather by index, and a padded slot's output is dropped by `valid`.
+take the trailing rows, and padding sits on the left.
 
 `utils.create_attention_mask_from_visible` builds it in four lines, all four
-load-bearing, and memoizes nothing: the masked set varies per sample, and no
-cheap key identifies it, so a memo would hand one sample's mask to another with
-no shape error. The mask reaches `scaled_dot_product_attention` as a **bool**
+load-bearing, and memoizes nothing: the context length and any gaps vary per
+sample, and no cheap key identifies the masked set, so a memo would hand one
+sample's mask to another with no shape error. The mask reaches `scaled_dot_product_attention` as a **bool**
 (True = attend); a per-sample `(B, T, T)` mask gains the head axis in
 `T1DMAI.forward` before it gets there, since broadcasting aligns from the right
 and would otherwise put the batch axis onto the head axis. Nothing additive is
@@ -352,11 +302,11 @@ graph see nothing of it.
 
 ## Heads
 
-The glucose head and the time probe read the final-normed hidden states by
-`mask_idx`, never as a trailing slice: the masked set may sit anywhere in the
-sequence. The time probe takes the `M` slot states as they are, one `D_MODEL`
-vector per slot; the glucose head takes a per-step state interpolated from them
-and their span's visible neighbours.
+The glucose head and the time probe read the final-normed hidden states of the
+trailing `PREDICTION_PATCHES` rows by slice; row `p` is horizon patch `p` for
+every batch row because the collate left-pads. The time probe takes the `P`
+horizon states as they are, one `D_MODEL` vector per patch; the glucose head
+takes a per-step state interpolated from them and the last context patch.
 
 ### Blood-glucose quantile head
 
@@ -367,25 +317,24 @@ of the `2 · N_SPREADS` spreads, in a frozen column layout that is also the expo
 graph cut:
 
 ```
-H        = step_states(x, mask_idx, attn_mask)     # (B, M, S, D_MODEL)
-head_raw = bg_head(H)                              # (B, M, S, C)
+H        = step_states(x)                          # (B, P, S, D_MODEL)
+head_raw = bg_head(H)                              # (B, P, S, C)
 ```
 
-**The step state is a spline over node tokens.** `utils.step_states` groups the `M`
-slots into spans and evaluates, for every step, the uniform cubic B-spline over the
-span's node states — the node rule, the coordinate and the weights are
-`SPEC/inference.md` §8.2. `utils.bspline_step_weights(L, has_left, has_right)`
-returns the `(L·PATCH_SIZE) × n_nodes` matrix that does it: fixed, cached, holding
-no parameters.
+**The step state is a spline over node tokens.** The nodes are the last context
+patch and the `P` horizon patches, `x[:, T-P-1:]`, and `utils.step_states`
+evaluates, for every horizon step, the uniform cubic B-spline over those `P + 1`
+node states. `utils.forecast_step_weights()` is the `(P·PATCH_SIZE) × (P + 1)`
+matrix that does it — `bspline_step_weights(P, True, False)`, a left neighbour
+and no right one: fixed, cached, holding no parameters.
 
-Forecast, backcast and infill share one code path; only which neighbours exist
-differs. A patch seam is interior to the same spline as the steps around it, so
-the input path carries no jump in value or slope there and the loss needs no seam
-penalty. The head sees no position input.
+A patch seam is interior to the same spline as the steps around it, so the input
+path carries no jump in value or slope there and the loss needs no seam penalty.
+The head sees no position input.
 
 The final layer initialises at `std = BG_HEAD_INIT_SCALE`, so at step 0 the head
-output is near zero, the median offset is near zero, and every slot's forecast is
-a flat persistence line at its own anchor.
+output is near zero, the median offset is near zero, and the forecast is a flat
+persistence line at the anchor.
 
 ### Quantile assembly
 
@@ -394,24 +343,23 @@ single chokepoint — training, `predict` and `predict_rolling` all pass through
 it, so a config change propagates identically everywhere. The exact algebra is in
 `SPEC/inference.md` §8.1; what matters here is why it has the shape it does.
 
-**The median is pointwise; the spreads are tied to their span.** Every step's
-median comes from its own delta and its slot's anchor. Each spread level is its
-mean over the span — the contiguous `mask_idx` run `utils._span_layout` finds, a
-padded slot its own singleton — scaled per step by `1 + β·|Δm|`, `Δm` detached.
-The band's time profile is therefore the median's: when a bolus drives the median
-down, the edges follow it, and pinball, which blurs shape under timing
-uncertainty, sets only the width.
+**The median is pointwise; the spreads are tied to the horizon.** Every step's
+median comes from its own delta and the window's anchor. Each spread level is its
+mean over the horizon, scaled per step by `1 + β·|Δm|`, `Δm` detached. The band's
+time profile is therefore the median's: when a bolus drives the median down, the
+edges follow it, and pinball, which blurs shape under timing uncertainty, sets
+only the width.
 
-**The band grows away from the evidence.** A span mean alone is one width for every
-step, so the band would be too wide at a forecast's first step and too narrow at
-its last. A fixed profile `g = √d / mean √d`, `d` the steps to the nearest side the
-span can read, restores that growth without parameters: random-walk error, `√n`
-wider at the horizon than at the origin, and pinched at both ends of an infill.
+**The band grows away from the origin.** A horizon mean alone is one width for
+every step, so the band would be too wide at the forecast's first step and too
+narrow at its last. A fixed profile `g = √n / mean √n` (`utils._spread_growth`),
+`n` the steps from the forecast origin, restores that growth without parameters:
+random-walk error, `√n` wider at the horizon than at the origin.
 
-**The median is anchored, not integrated.** A step's median is its slot's
-`f(anchor_bg)` plus the head's offset for that step, so it cannot accumulate
-across patches and it starts at persistence. Continuity along a span comes from
-the spline the head reads, not from this assembly.
+**The median is anchored, not integrated.** A step's median is `f(anchor_bg)`
+plus the head's offset for that step, so it cannot accumulate across patches and
+it starts at persistence. Continuity along the horizon comes from the spline the
+head reads, not from this assembly.
 
 **The spreads are monotone by construction.** Each passes through a softplus and
 a floor of `BG_QUANTILE_SPREAD_MIN`, then accumulates outward from the median, so
@@ -432,29 +380,28 @@ accumulation, which flattens the fan into one wide band after the first seam.
 
 ### Time-of-day probe
 
-A 2-layer SiLU MLP that classifies each masked patch's absolute hour into
+A 2-layer SiLU MLP that classifies each horizon patch's absolute hour into
 `TIME_PROBE_N_BINS = round(24 / PREDICTION_HORIZON_HOURS)` circular bins — twelve
-two-hour bins at the released defaults. It runs on every gathered slot, with no
+two-hour bins at the released defaults. It runs on every horizon patch, with no
 pooling. There is no clock input, so the hour has to be inferred from the
-trajectory. The bin count is a label-resolution choice, not a horizon: the
-expression is kept because it tiles 24 h exactly, with the forecast protocol's
-span entering as the reference length.
+trajectory. The bin count is a label-resolution choice: the expression tiles
+24 h exactly, with the horizon entering as the reference length.
 
 The target is a wrapped-Gaussian soft label over neighbouring bins, of width
-`TIME_PROBE_LABEL_SMOOTH_BINS`, and the loss is cross-entropy against it. Slot
-`j` is patch `mask_idx[:, j]`, so each slot's target hour follows `mask_idx`
-rather than a fixed offset from the context edge. A second term couples
+`TIME_PROBE_LABEL_SMOOTH_BINS`, and the loss is cross-entropy against it. Row
+`p`'s target is `slot_hour[:, p]`, the true hour of horizon patch `p`. A second
+term couples
 consecutive windows: `data.py` ships window `k + 1` — the same trajectory shifted
 forward one horizon, teacher-forced, at the same context length — and a penalty
 ties the two origin-phase estimates to exactly one horizon apart, measured in the
 `(cos, sin)` plane so the gradient is stable across the midnight wrap. On a cache
 row nothing exists past the tail, so the pair shifts one horizon BACKWARD instead;
 the advance is signed, and the coupling is the same. Within a single window the
-slots share one forward pass and are already consistent, so no within-window term
-is needed.
+horizon patches share one forward pass and are already consistent, so no
+within-window term is needed.
 
 With `TIME_PROBE_DETACH = False`, the released setting, the probe's gradient
-reaches the shared trunk. That is the point of it: the per-slot representations
+reaches the shared trunk. That is the point of it: the per-patch representations
 the glucose head reads are pushed to encode circadian phase, which makes the
 forecast time-aware. The forward *value* of `q_tau` and `median` is unaffected
 either way — the probe never feeds them — and `L_tod` never enters the validation
@@ -472,37 +419,31 @@ bit-identical to a model without it.
 
 ## Loss
 
-`risk_loss.risk_total_loss(q_tau, median, true_bg_mgdl, weighting, valid,
-mask_idx, d)`. The mg/dL target crosses into risk space exactly once, at the top,
-and every term shares the result. `valid` and `mask_idx` are what make the
-supervised set the masked patches rather than the head's slot axis; their
-defaults describe a single dense right-edge span.
+`risk_loss.risk_total_loss(q_tau, median, true_bg_mgdl, weighting)`, with
+`q_tau` `(B, P, S, Q)` and `median` and the target `(B, P, S)`. The mg/dL target
+crosses into risk space exactly once, at the top, and every term shares the
+result. Every horizon step of every window is supervised.
 
 ### Pinball
 
-The check loss over every supervised step and every quantile level:
+The check loss over every horizon step and every quantile level:
 
 ```
 rho_τ(a, b) = (a − b) · (τ − 1[a < b])
-L_Q         = mean over (valid slot, step, τ) of rho_τ(y_risk, q_tau)
+L_Q         = mean over (patch, step, τ) of rho_τ(y_risk, q_tau)
 ```
 
 It calibrates each level to its coverage. τ = 0.5 is retained deliberately as the
 pointwise level anchor, dividing labour with the term below: pinball pins the
 level, DILATE shapes the trajectory.
 
-The reduction is per masked patch. A padded slot is removed from the
-**denominator**, not merely zeroed in the numerator: zeroing alone still divides
-by `B·M·S·Q` and rescales `L_Q` against `L_D` by the padded fraction, a level
-`log_σ_Q` then absorbs while every loss curve looks unchanged.
-
 ### DILATE
 
-Shape and time distortion on the median only, evaluated **once per masked span**.
-Spans are bucketed by length `L`, each bucket stacked to `(n_b, L·PATCH_SIZE)` in
-patch-major order so the time axis stays monotone, and one `dilate_loss` call
-runs per bucket. Both sequences go in uncentred, so the gradient carries a level
-component alongside the shape.
+Shape and time distortion on the median only, in **one call per batch**. The
+horizon is flattened to `(B, P·PATCH_SIZE)` in patch-major order so the time axis
+stays monotone. Both sequences go in uncentred, so the gradient carries a level
+component alongside the shape. `H = P·PATCH_SIZE` is one fixed length, so
+`DILATE_ALPHA` weights one mixture.
 
 ```
 L_D = DILATE_ALPHA · shape + (1 − DILATE_ALPHA) · TDI
@@ -521,15 +462,8 @@ existing backward, so no alignment matrix is materialised and no second-order
 autograd is involved. The median gradient is the exact TDI gradient to
 `O(DILATE_TDI_FD_EPS)`.
 
-Buckets combine by a **span-count-weighted mean of the per-bucket scalars**,
-never by concatenation. DILATE is not scale-free in `H = L · PATCH_SIZE`: the
-shape term grows with `H` while the normalised TDI does not track it, so `alpha`
-weights a different mixture in each bucket and `log_σ_D` absorbs the difference
-silently. The per-bucket `loss_D_L{L}` and the span-length histogram
-`n_spans_L{L}` are logged alongside the combined value, so two runs are comparable
-at an equal span-length mixture. An empty bucket is never dispatched: `dilate_loss`
-reduces with `.mean()` and would return NaN, which survives every downstream
-comparison and ends a run with no best checkpoint.
+The shape and TDI halves are logged beside the combined value as `loss_D_shape`
+and `loss_D_tdi`.
 
 The dynamic program is a batched anti-diagonal recursion in `dilate.py`, with a
 max-subtracted log-sum-exp softmin. `DILATE_GAMMA` is a softness knob, not an
@@ -540,11 +474,11 @@ overflow-free in fp32 down to `γ = 1e-3`, and soft-DTW is 1-homogeneous in
 
 ### MSE
 
-The median's mean squared error in risk space over every valid `(slot, step)`
-in the batch, under the pinball term's denominator rule:
+The median's mean squared error in risk space over every `(patch, step)` in the
+batch:
 
 ```
-L_M = mean over (valid slot, step) of (median − y_risk)²
+L_M = mean over (patch, step) of (median − y_risk)²
 ```
 
 It shares DILATE's Kendall-Gal slot:
@@ -553,16 +487,15 @@ It shares DILATE's Kendall-Gal slot:
 L_DR = (1 − MSE_ALPHA) · L_D + MSE_ALPHA · L_M
 ```
 
-`MSE_ALPHA = 0` skips the MSE. `MSE_ALPHA = 1` skips the soft-DTW, and
-`loss_D` and every `loss_D_L{L}` log as zero.
+`MSE_ALPHA = 0` skips the MSE. `MSE_ALPHA = 1` skips the soft-DTW, and `loss_D`
+logs as zero.
 
 ### Curvature
 
-The median's mean squared second difference, per span, patch-major, combined by
-the same span-count-weighted mean DILATE uses:
+The median's mean squared second difference over the patch-major horizon:
 
 ```
-L_C = mean over spans of mean over the span of (m[t+1] − 2·m[t] + m[t−1])²
+L_C = mean over (window, t) of (m[t+1] − 2·m[t] + m[t−1])²
 ```
 
 It is added to the total **outside** the Kendall-Gal fusion:
@@ -572,14 +505,13 @@ total = fused(L_Q, L_DR) + CURVATURE_LAMBDA · L_C
 ```
 
 so its trade against `L_D` is `CURVATURE_LAMBDA`, not `log_σ_D`, which moves
-during training. The second difference runs within a span and never across the
-visible separator between two spans. `CURVATURE_LAMBDA = 0`, the default, leaves
-the total unchanged and logs `loss_C` as zero; a positive value walks the span
-buckets even at `MSE_ALPHA = 1`, where the soft-DTW is skipped.
+during training. The second difference runs within one window's horizon and
+crosses its patch seams. `CURVATURE_LAMBDA = 0` leaves the total unchanged and
+logs `loss_C` as zero; a positive value applies at any `MSE_ALPHA`.
 
 Soft-DTW is warping-invariant, so per-step placement is nearly free and the shape
-term will buy texture the physiology does not have, most cheaply at a span's last
-steps. `L_C` is what prices that texture. Its scale reference is the simulator's
+term will buy texture the physiology does not have, most cheaply at the horizon's
+last steps. `L_C` is what prices that texture. Its scale reference is the simulator's
 own noise-free tail — `median_roughness` in `sim_dose_reference.json`, which the
 validation table prints as the target beside the model's.
 
@@ -665,9 +597,10 @@ then halves the optimizer state or restores from the EMA and continues.
 
 `t1dmai_best.pt` is written whenever `val_loss_total` reaches a new minimum.
 Periodic `t1dmai_step_{N}.pt` snapshots are independent of it. Each checkpoint
-carries its architecture in `training_config` — including the three mask-sampler
-constants — plus the normalization statistics, the EMA shadow, the
-weighting module, and `arch_version` / `loss_schema` provenance tags. Clinical
+carries its architecture in `training_config`, plus the normalization
+statistics, the EMA shadow, the weighting module, and the `arch_version`
+(`risk-v6`) / `loss_schema` provenance tags; a resume and the exporter's
+`load_model` both refuse a checkpoint stamped with another `arch_version`. Clinical
 metrics stay read-only diagnostics; there is no separate clinically-selected
 checkpoint, because the risk-space loss geometry and the band-edge detectors
 already carry the clinical bias structurally.
@@ -682,7 +615,7 @@ Two sample sizes, not one. Everything scored inside the batched window loop read
 the whole pool. The counterfactual dose-response probe reads the leading
 `VALIDATION_PROBE_N_PATIENTS` windows instead, because it spends its forwards one
 window at a time and so costs per sample where the rest costs per batch; it runs
-five conditioned arms over one fixed context. Every window ends at its row's
+eight arms over one fixed context. Every window ends at its row's
 boundary, so the scored horizons are exactly the ones a single forward reaches —
 30 / 60 / 120 min — and no validation metric rolls past them. Every figure
 carries its own denominator — `cf_n`, `bg_rmse_{h}_n`, `night_bg_rmse_{h}_n` —
@@ -701,49 +634,34 @@ vanished row reads as a metric nobody computes, and `0` reads as a rate of zero.
 
 The CSV is the record and the table is a reading surface: every metric reaches
 the CSV, while the table carries the families worth a glance at a 1000-step
-cadence — the calibration section above all, since `val_loss_total` is the
-objective on each sample's own mask and improves monotonically whether or not the
-deployed one-sided band holds its stated level.
+cadence — the calibration section above all, since `val_loss_total` can improve
+whether or not the band holds its stated level.
 
-Because the model is always conditioned, there is one value per metric — no
-second unconditional pass, and no `uncond_*` columns.
+**One forward per batch.** The training objective is the forecast, so
+`val_loss_total`, checkpoint selection and the whole horizon-keyed clinical suite
+are read off the same forward, on the sample as the dataset built it — the dose
+policy included. Because the model is always conditioned, there is one value per
+metric — no second unconditional pass, and no `uncond_*` columns.
 
-### The two protocols
+### The forecast protocol
 
-Training places masks uniformly, so a metric averaged over the training mask
-distribution is dominated by the easy regime and improves for free. Validation
-therefore scores exactly two fixed protocols, defined once in
-`metrics/protocols.py`:
+`metrics/protocols.py` defines the one protocol every evaluation scores:
 
-| Protocol | Mask | Columns | Baseline |
+| Protocol | Withheld | Columns | Baseline |
 | --- | --- | --- | --- |
-| forecast | the trailing `PREDICTION_PATCHES` patches | the existing names, per horizon | persistence |
-| infill | sampled interior spans | `infill_*`, per `d` | linear interpolation |
+| forecast | the trailing `PREDICTION_PATCHES` patches | per horizon | persistence |
 
-The forecast protocol supplies exactly one masked patch at each of `d = 1..4` per
-window, which is what keeps its columns element-for-element comparable with the
-historical tables and its per-`d` calibration populated. It is rebuilt as its own
-forward: the trailing zone is masked and announced whatever the sample's own mask
-was, and a row whose context-edge patch that mask already covered is **dropped**,
-since the anchor would otherwise be read off a withheld reading. `fc_n` reports
-how many rows survived; mask placement is independent of glucose, so the
-survivors are an unbiased subsample.
+It supplies exactly one patch at each of `d = 1..4` per window, so the
+30 / 60 / 90 / 120-minute columns are `d = 1..4` and every per-`d` bin holds the
+same window count. `fc_n` is the number of windows scored.
 
-Infill is scored against linear interpolation between the bracketing visible
-readings and never against persistence: persistence is a forecasting baseline,
-and against a two-sided span it is a strawman. Its interior spans are drawn at a
-fixed seed, so a moving `infill_*` column is the model rather than the draw.
-
-Both protocols report per `d`. Pooling over `d` is refused —
-`metrics.protocols.column` will not name an infill column without one — because
-the sampler concentrates supervision at small `d`, so a pooled masked-BG scalar
-improves when the mixture softens and is not comparable between protocols. Every
-pooled figure `metrics/scoring.py` emits carries that warning with it, and
-nothing pooled is a selection metric.
+Every fan metric reports per `d`. A figure pooled over `d` mixes a
+30-minute-ahead error with a 2-hour-ahead one; every pooled figure
+`metrics/scoring.py` emits carries that warning with it, and nothing pooled is a
+selection metric.
 
 `protocols.RunReport` bundles what every report run states about its own
-conditions: the realised `d` histogram against the sampler's exactly-enumerated
-one, so a departure means the sampler changed; the `n_ctx` the figures were
+conditions: the number of forecast windows scored; the `n_ctx` the figures were
 measured at; and the kept and dropped segment and window counts per cohort, so
 two context widths cannot silently evaluate different window sets.
 
@@ -772,7 +690,7 @@ The module defines no pass/fail threshold on any of them, and
 | --- | --- |
 | Training & internal losses | `val_loss_total` and `val_loss_Q`, the selection scalar and its pinball half |
 | BG forecast (RMSE / MAE) | Single-pass horizons, 30 / 60 / 120 min, both error measures |
-| Quantile calibration | Marginal 90 % band coverage and inner-50 % coverage with their widths, `sign_balance` at the far horizon, the one-sided against two-sided pair at `d = 1` — both arms `coverage_sharpness_by_d` over their own protocol's fan, so only sidedness separates them — and joint coverage of the whole path |
+| Quantile calibration | Marginal 90 % band coverage and inner-50 % coverage with their widths, `sign_balance` at the far horizon, and joint coverage of the whole path |
 | Relative error & derivative tracking | MARD per horizon, the rate-of-change correlation, and median roughness pooled and at the far patch |
 | Amplitude & excursion shape | The mean-collapse detectors: per-patch and per-excursion amplitude ratio, gain, correlation, and the overshoot/undershoot split |
 | Conformal probe @ excursion peaks | Raw against region-binned coverage, each with the width that bought it, and both hypo-escape rates |
@@ -784,14 +702,14 @@ The module defines no pass/fail threshold on any of them, and
 | Counterfactual dose-response | The two dose directions and insulin monotonicity (skipped under the events layout and under the blind policy) |
 | Time-of-day probe | The whole probe: MAE pooled and at high confidence, the three accuracies, bias / std / p90 / gross-error rate, confidence, and the within- and cross-window jump witnesses |
 
-A **pooled** grid share is over every scored step of the forecast protocol, so it
+A **pooled** grid share is over every scored step of the horizon, so it
 mixes a 5-minute-ahead error with a 2-hour-ahead one and moves when the horizon
 mixture moves. A `@{h}` share is the single step at that horizon, which is what a
 published grid figure can be read against. Both grids report both.
 
 `validation_log.csv` carries every metric on every row, this table included and
-the four families it does not print besides: the proper scoring rules per `d`, the
-hypo alarm operating curve, the infill protocol's columns, and the nocturnal
+the three families it does not print besides: the proper scoring rules per `d`, the
+hypo alarm operating curve, and the nocturnal
 duplicates of Clarke, MARD and CG-EGA (which repeat their all-sample counterparts
 on a subset).
 
@@ -854,8 +772,7 @@ visible, along with over- and under-shoot fractions.
 
 ### Probes
 
-**Counterfactual.** Perturbs the doses announced over a right-edge forecast span
-against a baseline forecast and checks the response is physiologically right:
+**Counterfactual.** Perturbs the doses announced over the horizon against a baseline forecast and checks the response is physiologically right:
 carbohydrate must raise glucose, insulin must lower it, and a dose sweep must move
 it monotonically. This is what makes the always-on what-if path trustworthy.
 Diagnostic only.
@@ -915,8 +832,8 @@ row per populated group after the existing sections.
 **Rescue.** Beside the breakdown, two paired readings that no probe dose enters —
 the suite's only rescue figures. Over up to `VALIDATION_PROBE_N_PATIENTS`
 validation rows, the `none` sample of a row is built alongside its dosed twin —
-`carbs` for the low side, `bolus` for the high — and the two share context, width
-and mask, so only the boundary dose differs. Of the rows whose `none` tail crosses
+`carbs` for the low side, `bolus` for the high — and the two share context and
+width, so only the boundary dose differs. Of the rows whose `none` tail crosses
 the threshold past the 30-minute rescue lag, each side reports the share whose
 dosed tail does not: low is `< BG_HYPO_THRESHOLD` rescued by carbohydrate, high is
 `> BG_HYPER_THRESHOLD` rescued by the bolus. Both are measured once off the truth
@@ -952,13 +869,9 @@ offset **is** its most extreme residual, an estimate that moves with a single
 outlier. Every bin reports its `n`, its distinct-patient count and its mean band
 width beside its coverage.
 
-Forecast and infill residuals are not exchangeable, so the split is by remit:
-the forecast protocol's fit is what ships in `ckpt['conformal_delta']`, and
-infill gets its own coarse fit, stored apart and marked `shipped = False`.
-
-`calibrate_conformal.py` fits the shipped correction on the disjoint reserved
-partition and stores it in the checkpoint; that one is valid for the simulator
-path only. The real-data harness re-fits **per cohort** from each cohort's own
+`calibrate_conformal.py` fits the forecast band's correction on the disjoint
+reserved partition and stores it in the checkpoint as `ckpt['conformal_delta']`;
+that one is valid for the simulator path only. The real-data harness re-fits **per cohort** from each cohort's own
 calibration split, and the export path ships none.
 
 
@@ -995,7 +908,7 @@ than a signal.
 The statistics can come from `python normalization.py`, which simulates a pool of
 independent patients and accumulates with Welford's algorithm, or from
 `T1DMSIM/cache_simulator.py`, which emits them beside `meta.json` when a cache is
-built. Both produce the same four pairs in the same space.
+built. Both produce the same three pairs in the same space.
 
 The pool must match the distribution the model actually trains on — the same
 skill mix and the same post-warmup window. Fitting on a different distribution
@@ -1032,7 +945,7 @@ path through `data.simulate_row`, so the two cannot drift.
 `tail_<channel>.b2nd` of shape `(pool_size, 4, tail_steps)` beside it, the raw
 `icr.npy` and `skills.npy`, a `normalization_stats.json` fitted over context and
 tails alike, and a `meta.json` written last as the completion sentinel.
-`meta.json` names the `cache_format`; only `'blosc2-ndarray-v3'` is read.
+`meta.json` names the `cache_format`; only `'blosc2-ndarray-v5'` is read.
 
 **Build.** Workers stage rows into per-channel `.npy` memmaps inside
 `<out_dir>.partial/`, keeping parent RAM near zero; a single-threaded pass then
@@ -1084,9 +997,7 @@ run are scored on the same windows. The value is recorded in the checkpoint's
 **What a reuse repeats.** The index maps to a row by `patient_seed % slab_size`
 within the partition's disjoint slab. The window origin is pinned to the row's
 boundary, so a reused row varies only in its arm and its context width — 4 × 169
-= 676 windows — and its target BG is one of that row's four tails. The mask is
-redrawn on top of that: `patient_seed` differs between the two draws, so the
-interior spans move even when arm and width repeat. Values are stored float32,
+= 676 windows — and its target BG is one of that row's four tails. Values are stored float32,
 below the simulator's own noise floor. When the pool is smaller than the number
 of samples the run will draw, the dataset prints a one-line reuse factor at
 construction.
@@ -1097,14 +1008,14 @@ construction.
 All three inference modes live in `inference.py`, and `SPEC/inference.md` §9
 specifies the recipes they implement.
 
-**Standard.** `predict` runs one forward over one masked set. The default set is
-the trailing `PREDICTION_PATCHES` patches — a forecast — and `mask_spans` names
-any other: a span at patch 0 is a backcast, one between visible patches an
-infill. The masked patches carry a zeroed glucose slot, an announced `bg_masked`
-bit, and either the announced plan or the zero-dose baseline in the two plan
-slots; the anchors and their patch indices are built by the same
-`data._mask_slots` the training path uses. `predict` accepts an optional
-conformal correction, applied to the bands with the median untouched.
+**Standard.** `predict` runs one forward and forecasts the trailing
+`PREDICTION_PATCHES` patches. The horizon patches carry a zeroed glucose slot, an
+announced `bg_masked` bit, and either the announced plan or the zero-dose
+baseline in the two plan slots. A context patch that arrives flagged `bg_masked`
+passes through as a CGM gap; `_assert_mask_announced` checks the bit before every
+forward and refuses a window whose last context patch is flagged, since the
+anchor is read off it. `predict` accepts an optional conformal correction,
+applied to the bands with the median untouched.
 
 The zero-dose baseline is `normalize(0)` per channel, **not** a literal `z = 0`.
 A literal zero decodes through the sparse log1p inverse to a phantom dose, which
@@ -1123,18 +1034,23 @@ roll's own spread in quadrature, so the envelope grows like the square root of t
 roll count rather than resetting at each seam. `normalization_stats` is
 required; without it the re-normalization cannot be computed.
 
-**Export.** The exported graph runs the general masked objective, and
-`SPEC/inference.md` §3.1 documents it: `exporters/modified_forward.py` takes the
-masked set as an external `(M, T)` one-hot `slot_sel` matrix instead of gathering
-by `mask_idx`, takes its mask as an external additive float struct at a fixed `T`
-with `NEG_FILL = -30000.0`, and cuts the graph at `head_raw` so everything
+**Export.** The exported graph runs the forecast. `exporters/modified_forward.py`
+takes two inputs, `patches` and the attention mask, the latter an external
+additive float struct at a fixed `T` with `NEG_FILL = -30000.0`, built from the
+training-time mask rule with the horizon and any flagged context gap masked; and
+it cuts the graph at `head_raw` `(B, P, S, 1 + 2·N_SPREADS)` so everything
 downstream of it — the anchor, the assembly, the decode — is the consumer's.
 `NEG_FILL` rather than `-inf` keeps an fp16 NPU softmax finite, and underflows to
 the same zero in fp32. Beside `head_raw` and the time probe's logits the graph
 emits `hidden`, the final-normed hidden state of every patch, and the export writes
-`bg_head`'s weights out with it — together they let a consumer gather each span's
-nodes, rebuild the step states, re-run the head outside the graph, and adapt it on
-the node states without re-exporting.
+`bg_head`'s weights out with it — together they let a consumer take the last
+`P + 1` rows of `hidden` as the spline nodes, rebuild the step states, re-run the
+head outside the graph, and adapt it on the node states without re-exporting.
+The descriptor is `schema_version` 2 and names `SPLINE_NODES = P + 1` and the
+spread growth; `load_model` refuses a checkpoint whose `arch_version` differs
+from `config.ARCH_VERSION`. Each engine module checks on host that the modified
+forward matches the stock forward's `head_raw` for a plain forecast and for a
+window with a gap patch in its context.
 
 
 ## Parameter count
@@ -1142,9 +1058,9 @@ the node states without re-exporting.
 The count is computed from the architecture, never targeted. Per block it is
 dominated by the FFN at `3 · D_MODEL · FFN_DIM` and attention at `4 · D_MODEL²`;
 the norms are negligible. Multiply by `N_LAYERS` and add the patch embedding and
-the two heads. `MAX_MASKED_PATCHES` sizes no weight — the head is applied per step with shared
-weights — and the spline's weight matrix holds no parameters, so neither enters
-the count.
+the two heads. The glucose head is applied per step with shared weights, and the
+spline's weight matrix holds no parameters, so the horizon length enters the
+count nowhere.
 
 `resize_model.py` with no flags instantiates the model on the `meta` device and
 prints the current architecture and its exact count.

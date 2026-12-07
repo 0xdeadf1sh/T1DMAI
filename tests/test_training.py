@@ -167,7 +167,8 @@ def test_kendall_gal_weighting_combine():
     At KENDALL_LOGVAR_INIT==0 that reduces to 0.5*L_Q + 0.5*L_DR; log_sigma_* echo the params.
     """
     from risk_loss import risk_total_loss, KendallGalWeighting
-    from config import PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES, MSE_ALPHA
+    from config import (PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES, MSE_ALPHA,
+                        CURVATURE_LAMBDA)
     from utils import assemble_quantiles
 
     B, P, S = 2, PREDICTION_PATCHES, PATCH_SIZE
@@ -183,8 +184,8 @@ def test_kendall_gal_weighting_combine():
 
     # at log-σ == 0: 0.5·exp(0)·L_Q + 0 + 0.5·exp(0)·L_DR + 0 == 0.5(L_Q + L_DR)
     slot = (1.0 - MSE_ALPHA) * comp['loss_D'] + MSE_ALPHA * comp['loss_M']
-    expected = 0.5 * comp['loss_Q'] + 0.5 * slot
-    assert torch.allclose(total, expected, atol=1e-6), (
+    expected = 0.5 * comp['loss_Q'] + 0.5 * slot + CURVATURE_LAMBDA * comp['loss_C']
+    assert torch.allclose(total, expected, rtol=1e-5, atol=1e-6), (
         f"Kendall-Gal combine broken at σ=0: {float(total)} != {float(expected)}")
     assert 'loss_smooth' not in comp, "L_smooth penalty must be gone from components"
     assert 'log_sigma_Q' in comp and 'log_sigma_D' in comp, \
@@ -197,8 +198,8 @@ def test_kendall_gal_weighting_combine():
     total2, comp2 = risk_total_loss(q_tau, median, true_bg, weighting)
     slot2 = (1.0 - MSE_ALPHA) * comp2['loss_D'] + MSE_ALPHA * comp2['loss_M']
     exp2 = (0.5 * math.exp(-2.0) * comp2['loss_Q'] + 1.0
-            + 0.5 * slot2)
-    assert torch.allclose(total2, exp2, atol=1e-6), (
+            + 0.5 * slot2 + CURVATURE_LAMBDA * comp2['loss_C'])
+    assert torch.allclose(total2, exp2, rtol=1e-5, atol=1e-6), (
         f"Kendall-Gal combine broken at σ_Q=1: {float(total2)} != {float(exp2)}")
     print(f"\n[DUMP] kendall-gal | total@σ0={float(total):.4f} == 0.5(L_Q+L_DR), "
           f"σ_Q bump tracked ✓")
@@ -207,7 +208,7 @@ def test_kendall_gal_weighting_combine():
 @pytest.mark.parametrize("alpha", [0.0, 0.5, 1.0])
 def test_mse_alpha_mixes_dilate_and_mse(monkeypatch, alpha):
     """``MSE_ALPHA`` weights the Kendall-Gal D slot ``(1−α)·L_D + α·L_M``: 0 skips the
-    MSE (``loss_M == 0``), 1 skips the soft-DTW (``loss_D`` and every ``loss_D_L{L}`` == 0),
+    MSE (``loss_M == 0``), 1 skips the soft-DTW (``loss_D`` and both its parts == 0),
     and ``loss_M`` is the hand-computed risk-space MSE of the median."""
     import config
     from risk_loss import risk_total_loss, KendallGalWeighting
@@ -229,20 +230,20 @@ def test_mse_alpha_mixes_dilate_and_mse(monkeypatch, alpha):
         assert float(comp['loss_D']) > 0.0
     elif alpha == 1.0:
         assert float(comp['loss_D']) == 0.0
-        assert all(float(comp[f'loss_D_L{L}']) == 0.0 for L in config.MASK_SPAN_LENGTHS)
+        assert float(comp['loss_D_shape']) == 0.0 and float(comp['loss_D_tdi']) == 0.0
         assert torch.allclose(comp['loss_M'], mse_hand, atol=1e-6)
     else:
         assert float(comp['loss_D']) > 0.0
         assert torch.allclose(comp['loss_M'], mse_hand, atol=1e-6)
     slot = (1.0 - alpha) * comp['loss_D'] + alpha * comp['loss_M']
-    expected = 0.5 * comp['loss_Q'] + 0.5 * slot
-    assert torch.allclose(total, expected, atol=1e-6), (
-        f"α={alpha}: total {float(total)} != 0.5·L_Q + 0.5·((1−α)·L_D + α·L_M) {float(expected)}")
+    expected = (0.5 * comp['loss_Q'] + 0.5 * slot
+                + config.CURVATURE_LAMBDA * comp['loss_C'])
+    assert torch.allclose(total, expected, rtol=1e-5, atol=1e-6), (
+        f"α={alpha}: total {float(total)} != 0.5·L_Q + 0.5·((1−α)·L_D + α·L_M) + λ·L_C "
+        f"{float(expected)}")
     assert torch.isfinite(total)
-    # the span counters are logged from the bucket table, not from the soft-DTW loop
-    assert float(comp['n_spans_mean']) == 1.0 and float(comp['n_masked_mean']) == float(P), (
-        f"α={alpha}: n_spans_mean {float(comp['n_spans_mean'])} n_masked_mean "
-        f"{float(comp['n_masked_mean'])} — the α=1 skip dropped the counters")
+    assert not [k for k in comp if k.startswith(('loss_D_L', 'n_spans', 'n_masked'))], (
+        "a per-span-bucket component survived the single-horizon DILATE call")
     print(f"\n[DUMP] mse_alpha={alpha} | L_Q={float(comp['loss_Q']):.4f} "
           f"L_D={float(comp['loss_D']):.4f} L_M={float(comp['loss_M']):.4f} "
           f"total={float(total):.4f} ✓")
@@ -441,10 +442,10 @@ def test_checkpoint_save_load():
     model.eval()
 
     B = 1
-    patches, mask, anchor_bg, mask_idx = right_edge_inputs(B, seed=0)
+    patches, mask, anchor_bg = right_edge_inputs(B, seed=0)
 
     with torch.no_grad():
-        q1, m1 = model(patches, mask, anchor_bg, mask_idx)
+        q1, m1 = model(patches, mask, anchor_bg)
 
     path = '/tmp/test_checkpoint_t1dmai.pt'
     torch.save({'model_state_dict': model.state_dict()}, path)
@@ -455,7 +456,7 @@ def test_checkpoint_save_load():
     model2.eval()
 
     with torch.no_grad():
-        q2, m2 = model2(patches, mask, anchor_bg, mask_idx)
+        q2, m2 = model2(patches, mask, anchor_bg)
 
     assert torch.allclose(q1, q2, atol=1e-6), "Loaded model produces different q_tau"
     assert torch.allclose(m1, m2, atol=1e-6), "Loaded model produces different median"
@@ -474,9 +475,9 @@ def test_muon_optimizer_step():
     initial_params = {name: p.clone() for name, p in model.named_parameters()}
 
     B = 1
-    patches, mask, anchor_bg, mask_idx = right_edge_inputs(B, seed=1)
+    patches, mask, anchor_bg = right_edge_inputs(B, seed=1)
 
-    q_tau, median = model(patches, mask, anchor_bg, mask_idx)
+    q_tau, median = model(patches, mask, anchor_bg)
     loss = q_tau.sum() + median.sum()
     loss.backward()
 
@@ -681,20 +682,20 @@ def test_val_log_has_no_dead_alias():
     print("[DUMP] csv schema | val_pinball absent, val_loss_Q present ✓")
 
 
-def test_val_log_bins_masked_bg_on_d():
-    """Every masked-BG family is reported per ``d``, and none is pooled.
+def test_val_log_bins_the_fan_scores_on_d():
+    """Every fan-score family is reported per ``d``, and none is pooled over the horizon.
 
-    A pooled masked-BG scalar falls without the model improving (sampler concentrates at
-    small d) and must not exist to be selected on. Axes come from metrics.protocols.
+    Axes come from metrics.protocols; the forecast is the only protocol and no infill
+    column survives.
     """
     from config import PREDICTION_PATCHES
-    from metrics.protocols import FORECAST, INFILL, column, reachable_d
+    from metrics.protocols import FORECAST, PROTOCOLS, column, reachable_d
     from train import _val_log_columns, _excursion_bucket_horizons
 
     names = [c for c, _ in _val_log_columns()]
     eh = _excursion_bucket_horizons(PREDICTION_PATCHES)
     fc_d = reachable_d(FORECAST)
-    inf_d = reachable_d(INFILL)
+    assert PROTOCOLS == (FORECAST,)
 
     # the forecast horizons and its d bins are one axis, one for one
     assert len(eh) == len(fc_d) == PREDICTION_PATCHES
@@ -702,11 +703,8 @@ def test_val_log_bins_masked_bg_on_d():
     for h in eh:
         for fam in ('crps', 'winkler90', 'sharp90', 'sharp50', 'joint_cov90'):
             assert f'{fam}@{h}' in names, f"missing {fam}@{h}"
-    for d in inf_d:
-        for fam in ('crps_n', 'rmse', 'rmse_interp', 'crps', 'winkler90',
-                    'marginal90_cov', 'marginal90_width_mean'):
-            col = column(INFILL, fam, d)
-            assert col in names, f"missing {col}"
+    with pytest.raises(ValueError):
+        column(FORECAST, 'crps', 1)
 
     # sharpness sits beside coverage everywhere coverage is reported
     for col in [c for c in names if c.startswith('coverage90@')]:
@@ -716,9 +714,7 @@ def test_val_log_bins_masked_bg_on_d():
     # No axis suffix IS a pooled masked-BG scalar; catches a route around column()'s refusal.
     for fam in ('crps', 'winkler90'):
         assert fam not in names, f"{fam} is pooled over d"
-    for name in names:
-        if name.startswith(INFILL.prefix):
-            assert '@d' in name, f"{name} is an infill column with no d"
+    assert not [n for n in names if 'infill' in n], "an infill column is still declared"
 
     print(f"[DUMP] csv schema | forecast d axis {eh} (one-sided d=1..{len(fc_d)}), "
-          f"infill d axis {list(inf_d)}, no pooled masked-BG column ✓")
+          f"no infill column, no pooled fan-score column ✓")

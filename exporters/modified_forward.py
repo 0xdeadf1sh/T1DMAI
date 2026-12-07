@@ -1,7 +1,7 @@
-"""Engine-agnostic export pieces: modified forward, struct-mask/slot-selection builders, load.
-Differs from T1DMAI.forward in 3 ways: additive-float struct mask (NEG_FILL=-30000.0 block,
-0.0 attend, no int64); one-hot (M,T) slot_sel instead of mask_idx gather; graph cut at
-head_raw (B,M,S,1+2*N_SPREADS) risk space. hidden (B,T,D_MODEL) rides as the LoRA seam.
+"""Engine-agnostic export pieces: modified forward, struct-mask builders, checkpoint load.
+Differs from T1DMAI.forward in 2 ways: additive-float struct mask (NEG_FILL=-30000.0 block,
+0.0 attend, no int64); graph cut at head_raw (B,P,S,1+2*N_SPREADS) risk space. The head reads
+the trailing PREDICTION_PATCHES; hidden (B,T,D_MODEL) rides as the LoRA seam.
 """
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from __future__ import annotations
 import torch
 import torch.nn as nn
 
-from config import HEAD_DIM, MAX_MASKED_PATCHES, PREDICTION_PATCHES, MAX_SEQ_LEN
+from config import HEAD_DIM, PREDICTION_PATCHES, MAX_SEQ_LEN
 from model import T1DMAI, build_rope_cache
 from utils import create_attention_mask_from_visible, step_states
 
@@ -18,10 +18,10 @@ NEG_FILL: float = -30000.0
 
 
 class HeadRawForward(nn.Module):
-    """Head-raw forward over a loaded ``T1DMAI``: ``forward(patches, struct, slot_sel)``.
+    """Head-raw forward over a loaded ``T1DMAI``: ``forward(patches, struct)``.
 
-    Outputs: 0 ``head_raw`` (B, M, PATCH_SIZE, 1 + 2*N_SPREADS) risk space; 1 ``time_logits``
-    (B, M, TIME_PROBE_N_BINS) raw, softmax in Rust; 2 ``hidden`` (B, T, D_MODEL), the LoRA seam.
+    Outputs: 0 ``head_raw`` (B, P, PATCH_SIZE, 1 + 2*N_SPREADS) risk space; 1 ``time_logits``
+    (B, P, TIME_PROBE_N_BINS) raw, softmax in Rust; 2 ``hidden`` (B, T, D_MODEL), the LoRA seam.
     """
 
     def __init__(self, model: T1DMAI) -> None:
@@ -33,15 +33,14 @@ class HeadRawForward(nn.Module):
         self.model = model
 
     def forward(
-        self, patches: torch.Tensor, struct: torch.Tensor, slot_sel: torch.Tensor,
+        self, patches: torch.Tensor, struct: torch.Tensor,
     ) -> "tuple[torch.Tensor, torch.Tensor, torch.Tensor]":
-        """patches (B,T,PATCH_DIM) normalized, step-major; struct (T,T) additive, 0.0 attend/
-        NEG_FILL block; slot_sel (M,T) one-hot, row j names the patch slot j reads.
+        """patches (B,T,PATCH_DIM) normalized, step-major, horizon at the right edge; struct
+        (T,T) additive, 0.0 attend / NEG_FILL block.
 
-        -> head_raw (B,M,PATCH_SIZE,1+2*N_SPREADS) risk space, time_logits (B,M,N_BINS), hidden.
+        -> head_raw (B,P,PATCH_SIZE,1+2*N_SPREADS) risk space, time_logits (B,P,N_BINS), hidden.
         """
         m = self.model
-        B = patches.shape[0]
         T = patches.shape[1]
 
         x = m.patch_embed(patches)                                   # (B, T, D_MODEL)
@@ -54,37 +53,9 @@ class HeadRawForward(nn.Module):
             x = block(x, rope_cos, rope_sin, struct)
 
         hidden = m.final_norm(x)                                     # (B, T, D_MODEL)
-        # one-hot rows make this exactly the stock forward's gather
-        slot_states = torch.einsum('mt,btd->bmd', slot_sel, hidden)  # (B, M, D_MODEL)
-
-        # slot_sel's rows are one-hot and struct is additive bool mask; both stock args recoverable.
-        mask_idx = slot_sel.argmax(dim=-1).unsqueeze(0).expand(B, -1)
-        head_raw = m.bg_head(step_states(hidden, mask_idx, struct == 0.0))
-
-        # same slot hidden states as the eager return_time=True path
-        time_logits = m.time_head(slot_states)                       # (B, M, N_BINS)
+        head_raw = m.bg_head(step_states(hidden))
+        time_logits = m.time_head(hidden[:, T - PREDICTION_PATCHES:])  # (B, P, N_BINS)
         return head_raw, time_logits, hidden
-
-
-def build_slot_selection(
-    mask_idx: "list[int]",
-    T: int = MAX_SEQ_LEN,
-    m_slots: int = MAX_MASKED_PATCHES,
-    dtype: torch.dtype = torch.float32,
-) -> torch.Tensor:
-    """The (M,T) one-hot selection matrix, one 1.0 per row, naming the patch each slot reads.
-
-    mask_idx is the masked set in ascending patch order. Surplus slots repeat patch 0 (eager
-    forward's padding convention, a legal anchor) and are discarded by valid.
-    """
-    assert 1 <= len(mask_idx) <= m_slots, (
-        f"masked set of {len(mask_idx)} patches does not fit {m_slots} head slots"
-    )
-    assert all(0 <= i < T for i in mask_idx), f"mask_idx out of range for T={T}"
-    sel = torch.zeros(m_slots, T, dtype=dtype)
-    for j in range(m_slots):
-        sel[j, mask_idx[j] if j < len(mask_idx) else 0] = 1.0
-    return sel
 
 
 def build_struct_mask_from_visible(
@@ -110,14 +81,14 @@ def build_struct_mask_from_visible(
 
 def window_labels(
     n_ctx: int,
-    mask_idx: "list[int] | None" = None,
+    gaps: "list[int] | None" = None,
     T: int = MAX_SEQ_LEN,
     p: int = PREDICTION_PATCHES,
-) -> "tuple[torch.Tensor, torch.Tensor, list[int]]":
-    """Label a left-padded fixed-T window -> (visible, is_pad, mask_idx).
-    Layout: [0,pad0) padding, [pad0,T-p) the n_ctx real context right-aligned, [T-p,T) future,
-    always masked. mask_idx names EXTRA masked patches by position; trailing forecast is added
-    unconditionally, union returned ascending.
+) -> "tuple[torch.Tensor, torch.Tensor]":
+    """Label a left-padded fixed-T window -> (visible, is_pad).
+    Layout: [0,pad0) padding, [pad0,T-p) the n_ctx real context right-aligned, [T-p,T) the
+    horizon, always withheld. gaps names context patches with no CGM, by padded position; the
+    last context patch carries the anchor and may not be one.
     """
     c = T - p
     assert 1 <= n_ctx <= c, f"n_ctx must be in [1, {c}], got {n_ctx}"
@@ -125,12 +96,11 @@ def window_labels(
     is_pad = torch.zeros(T, dtype=torch.bool)
     is_pad[:pad0] = True
     visible = torch.ones(T, dtype=torch.bool)
-    visible[c:] = False                       # the future patches are never observed
-    for i in (mask_idx or []):
-        assert pad0 <= i < c, f"extra masked patch {i} is not a real context patch"
+    visible[c:] = False
+    for i in (gaps or []):
+        assert pad0 <= i < c - 1, f"gap patch {i} is not a context patch left of the anchor"
         visible[i] = False
-    idx = sorted(set(list(mask_idx or []) + list(range(c, T))))
-    return visible, is_pad, idx
+    return visible, is_pad
 
 
 def build_struct_mask(
@@ -139,11 +109,11 @@ def build_struct_mask(
     neg_fill: float = NEG_FILL,
     dtype: torch.dtype = torch.float32,
 ) -> torch.Tensor:
-    """Right-edge shim: struct mask whose only masked span is the trailing forecast.
+    """Struct mask of a gap-free window: the horizon is the only withheld span.
 
     Kept for the export self-check against the stock ``create_attention_mask``.
     """
-    visible, is_pad, _ = window_labels(n_ctx, None, T)
+    visible, is_pad = window_labels(n_ctx, None, T)
     return build_struct_mask_from_visible(visible, is_pad, neg_fill, dtype)
 
 
@@ -166,7 +136,7 @@ def load_model(ckpt_path: str) -> "tuple[T1DMAI, dict]":
     # T1DMAI reads dims from config globals; a drift else surfaces as an opaque shape error.
     tc = ck.get("training_config") or {}
     import config as _cfg
-    assert ck.get("arch_version") in (None, _cfg.ARCH_VERSION), (
+    assert ck.get("arch_version") == _cfg.ARCH_VERSION, (
         f"checkpoint arch_version {ck.get('arch_version')!r} != config {_cfg.ARCH_VERSION!r}"
     )
     # normalization/data bind the layout at import, so it cannot be switched from here.
@@ -179,7 +149,6 @@ def load_model(ckpt_path: str) -> "tuple[T1DMAI, dict]":
         ("D_MODEL", "d_model"), ("N_LAYERS", "n_layers"), ("N_HEADS", "n_heads"),
         ("PATCH_SIZE", "patch_size"), ("PREDICTION_PATCHES", "prediction_patches"),
         ("MAX_CONTEXT_PATCHES", "max_context_patches"),
-        ("MAX_MASKED_PATCHES", "max_masked_patches"),
     ):
         if tc_key in tc:
             got = getattr(_cfg, cfg_name)

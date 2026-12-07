@@ -207,11 +207,10 @@ def test_bg_risk_roundtrip_and_last_bg_anchor():
 
 
 def test_dataset_shapes():
-    """``(M, S)`` mg/dL targets, one row per HEAD SLOT, not per horizon patch."""
+    """``(P, S)`` mg/dL targets, one row per horizon patch."""
     from data import T1DMDataset
     from config import (PREDICTION_PATCHES, PATCH_SIZE, PATCH_DIM,
-                        N_INPUT_FEATURES, MIN_CONTEXT_PATCHES,
-                        MAX_MASKED_PATCHES)
+                        N_INPUT_FEATURES, MIN_CONTEXT_PATCHES)
 
     assert PATCH_DIM == PATCH_SIZE * N_INPUT_FEATURES, \
         "PATCH_DIM must be PATCH_SIZE*N_INPUT_FEATURES (the bit is the last feat, inside it)"
@@ -234,26 +233,26 @@ def test_dataset_shapes():
     assert patches.shape[1] == PATCH_DIM, f"Expected {PATCH_DIM} patch features, got {patches.shape[1]}"
     assert patches.shape[0] >= MIN_CONTEXT_PATCHES + PREDICTION_PATCHES, "Need at least min_context + prediction patches"
 
-    # padded slots gather patch 0 via mask_idx, so row count is fixed at M, never the masked count.
-    assert targets.shape == (MAX_MASKED_PATCHES, PATCH_SIZE), \
-        f"targets shape {targets.shape} != {(MAX_MASKED_PATCHES, PATCH_SIZE)}"
+    assert targets.shape == (PREDICTION_PATCHES, PATCH_SIZE), \
+        f"targets shape {targets.shape} != {(PREDICTION_PATCHES, PATCH_SIZE)}"
     import T1DMSIM.simulator as sim
     assert (targets >= sim.BG_CLAMP_MIN - 1e-3).all(), "BG target must be mg/dL (>= clamp floor)"
 
     bfd = sample['bg_formula_data']
-    for key in ('mask_idx', 'valid', 'anchor_bg', 'd', 'slot_hour'):
-        assert bfd[key].shape == (MAX_MASKED_PATCHES,), \
-            f"bg_formula_data['{key}'] must be (M,), got {bfd[key].shape}"
-    assert bool(bfd['valid'].any()), "a sample must carry at least one masked patch"
-    assert int(bfd['valid'].sum()) <= MAX_MASKED_PATCHES
+    assert bfd['slot_hour'].shape == (PREDICTION_PATCHES,), bfd['slot_hour'].shape
+    for gone in ('mask_idx', 'valid', 'anchor_bg', 'd'):
+        assert gone not in bfd, f"bg_formula_data['{gone}'] is retired"
+    assert sim.BG_CLAMP_MIN - 1e-3 <= bfd['last_bg'] <= sim.BG_CLAMP_MAX + 1e-3
+    assert np.array_equal(bfd['true_bg_trajectory'], targets.numpy().ravel()), \
+        "targets must be the horizon's true bg, patch-major"
 
 
 def test_masked_set_always_conditioned():
-    """On a masked patch bg is zeroed while carb and insulin keep their true or announced
-    values, at every position, masked or visible. The masked set comes from
-    ``bg_formula_data``, never position."""
-    from data import _build_sample, row_trajectory, simulate_row
-    from config import (PATCH_SIZE, N_INPUT_FEATURES, PATCH_DIM, CHANNEL_TO_FEAT)
+    """On the horizon bg is zeroed while carb and insulin keep their announced values.
+    The masked set is read off the bg_masked bit and must be exactly the horizon."""
+    from data import BG_MASKED_FEAT, _build_sample, row_trajectory, simulate_row
+    from config import (PATCH_SIZE, N_INPUT_FEATURES, PATCH_DIM, CHANNEL_TO_FEAT,
+                        PREDICTION_PATCHES)
     from normalization import CHANNEL_NAMES, normalize
 
     assert CHANNEL_TO_FEAT == {0: 1, 1: 2}, "carb -> feat1, insulin -> feat2"
@@ -270,9 +269,13 @@ def test_masked_set_always_conditioned():
 
     T = patches.shape[0]
     feat_grid = patches.reshape(T, PATCH_SIZE, N_INPUT_FEATURES)
-    bfd = s['bg_formula_data']
-    masked = np.zeros(T, dtype=bool)
-    masked[bfd['mask_idx'][bfd['valid']]] = True
+    bit = feat_grid[:, :, BG_MASKED_FEAT]
+    assert ((bit == 0.0) | (bit == 1.0)).all() and (bit == bit[:, :1]).all(), \
+        "bg_masked must be a per-patch bit"
+    masked = bit[:, 0] > 0.5
+    n_ctx = int(s['n_context_patches'])
+    assert np.array_equal(np.flatnonzero(masked), np.arange(n_ctx, n_ctx + PREDICTION_PATCHES)), \
+        "the masked set must be exactly the trailing PREDICTION_PATCHES"
 
     carb_feat = CHANNEL_TO_FEAT[0]
     insulin_feat = CHANNEL_TO_FEAT[1]
@@ -368,7 +371,7 @@ def test_next_window_batch_shape_and_space():
     At weight 0 the key is absent altogether."""
     from data import T1DMDataset, collate_fn
     from config import (PREDICTION_PATCHES, PATCH_DIM, N_INPUT_FEATURES,
-                        NON_MASKABLE_FEATS, MAX_MASKED_PATCHES,
+                        NON_MASKABLE_FEATS,
                         TIME_PROBE_ENABLED, TIME_PROBE_CROSS_WINDOW_WEIGHT)
 
     if not (TIME_PROBE_ENABLED and TIME_PROBE_CROSS_WINDOW_WEIGHT > 0.0):
@@ -380,19 +383,16 @@ def test_next_window_batch_shape_and_space():
                           normalization_stats=stats)
     samples = [dataset[i] for i in range(B)]
 
-    # window k+1 carries ONE masked span (its forecast zone): per-slot arrays plus (B,) scalars.
     for s in samples:
         assert 'next_window' in s, "probe on => each sample must carry next_window"
         nw = s['next_window']
-        assert set(nw) == {'patches', 'mask_idx', 'valid_slots', 'anchor_bg', 'd',
-                           'slot_hour', 'last_bg', 'pred_start_hour', 'valid'}, \
+        assert set(nw) == {'patches', 'slot_hour', 'last_bg', 'pred_start_hour', 'valid'}, \
             f"unexpected next_window keys {sorted(nw)}"
 
     batch = collate_fn(samples)
     assert 'next_window' in batch, "collate must stack next_window when samples carry it"
     nw = batch['next_window']
     max_T = batch['patches'].shape[1]
-    M = MAX_MASKED_PATCHES
 
     assert nw['patches'].shape == (B, max_T, PATCH_DIM), \
         f"next_window patches {tuple(nw['patches'].shape)} != {(B, max_T, PATCH_DIM)}"
@@ -400,19 +400,14 @@ def test_next_window_batch_shape_and_space():
     assert nw['last_bg'].shape == (B,) and nw['last_bg'].dtype == torch.float32
     assert nw['pred_start_hour'].shape == (B,)
     assert nw['valid'].shape == (B,) and nw['valid'].dtype == torch.bool
-    # the masked span is the right-edge zone: exactly PREDICTION_PATCHES valid slots
-    assert nw['mask_idx'].shape == (B, M) and nw['mask_idx'].dtype == torch.int64
-    assert nw['valid_slots'].shape == (B, M) and nw['valid_slots'].dtype == torch.bool
-    assert nw['anchor_bg'].shape == (B, M)
-    assert nw['d'].shape == (B, M)
-    assert nw['slot_hour'].shape == (B, M)
-    assert int(nw['valid_slots'].sum(dim=1).min()) == PREDICTION_PATCHES, \
-        "the shifted window's masked set is its own right-edge forecast span"
-    # padded slot still needs a legal mg/dL anchor: units tripwire reads all M, valid discards them.
+    assert nw['slot_hour'].shape == (B, PREDICTION_PATCHES)
+    assert nw['attn_mask'].shape == (B, max_T, max_T) and nw['attn_mask'].dtype == torch.bool
     import T1DMSIM.simulator as sim
-    assert (nw['anchor_bg'] >= sim.BG_CLAMP_MIN - 1e-3).all() and \
-           (nw['anchor_bg'] <= sim.BG_CLAMP_MAX + 1e-3).all(), \
-        "every next_window anchor, padded slots included, must be physical mg/dL"
+    from data import BG_MASKED_FEAT
+    nw_bit = nw['patches'][..., BG_MASKED_FEAT::N_INPUT_FEATURES][..., 0] > 0.5
+    assert bool(nw_bit[:, max_T - PREDICTION_PATCHES:].all()) and \
+        int(nw_bit.sum()) == B * PREDICTION_PATCHES, \
+        "the shifted window's masked set is its own trailing horizon"
 
     # A boundary row shifts the pair back one horizon, which the context always has room for.
     assert bool(nw['valid'].all()), \

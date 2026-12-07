@@ -27,7 +27,7 @@ venv/bin/python train.py --cache-path ~/Desktop/T1DMSIM/cache_balanced_cf
 
 Always `venv/bin/python`. A bare `python` has no `blosc2` — it dies only once it
 reaches the cache — and runs a different torch than the one the venv pins. The
-exporters run under `.venv-export` (§6), and the zoo's Chronos-2, TimesFM 2.5 and
+exporters run under `.venv-export` (§5), and the zoo's Chronos-2, TimesFM 2.5 and
 Timestral under `.venv-zoo` (`requirements-zoo.txt`).
 
 ---
@@ -75,19 +75,14 @@ venv/bin/python scratch/bitident.py freeze
 
 A patch is 30 minutes, so the window is set in patches.
 
-| window | `--max-context-patches` | `MAX_SEQ_LEN` | `d ≥ 3` share |
-| --- | ---: | ---: | ---: |
-| 24 h | 48 | 52 | 27.90% |
-| 48 h | 96 | 100 | 27.11% |
-| 72 h | 144 | 148 | 26.87% |
+| window | `--max-context-patches` | `MAX_SEQ_LEN` |
+| --- | ---: | ---: |
+| 24 h | 48 | 52 |
+| 48 h | 96 | 100 |
+| 72 h | 144 | 148 |
 
-The `d ≥ 3` share is `d_balance.d_distribution` at the live sampler constants,
-with `--min-context-patches` at half the ceiling on every row. It barely moves
-across the table because the right-edge quota, not the window width, is what
-supplies the far horizons: at quota 0 the same three rows read 22.79 / 21.72 /
-21.39%. Under the retired four-patch span ceiling they read 1.94 / 1.26 / 0.96%,
-at the floor of 16 patches that ceiling was paired with rather than at half the
-ceiling.
+Every window, at any width, carries the same horizon: its last
+`PREDICTION_PATCHES` patches, one at each of `d = 1..4`.
 
 ```bash
 venv/bin/python resize_model.py --min-context-patches 48 --max-context-patches 96
@@ -122,7 +117,7 @@ memory of 52, and 148 about 8.1×.
 ## 3. Pool and statistics
 
 Two pools, both at 10⁶ rows. Neither loads: they predate the counterfactual tails,
-and `data.py` refuses a cache whose `cache_format` is not `blosc2-ndarray-v3`, or
+and `data.py` refuses a cache whose `cache_format` is not `blosc2-ndarray-v5`, or
 whose `tail_steps` is not the forecast horizon. Rebuild them with the current
 `T1DMSIM/cache_simulator.py`, whose defaults are the contract geometry.
 
@@ -161,29 +156,7 @@ It is advisory. Nothing calls it for you.
 
 ---
 
-## 4. Mask sampler
-
-`MASK_SPAN_LENGTHS`, `MAX_MASKED_PATCHES` and `MASK_RIGHT_EDGE_QUOTA` are plain
-`config.py` constants, bound at import and fixed for a whole run. There is no
-flag: edit `config.py`.
-
-```bash
-venv/bin/python d_balance.py    # the d histogram the live constants produce
-```
-
-Moving any of the three invalidates `metrics/protocols.py`'s
-`SAMPLER_REFERENCE`, which is enumerated from `d_balance.d_distribution` at the
-knobs it names; `sampler_reference_applies()` then refuses the comparison rather
-than reporting against a mixture the sampler does not draw. Re-enumerate and
-update it in the same change.
-
-The three are stamped into every checkpoint. No parameter shape depends on the
-sampler, so a strict state-dict load accepts weights drawn under any of them and
-nothing else would notice — the stamp is the only record.
-
----
-
-## 5. Running
+## 4. Running
 
 ```bash
 venv/bin/python train.py --cache-path ~/Desktop/T1DMSIM/cache_balanced_cf
@@ -272,7 +245,7 @@ missing checkpoint is the visible symptom of a NaN reaching validation, since
 
 ---
 
-## 6. Release
+## 5. Release
 
 The export ships raw bands. The descriptor's `conformal` block is disabled, and
 T1DMDROID fits its own correction per patient

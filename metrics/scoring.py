@@ -11,8 +11,8 @@ from typing import Mapping, Sequence
 
 import numpy as np
 
-from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
 from config import BG_HYPO_THRESHOLD, HYPO_ALARM_QUANTILE_TAU, PATCH_SIZE, QUANTILE_LEVELS
+from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
 from metrics.core.suite import _FAN_ORDER_TOL_MGDL as FAN_ORDER_TOL_MGDL
 from metrics.core.schema import GRID_MIN
 
@@ -485,8 +485,7 @@ def forecast_lead_minutes(d: np.ndarray, n_steps: int = PATCH_SIZE) -> np.ndarra
     """``(N, S)`` minutes from the forecast origin to each step — RIGHT-EDGE forecast protocol ONLY.
     Patch at distance ``d`` is the ``d``-th after origin: step ``s`` lands at
     ``((d − 1)·n_steps + s + 1)·GRID_MIN`` min, patch-end convention of ``metrics.core.horizons``.
-    ``d = 1..4 ⇔ @30/@60/@90/@120`` min holds only here — for infill, ``d`` says nothing about time
-    to origin, so that protocol passes its own ``lead_min``."""
+    ``d = 1..4 ⇔ @30/@60/@90/@120`` min."""
     d = np.asarray(d)
     assert np.issubdtype(d.dtype, np.integer) and (d >= 1).all()
     s = np.arange(n_steps)[None, :]

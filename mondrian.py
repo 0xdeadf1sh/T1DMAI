@@ -68,7 +68,7 @@ def fit_mondrian(cal_q: np.ndarray, cal_true: np.ndarray, cal_bin: np.ndarray,
     cal_bin = np.asarray(cal_bin, dtype=np.int64)
     assert cal_bin.shape == (N,), (cal_bin.shape, N)
     assert ((cal_bin >= 0) & (cal_bin < N_REGION_BINS)).all(), "bin index out of range"
-    assert protocol in ('forecast', 'infill'), protocol
+    assert protocol == 'forecast', protocol
 
     marginal = conformal.fit_quantile_conformal(cal_q, cal_true, levels, median_idx)
 
@@ -118,19 +118,6 @@ def fit_mondrian(cal_q: np.ndarray, cal_true: np.ndarray, cal_bin: np.ndarray,
     return delta, marginal, meta
 
 
-def fit_infill_conformal(cal_q: np.ndarray, cal_true: np.ndarray, cal_bin: np.ndarray,
-                         levels: tuple[float, ...], median_idx: int,
-                         patients=None) -> tuple[np.ndarray, np.ndarray, dict]:
-    """The INFILL protocol's own coarse fit — never part of the shipped band.
-
-    Same region axis as forecast, nothing finer (crossing with d/sidedness would multiply
-    bins by six against the n>=19 floor). Every marginal fallback is announced on stdout.
-    """
-    delta, marginal, meta = fit_mondrian(
-        cal_q, cal_true, cal_bin, levels, median_idx,
-        patients=patients, protocol='infill', verbose=True)
-    assert meta['shipped'] is False
-    return delta, marginal, meta
 
 
 def apply_mondrian(q: np.ndarray, delta: np.ndarray, bin_idx: np.ndarray,

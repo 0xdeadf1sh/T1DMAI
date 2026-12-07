@@ -55,7 +55,7 @@ def write_head_weights(model, path: str) -> dict[str, Any]:
         "hidden": int(cfg.BG_HEAD_HIDDEN),
         "out_dim": int(1 + 2 * cfg.N_SPREADS),
         "tensors": [{"name": n, "shape": list(t.shape)} for n, t in tensors],
-        "note": "head_raw[b,m,s,:] = l2(silu(l1(silu(l0(H[b,m,s]))))), H the step state "
-                "at the centre of step s of masked patch m: the cubic B-spline over that "
-                "span's node states, gathered from hidden",
+        "note": "head_raw[b,p,s,:] = l2(silu(l1(silu(l0(H[b,p,s]))))), H the step state "
+                "at the centre of step s of horizon patch p: the cubic B-spline over the "
+                "last PREDICTION_PATCHES + 1 rows of hidden",
     }

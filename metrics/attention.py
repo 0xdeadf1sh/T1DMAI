@@ -1,7 +1,7 @@
 """
-Where a masked patch reads from, under each of the two fixed protocols.
+Where a horizon patch reads from, under the forecast protocol, per d.
 
-FORECAST is one-sided (right-edge span); INFILL is bracketed. Six figures, plus case figures.
+Six figures, plus case figures.
 """
 
 from __future__ import annotations
@@ -44,14 +44,9 @@ OFFSET_REACH = 48
 _OUT = os.path.join(HERE, 'attention.json')
 
 
-def _protocol_masked_sets(n_ctx: int, rng: np.random.Generator):
-    """One masked set per protocol, from ``protocols`` — never built here. Returns
-    ``[(protocol_name, MaskedSet), ...]`` in ``PROTOCOLS`` order.
-    """
-    return [
-        (PR.FORECAST.name, PR.forecast_masked_set(n_ctx)),
-        (PR.INFILL.name, PR.infill_masked_set(n_ctx, rng)),
-    ]
+def _forecast_span(n_ctx: int) -> tuple[int, int]:
+    """The horizon as ``(start_patch, length)`` in window coordinates."""
+    return (int(n_ctx), PRED // PATCH_SIZE)
 
 
 class _Series:
@@ -152,10 +147,10 @@ class _Cell:
 
 def run(model, stats: dict, device, segs: list, stride: int, cap: int,
         seed: int) -> dict:
-    """Probe every strided window of ``segs`` under both protocols. Returns
-    ``{protocol: {d: cell}}`` plus a ``_windows`` count; ``seed`` fixes the infill placement.
+    """Probe every strided window of ``segs`` under the forecast protocol. Returns
+    ``{protocol: {d: cell}}`` plus a ``_windows`` count; ``seed`` is unused.
     """
-    rng = np.random.default_rng(seed)
+    del seed
     bins: dict[str, dict[int, _Cell]] = {}
     channel_names: list[str] = []
     n_windows = 0
@@ -173,25 +168,19 @@ def run(model, stats: dict, device, segs: list, stride: int, cap: int,
             n_windows += 1
             ctx = context_window(feats, ps, MAX_CONTEXT_PATCHES)
             n_ctx = int(ctx.shape[0])
-            for name, ms in _protocol_masked_sets(n_ctx, rng):
-                masked = np.zeros(ms.seq_len, dtype=bool)
-                masked[ms.mask_idx[ms.valid]] = True
-                span_of = {}
-                for s, L in ms.spans:
-                    for p in range(s, s + L):
-                        span_of[p] = (s, L)
-                cell = bins.setdefault(name, {})
-                for patch, d in zip(ms.scored_patches(), ms.scored_d()):
-                    # A single-patch span selects one slot from the protocol's own masked set.
-                    a = explain(model, ctx, stats, mask_spans=list(ms.spans),
-                                span=(int(patch), 1), device=device)
-                    if not channel_names:
-                        channel_names = list(a.channel_names)
-                    cell.setdefault(int(d), _Cell()).add(
-                        a.where, a.per_layer, int(patch),
-                        span_of[int(patch)], masked,
-                        a.channel_share.astype(np.float64),
-                    )
+            span = _forecast_span(n_ctx)
+            masked = np.zeros(span[0] + span[1], dtype=bool)
+            masked[span[0]:] = True
+            cell = bins.setdefault(PR.FORECAST.name, {})
+            for d in PR.reachable_d():
+                patch = n_ctx + d - 1
+                a = explain(model, ctx, stats, span=(patch, 1), device=device)
+                if not channel_names:
+                    channel_names = list(a.channel_names)
+                cell.setdefault(int(d), _Cell()).add(
+                    a.where, a.per_layer, patch, span, masked,
+                    a.channel_share.astype(np.float64),
+                )
 
     return {
         '_windows': n_windows,
@@ -221,7 +210,7 @@ def _series(cell: dict, which: str) -> dict:
 
 
 def _protocols(res: dict) -> list[str]:
-    return [p for p in ('forecast', 'infill') if res['protocols'].get(p)]
+    return [p for p in ('forecast',) if res['protocols'].get(p)]
 
 
 def _plot_profile(ax, x, cell: dict, which: str, color: str, label: str,
@@ -234,7 +223,7 @@ def _plot_profile(ax, x, cell: dict, which: str, color: str, label: str,
 
 
 def fig_profile(res: dict) -> str:
-    """Offset profile, faceted by d, forecast against infill.
+    """Offset profile, faceted by d.
 
     The raw final layer rather than the composed row: the composition's residual
     term is depth-dependent, and the point of this figure is the geometry.
@@ -581,7 +570,7 @@ def cases(model, stats: dict, device, segs: list, stride: int, seed: int,
     The span explained is the whole span, not one slot of it — what a reader means by "this
     forecast" and what the GUI's own strips explain. Returns the repo-relative paths written.
     """
-    rng = np.random.default_rng(seed)
+    del seed
     paths: list[str] = []
     for k, seg in enumerate(segs[:N_CASES]):
         ps = _pick_window(seg, stride)
@@ -591,14 +580,12 @@ def cases(model, stats: dict, device, segs: list, stride: int, seed: int,
         ctx = context_window(feats, ps, MAX_CONTEXT_PATCHES)
         n_ctx = int(ctx.shape[0])
         cgm = np.asarray(seg.cgm, dtype=np.float64)[ps - CTX:ps + PRED]
-        for name, ms in _protocol_masked_sets(n_ctx, rng):
-            # Forecast scores its one trailing span; infill's interior spans show the first.
-            span = ms.scored[0]
-            a = explain(model, ctx, stats, mask_spans=list(ms.spans),
-                        span=span, device=device)
-            paths.append(fig_case(
-                a, cgm, span, n_ctx, name, str(seg.patient), res,
-                f'attention_case_{name}_{k}.png'))
+        span = _forecast_span(n_ctx)
+        name = PR.FORECAST.name
+        a = explain(model, ctx, stats, span=span, device=device)
+        paths.append(fig_case(
+            a, cgm, span, n_ctx, name, str(seg.patient), res,
+            f'attention_case_{name}_{k}.png'))
     return paths
 
 
@@ -621,7 +608,7 @@ def _parse_args():
     # One window needs MAX_CONTEXT_PATCHES = 168h of context; 288h default follows the sim report.
     p.add_argument('--sim-hours', type=float, default=288.0)
     p.add_argument('--seed', type=int, default=0,
-                   help='Seeds the infill placement.')
+                   help='Unused; the forecast protocol draws nothing.')
     return p.parse_args()
 
 
@@ -659,7 +646,6 @@ def main() -> None:
         'cap': int(args.cap),
         'sim_seeds': seeds,
         'sim_hours': float(args.sim_hours),
-        'infill_seed': int(args.seed),
     }
 
     out = args.out or _OUT

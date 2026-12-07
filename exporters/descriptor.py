@@ -55,7 +55,6 @@ def build_descriptor(
 
     T = int(seq_len or cfg.MAX_SEQ_LEN)
     P = cfg.PREDICTION_PATCHES
-    M = cfg.MAX_MASKED_PATCHES
     max_ctx = T - P
     assert max_ctx >= cfg.MIN_CONTEXT_PATCHES, (
         f"seq_len {T} leaves {max_ctx} context patches, below MIN_CONTEXT_PATCHES "
@@ -67,7 +66,7 @@ def build_descriptor(
         f"window that long"
     )
     desc: dict[str, Any] = {
-        "schema_version": 1,
+        "schema_version": 2,
         "id": model_id,
         "engine": engine,
         "executorch_version": executorch_version,
@@ -80,7 +79,10 @@ def build_descriptor(
             "input_patches": {
                 "name": "patches", "shape": [1, T, cfg.PATCH_DIM], "dtype": precision,
                 "layout": "step-major: flat = t*N_INPUT_FEATURES + feat",
-                "note": "already-normalized; graph starts from z-space patches",
+                "note": "already-normalized; graph starts from z-space patches. The "
+                        "horizon is the last PREDICTION_PATCHES rows, bg withheld and "
+                        "the bg_masked bit set; a context patch with no CGM is flagged "
+                        "the same way and is never the last context patch",
             },
             "input_mask": {
                 "name": "attn_mask", "shape": [T, T], "dtype": precision,
@@ -89,27 +91,19 @@ def build_descriptor(
                 "note": "the sole additive term on the attention logits; position "
                         "enters through RoPE alone, so nothing is pre-combined here",
             },
-            "input_slot_sel": {
-                "name": "slot_sel", "shape": [M, T], "dtype": precision,
-                "kind": "one-hot selection",
-                "note": "row j is one-hot at the patch head slot j reads, in "
-                        "ascending patch order; surplus slots repeat patch 0 and "
-                        "their outputs are discarded. A selection matmul, not a "
-                        "gather, so no int64 tensor crosses the runtime boundary.",
-            },
             "output_head_raw": {
                 "name": "head_raw", "output_index": 0,
-                "shape": [1, M, cfg.PATCH_SIZE, 1 + 2 * cfg.N_SPREADS],
+                "shape": [1, P, cfg.PATCH_SIZE, 1 + 2 * cfg.N_SPREADS],
                 "dtype": precision, "space": "kovatchev-risk",
-                "note": "(B, M, S, 1+2*N_SPREADS): col0 median delta; 1..3 tau>.5 "
-                        "spreads .75/.9/.95; 4..6 tau<.5 spreads .25/.1/.05. One row "
-                        "per head slot, in slot_sel order.",
+                "note": "(B, P, S, 1+2*N_SPREADS): col0 median delta; 1..3 tau>.5 "
+                        "spreads .75/.9/.95; 4..6 tau<.5 spreads .25/.1/.05. Row p is "
+                        "horizon patch p, the window's last PREDICTION_PATCHES in order.",
             },
             "output_time_logits": {
                 "name": "time_logits", "output_index": 1,
-                "shape": [1, M, cfg.TIME_PROBE_N_BINS],
+                "shape": [1, P, cfg.TIME_PROBE_N_BINS],
                 "dtype": precision, "space": "raw-logits",
-                "note": "(B, M, N_BINS): per-slot hour-of-day bin logits from the "
+                "note": "(B, P, N_BINS): per-horizon-patch hour-of-day bin logits from the "
                         "co-trained time probe; softmax over the N_BINS hour-of-day "
                         "circle downstream (Rust). Present iff the time section "
                         "below is present.",
@@ -119,11 +113,11 @@ def build_descriptor(
                 "shape": [1, T, cfg.D_MODEL],
                 "dtype": precision, "space": "trunk-hidden",
                 "note": "(B, T, D_MODEL) final-normed hidden state per PATCH — the "
-                        "adapter seam. A span's spline nodes are its masked patches "
-                        "plus the visible neighbour on each side, so the seam carries "
-                        "the whole window: gather the nodes, build the step weights, "
-                        "and feed the head block's weights to reproduce head_raw, with "
-                        "or without a low-rank adapter.",
+                        "adapter seam. The spline nodes are the last "
+                        "PREDICTION_PATCHES + 1 rows: the last context patch, then the "
+                        "horizon. Build the step weights and feed the head block's "
+                        "weights to reproduce head_raw, with or without a low-rank "
+                        "adapter.",
             },
         },
 
@@ -131,11 +125,11 @@ def build_descriptor(
         "time": {
             "output_index": 1,
             "output_name": "time_logits",
-            "shape": [1, M, cfg.TIME_PROBE_N_BINS],
+            "shape": [1, P, cfg.TIME_PROBE_N_BINS],
             "n_bins": cfg.TIME_PROBE_N_BINS,
             "bin_hours": cfg.TIME_PROBE_BIN_HOURS,
-            "layout": "per head slot: row j = the hour-of-day bin logits of the "
-                      "patch slot_sel row j selected",
+            "layout": "per horizon patch: row p = the hour-of-day bin logits of "
+                      "horizon patch p",
             "value_kind": "raw logits (softmax over the N_BINS-bin hour-of-day circle)",
             "bin_centers_hours": [
                 (k + 0.5) * (24.0 / cfg.TIME_PROBE_N_BINS)
@@ -146,10 +140,9 @@ def build_descriptor(
             # The P per-patch rows reduced to ONE current-hour belief (estimate_current_hour).
             "reduction": "origin_slot",
             "reduction_detail": {
-                "slot_index": "the slot holding the FIRST forecast patch — with an "
-                              "infill span in the masked set that is no longer slot 0",
+                "slot_index": 0,
                 "steps": [
-                    "probs = softmax(time_logits[0, origin_slot, :])",
+                    "probs = softmax(time_logits[0, 0, :])",
                     "res = sum_k probs[k] * (cos th_k, sin th_k)   # th_k = 2*pi*center_hour_k/24",
                     "hour = (atan2(res.sin, res.cos) mod 2*pi) * 24/(2*pi)",
                     "R = hypot(res.cos, res.sin)   # in [0,1], concentration/confidence",
@@ -178,10 +171,8 @@ def build_descriptor(
             # what THIS artifact accepts, not what the architecture allows
             "MAX_CONTEXT_PATCHES": max_ctx,
             "ARCH_MAX_CONTEXT_PATCHES": cfg.MAX_CONTEXT_PATCHES,
-            # head slot count / cap on masked set; sizes no weight, so no shape recovers it.
-            "MAX_MASKED_PATCHES": M,
-            "MASK_MAX_SPANS": cfg.MASK_MAX_SPANS,
-            "MASK_SPAN_LENGTHS": list(cfg.MASK_SPAN_LENGTHS),
+            "HEAD_ROWS": "the last PREDICTION_PATCHES patches",
+            "SPLINE_NODES": P + 1,
             "D_MODEL": cfg.D_MODEL,
             "N_LAYERS": cfg.N_LAYERS,
             "N_HEADS": cfg.N_HEADS,
@@ -211,7 +202,7 @@ def build_descriptor(
             "BG_QUANTILE_SPREAD_MIN": cfg.BG_QUANTILE_SPREAD_MIN,
             # The checkpoint's own buffer, not config's: SPEC/inference.md §8.1.
             "SPREAD_TIE_BETA": float(spread_tie_beta),
-            "SPREAD_GROWTH": "sqrt-side-distance",
+            "SPREAD_GROWTH": "sqrt-origin-distance",
             "N_SPREADS": cfg.N_SPREADS,
             "N_QUANTILES": cfg.N_QUANTILES,
             "QUANTILE_LEVELS": list(cfg.QUANTILE_LEVELS),
@@ -241,7 +232,7 @@ def build_descriptor(
         },
     }
     if head is not None:
-        desc["head"] = {**head, "decoder": "bspline-centre-nodes"}
+        desc["head"] = {**head, "decoder": "bspline-forecast-nodes"}
     if model_card is not None:
         desc["model_card"] = model_card
     return desc

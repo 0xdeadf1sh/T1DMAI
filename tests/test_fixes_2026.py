@@ -259,15 +259,14 @@ def test_val_cal_rows_never_reproject_onto_train():
 
 def test_train_inference_anchor_identical():
     """Train and inference must compute the SAME anchor, or the head learns a delta
-    against an anchor it never sees at deployment. Per SLOT: feat 0 of a masked
-    patch is a legal-looking ``z`` decoding to ~142 mg/dL, so the right-edge read
-    is asserted separately, gated on the context edge being visible."""
+    against an anchor it never sees at deployment. The anchor is the last step of
+    the last context patch: raw mg/dL at train, a z-unscale and f_inv at inference."""
     import os
     import numpy as np
     from utils import last_bg_mgdl_from_context
-    from data import (_anchor_step_for_span, _build_sample, row_trajectory,
-                      simulate_row)
+    from data import _build_sample, anchor_step, row_trajectory, simulate_row
     from config import PATCH_SIZE, N_INPUT_FEATURES, PREDICTION_PATCHES
+    from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
     from normalization import load_normalization_stats, NORM_STATS_FILE
 
     if not os.path.exists(NORM_STATS_FILE):
@@ -277,50 +276,28 @@ def test_train_inference_anchor_identical():
     row, icr = simulate_row(4242)
     data = row_trajectory(row, 0)
 
-    n_slots = n_right_edge = 0
-    # the parity must hold for every drawn n_ctx and every masked set in it
+    raw = np.clip(data['bg_observed'], BG_CLAMP_MIN, BG_CLAMP_MAX)
+    worst = 0.0
+    # the parity must hold for every drawn n_ctx
     for seed in range(16):
         sample = _build_sample(data=data, icr=icr, stats=stats,
                                rng=np.random.default_rng(seed),
                                boundary=True)
         n_ctx = int(sample['n_context_patches'])
         bf = sample['bg_formula_data']
-        mask_idx, valid = bf['mask_idx'], bf['valid']
         seq_len = n_ctx + PREDICTION_PATCHES
         window = sample['patches'].reshape(seq_len, PATCH_SIZE, N_INPUT_FEATURES)
 
-        # spans: maximal runs of adjacent masked patches (``utils._span_layout``)
-        idx = mask_idx[valid].tolist()
-        steps: list[int] = []
-        run_start = idx[0]
-        for prev, cur in zip(idx, idx[1:] + [None]):
-            if cur != prev + 1:
-                steps += [_anchor_step_for_span(run_start, prev - run_start + 1)] \
-                    * (prev - run_start + 1)
-                run_start = cur
-        assert len(steps) == len(idx)
+        # a boundary window ends the row, so its anchor step is a fixed offset from the end
+        a_raw = float(raw[len(raw) - seq_len * PATCH_SIZE + anchor_step(n_ctx)])
+        assert abs(float(bf['last_bg']) - a_raw) < 1e-4, (seed, bf['last_bg'], a_raw)
 
-        a_train = bf['anchor_bg'][valid]
-        a_infer = last_bg_mgdl_from_context(
-            window, stats,
-            patch_idx=np.asarray(steps) // PATCH_SIZE,
-            step_idx=np.asarray(steps) % PATCH_SIZE).numpy()
-        worst = float(np.abs(a_infer - a_train).max())
-        assert worst < 1e-2, (seed, worst, a_train.tolist(), a_infer.tolist())
-        n_slots += len(idx)
+        edge = float(last_bg_mgdl_from_context(window[:n_ctx], stats).item())
+        assert abs(edge - float(bf['last_bg'])) < 1e-2, (seed, edge, bf['last_bg'])
+        worst = max(worst, abs(edge - float(bf['last_bg'])))
 
-        # the deployed right-edge read, where the last context patch is visible
-        if (n_ctx - 1) not in idx:
-            n_right_edge += 1
-            ctx = window[:n_ctx]
-            edge = float(last_bg_mgdl_from_context(ctx, stats).item())
-            assert abs(edge - float(bf['last_bg'])) < 1e-2, (seed, edge, bf['last_bg'])
-
-    assert n_right_edge > 0, \
-        "no window left its context edge visible — the right-edge read is untested"
-    print(f"[DUMP] anchor parity | {n_slots} slots over 16 windows agree to <1e-2 "
-          f"mg/dL; {n_right_edge} of 16 had a visible context edge and matched "
-          f"last_bg there ✓")
+    print(f"[DUMP] anchor parity | 16 windows: train last_bg == raw anchor step, "
+          f"inference read agrees to {worst:.2e} mg/dL ✓")
 
 
 def _rolling_stats():
@@ -347,6 +324,7 @@ def test_predict_rolling_band_halfwidth_monotone():
 
     n_ctx = MIN_CONTEXT_PATCHES
     context = torch.randn(n_ctx, PATCH_SIZE, N_INPUT_FEATURES)
+    context[:, :, -1] = 0.0  # the bg_masked bit: every context patch is observed
     n_rolls = 4
     result = predict_rolling(model, context, patient_seed=42, n_rolls=n_rolls,
                              normalization_stats=stats)
@@ -392,6 +370,7 @@ def test_predict_rolling_carry_is_per_level():
     stats = _rolling_stats()
 
     context = torch.randn(MIN_CONTEXT_PATCHES, PATCH_SIZE, N_INPUT_FEATURES)
+    context[:, :, -1] = 0.0  # the bg_masked bit: every context patch is observed
     n_rolls = 3
     result = predict_rolling(model, context, patient_seed=42, n_rolls=n_rolls,
                              normalization_stats=stats)

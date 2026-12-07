@@ -40,7 +40,7 @@ from config import (                                           # noqa: E402
     LOG_INTERVAL, CHECKPOINT_INTERVAL, VALIDATION_INTERVAL,
     VALIDATION_N_PATIENTS, VALIDATION_PROBE_N_PATIENTS, NORM_STATS_FILE, PATCH_SIZE,
     N_INPUT_FEATURES, CHANNEL_TO_FEAT, NON_MASKABLE_FEATS, INPUT_LAYOUT, BLIND,
-    MASK_SPAN_LENGTHS, MAX_MASKED_PATCHES, MASK_RIGHT_EDGE_QUOTA, MSE_ALPHA,
+    MSE_ALPHA,
     CURVATURE_LAMBDA, SPREAD_TIE_BETA,
     PATIENT_UNIFORM_SAMPLE_PROB, SIMULATOR_WARMUP_HOURS,
     MAX_BOLUS_ONLY_U,
@@ -59,8 +59,9 @@ from config import (                                           # noqa: E402
 from config import ARCH_VERSION, LOSS_SCHEMA
 
 from utils import (
-    ModelEMA, kovatchev_f_inv, kovatchev_f_target, create_attention_mask_from_visible,
+    ModelEMA, kovatchev_f_inv, kovatchev_f_target,
     time_of_day_bin_ce, time_of_day_decode_bins, time_of_day_resultant,
+    time_inter_patch_jump_hours,
     circular_hour_error, circular_hour_residual, circular_bias_hours, circular_std_hours,
 )
 
@@ -136,11 +137,11 @@ from model import T1DMAI
 from muon import Muon
 from normalization import (
     load_normalization_stats, compute_normalization_stats,
-    save_normalization_stats, CHANNEL_NAMES, normalize, denormalize,
+    save_normalization_stats,
 )
 from data import (
     T1DMDataset, collate_fn, BG_MASKED_FEAT, masked_channel_policy,
-    checkpoint_masked_channel_policy, blind_masked_doses, zero_dose_fill, NO_TAIL_ARM, TAIL_ARMS,
+    checkpoint_masked_channel_policy, NO_TAIL_ARM, TAIL_ARMS,
     TAIL_ARM_NONE, TAIL_ARM_BOLUS, TAIL_ARM_CARBS,
 )
 from risk_loss import risk_total_loss, KendallGalWeighting
@@ -170,12 +171,10 @@ COVERAGE_HORIZONS_MIN: tuple[int, ...] = (30, 60, 90, 120)
 BG_TARGET_LO = 70.0
 BG_TARGET_HI = 180.0
 
-# bg holds the same index in the feature stack and CHANNEL_NAMES, serving both stride and lookup.
 _BG_FEAT = 0
-_BG_CHANNEL = CHANNEL_NAMES[_BG_FEAT]
 assert tuple(NON_MASKABLE_FEATS) == (_BG_FEAT,), (
-    f"NON_MASKABLE_FEATS is {tuple(NON_MASKABLE_FEATS)}; the infill protocol "
-    f"restores exactly the withheld feature, which must be bg (feat {_BG_FEAT})"
+    f"NON_MASKABLE_FEATS is {tuple(NON_MASKABLE_FEATS)}; the withheld feature "
+    f"must be bg (feat {_BG_FEAT})"
 )
 
 
@@ -192,9 +191,6 @@ def _assert_mask_is_this_window(patches: torch.Tensor, attn_mask: torch.Tensor,
         f"not the one this window's patches announce"
     )
 
-
-# Fixed, so a moving infill_* column is the model, not the draw; placement is metrics.protocols'.
-INFILL_PROTOCOL_SEED = 0
 
 # Excursion-amplitude diagnostic: over/under-dispersion the per-patch trend_amp_ratio misses.
 
@@ -823,9 +819,7 @@ def _render_validation_table(
     if CURVATURE_LAMBDA > 0.0:
         info_row('val_loss_C', val_metrics.get('val_loss_C'), fmt='{:.6f}',
                  prev_key='val_loss_C', direction='lower')
-    # val_loss_total is the SELECTION scalar, on each sample's own mask (97% two-sided).
-
-    # Improved while the one-sided band decayed — no proxy for calibration; other terms CSV-only.
+    # val_loss_total is the SELECTION scalar; no proxy for calibration; other terms CSV-only.
     band_row('overfit_ratio', val_metrics.get('overfit_ratio'),
              0.400, 0.600, fmt='{:.3f}', warn_pad=0.10,
              prev_key='overfit_ratio')
@@ -846,7 +840,7 @@ def _render_validation_table(
 
     # Every coverage carries its band width beside it; alone, coverage is bought by widening.
 
-    # Below is binned on d, distance to visible evidence; @30/60/90/120 IS d=1..4 one-sided.
+    # Below is binned on d, the horizon patch number; @30/60/90/120 IS d=1..4.
     _fan_eh = _excursion_bucket_horizons(PREDICTION_PATCHES)
 
     def _fan_n(h: int, key: str = '_fan_n') -> float | None:
@@ -877,20 +871,6 @@ def _render_validation_table(
              fmt='{:.2f}', unit='%', target='≈ 50% (diag)',
              prev_key=f'sign_balance@{_sb_h}', prev_scale=100.0, direction='none')
 
-    # ONE-SIDED vs TWO-SIDED at matched d: forecast is one-sided, infill two-sided (0.82% at d=1).
-
-    # BOTH ARMS SAME ESTIMATOR (coverage_sharpness_by_d); coverage90@h above is one step, not this.
-    _os = val_metrics.get(f'_fan_cov90@{_fan_eh[0]}') if _fan_eh else None
-    _ts = val_metrics.get(_infill_column('marginal90_cov', 1))
-    info_row('  ↳ one-sided cov90 @d1', (_os * 100.0) if _os is not None else None,
-             fmt='{:.2f}', unit='%', target='vs two-sided below',
-             prev_key=f'_fan_cov90@{_fan_eh[0]}' if _fan_eh else None,
-             prev_scale=100.0,
-             direction='none', show_absent=True)
-    info_row('  ↳ two-sided cov90 @d1', (_ts * 100.0) if _ts is not None else None,
-             fmt='{:.2f}', unit='%', target='gap ⇒ sidedness starved',
-             prev_key=_infill_column('marginal90_cov', 1), prev_scale=100.0,
-             direction='none', show_absent=True)
 
     # CRPS/Winkler/per-d cov-sharp CSV-only: fixing d=1 deficit moves Winkler -1.7%, CRPS -0.3%.
 
@@ -1611,53 +1591,22 @@ _ANNOUNCE_CHANNELS = tuple(sorted(CHANNEL_TO_FEAT))
 def _reconstruct_context_from_patch(
     patches: torch.Tensor,
     n_ctx: int,
-    mask_idx: "np.ndarray | torch.Tensor",
-    valid: "np.ndarray | torch.Tensor",
     min_patches: int = MIN_CONTEXT_PATCHES,
 ) -> "torch.Tensor | None":
     """VISIBLE rolling/counterfactual context, (C, PATCH_SIZE, N_INPUT_FEATURES).
-    A masked patch decodes to ~142 mg/dL (balanced pool), an ordinary value not a sentinel, so
-    a positional prefix would fabricate one; returns the longest VISIBLE run ending at n_ctx-1
-    instead. None if that run is shorter than min_patches; caller must report the skip.
+    A withheld patch (a CGM gap) decodes to an ordinary reading, not a sentinel, so a positional
+    prefix would fabricate one; returns the longest VISIBLE run ending at n_ctx-1 instead.
+    None if that run is shorter than min_patches; caller must report the skip.
     """
     feat_cols = PATCH_SIZE * N_INPUT_FEATURES
     assert patches.shape[1] == feat_cols, (
         f"patches must be (T, {feat_cols}), got {tuple(patches.shape)}"
     )
-    masked = np.asarray(mask_idx).reshape(-1)[np.asarray(valid).reshape(-1).astype(bool)]
-    in_context = masked[masked < n_ctx]
-    ctx_start = int(in_context.max()) + 1 if in_context.size else 0
+    withheld = (patches[:n_ctx, BG_MASKED_FEAT::N_INPUT_FEATURES][:, 0] > 0.5).nonzero()
+    ctx_start = int(withheld.max()) + 1 if withheld.numel() else 0
     if n_ctx - ctx_start < max(min_patches, 1):
         return None
-    # No masked index may reach the context tensor — one tripwire for all three roll sites.
-    assert not bool(np.isin(np.arange(ctx_start, n_ctx), masked).any()), (
-        f"masked patch inside the reconstructed context [{ctx_start}, {n_ctx})"
-    )
-    context = patches[ctx_start:n_ctx].reshape(-1, PATCH_SIZE, N_INPUT_FEATURES).clone()
-    context[:, :, BG_MASKED_FEAT] = 0.0
-    return context
-
-
-def _observed_patches(sample: dict[str, Any], norm_stats: dict) -> torch.Tensor:
-    """One sample patch rows with every withheld BG written back, (T, PATCH_DIM).
-    Rolling context is the OBSERVED CGM history; a holed context drops most of the sample
-    (526/600 nano windows, 88%; 171/203 nocturnal). Not leakage: restored patches precede the
-    forecast origin; RMSE unchanged paired (52.66 vs 51.94 at 360min). The bit left as found.
-    """
-    bf = sample['bg_formula_data']
-    patches = sample['patches']
-    if not torch.is_tensor(patches):
-        patches = torch.from_numpy(np.asarray(patches)).float()
-    _, bg_z = _window_bg_mgdl(
-        patches.unsqueeze(0),
-        torch.as_tensor(np.asarray(bf['mask_idx'])).long().reshape(1, -1),
-        torch.as_tensor(np.asarray(bf['valid'])).bool().reshape(1, -1),
-        torch.as_tensor(np.asarray(sample['targets'])).float().unsqueeze(0),
-        norm_stats,
-    )
-    out = patches.clone()
-    out[:, _BG_FEAT::N_INPUT_FEATURES] = bg_z[0]
-    return out
+    return patches[ctx_start:n_ctx].reshape(-1, PATCH_SIZE, N_INPUT_FEATURES).clone()
 
 
 def _is_nocturnal(hour: float) -> bool:
@@ -1741,9 +1690,7 @@ def _run_counterfactual_probe(
 
             # No length floor (unlike rolling): a two-arm diff shifts together, not compounding.
             context = _reconstruct_context_from_patch(
-                _observed_patches(sample, norm_stats), n_ctx,
-                np.zeros(0, dtype=np.int64), np.zeros(0, dtype=bool),
-                min_patches=1)
+                sample['patches'], n_ctx, min_patches=1)
             if context is None:
                 continue
 
@@ -1894,199 +1841,9 @@ def _conformal_val_probe(bands: np.ndarray, true: np.ndarray, last: np.ndarray) 
             'conf_n': float(len(idx))}
 
 
-def _forecast_protocol(
-    patches: torch.Tensor,
-    mask_idx: torch.Tensor,
-    valid: torch.Tensor,
-    n_context_patches: torch.Tensor,
-    blind_fill: "dict[int, float] | None" = None,
-) -> "dict[str, torch.Tensor] | None":
-    """FORECAST protocol, rebuilt from a collated batch: trailing PREDICTION_PATCHES masked/scored.
-    A batch mask is NOT this (slot j = mask_idx[j]); left-padding puts the zone at [T-P, T)
-    regardless of n_ctx. Rows whose context-edge patch (T-P-1) is masked are DROPPED, else
-    last_bg leaks a withheld true value. ``blind_fill`` (blind policy) withholds doses too.
-    """
-    B, T, _ = patches.shape
-    P = PREDICTION_PATCHES
-    device = patches.device
-    assert T > P, f"window of {T} patches cannot hold a {P}-patch forecast zone"
-
-    masked = torch.zeros(B, T, dtype=torch.bool, device=device)
-    v_rows, v_cols = valid.nonzero(as_tuple=True)
-    masked[v_rows, mask_idx[v_rows, v_cols]] = True
-
-    keep = ~masked[:, T - P - 1]
-    if not bool(keep.any()):
-        return None
-    rows = keep.nonzero(as_tuple=True)[0]
-    n = int(rows.numel())
-
-    fc_patches = patches[rows].clone()
-    for feat_idx in NON_MASKABLE_FEATS:
-        fc_patches[:, T - P:, feat_idx::N_INPUT_FEATURES] = 0.0
-    fc_patches[:, T - P:, BG_MASKED_FEAT::N_INPUT_FEATURES] = 1.0
-
-    fc_masked = masked[rows].clone()
-    fc_masked[:, T - P:] = True
-    if blind_fill is not None:
-        blind_masked_doses(fc_patches, fc_masked, blind_fill)
-    lens = n_context_patches.to(device).reshape(-1) + P
-    is_pad = (torch.arange(T, device=device).unsqueeze(0)
-              < (T - lens).unsqueeze(1))[rows]
-    attn = create_attention_mask_from_visible(~fc_masked, is_pad)
-
-    fc_mask_idx = (torch.arange(T - P, T, device=device, dtype=torch.long)
-                   .unsqueeze(0).expand(n, P).contiguous())
-    return {'rows': rows, 'patches': fc_patches, 'attn_mask': attn,
-            'mask_idx': fc_mask_idx}
-
-
-def _window_bg_mgdl(
-    patches: torch.Tensor,
-    mask_idx: torch.Tensor,
-    valid: torch.Tensor,
-    targets: torch.Tensor,
-    norm_stats: dict,
-) -> "tuple[torch.Tensor, torch.Tensor]":
-    """Whole window bg, in mg/dL and normalized z, with masked patches filled.
-    A masked patch carries z=0 (~142 mg/dL), legal not a sentinel; withheld values live in
-    targets (raw mg/dL), written back to reconstitute the fully-observed window INFILL needs.
-    Returns (bg_mgdl, bg_z), both (B,T,PATCH_SIZE); left-pad columns hold junk, never scored.
-    """
-    device = patches.device
-    bg_z = patches[:, :, _BG_FEAT::N_INPUT_FEATURES].clone()          # (B, T, S)
-    z_fill = torch.from_numpy(
-        normalize(targets.detach().cpu().numpy()[..., None], norm_stats,
-                  channel_names=[_BG_CHANNEL])[..., 0]
-    ).to(device=device, dtype=bg_z.dtype)                             # (B, M, S)
-    rows, slots = valid.nonzero(as_tuple=True)
-    bg_z[rows, mask_idx[rows, slots]] = z_fill[rows, slots]
-
-    bg_mgdl = denormalize(bg_z.unsqueeze(-1), norm_stats,
-                          channel_names=[_BG_CHANNEL]).squeeze(-1)    # (B, T, S)
-    bg_mgdl[rows, mask_idx[rows, slots]] = targets[rows, slots].to(bg_mgdl.dtype)
-    return bg_mgdl, bg_z
-
-
-def _infill_protocol(
-    patches: torch.Tensor,
-    mask_idx: torch.Tensor,
-    valid: torch.Tensor,
-    targets: torch.Tensor,
-    n_context_patches: torch.Tensor,
-    norm_stats: dict,
-    rng: "np.random.Generator",
-    blind_fill: "dict[int, float] | None" = None,
-) -> "dict[str, Any] | None":
-    """INFILL protocol, rebuilt from a collated batch.
-    Mask is sampled INTERIOR spans + the mandatory trailing forecast span; only interior spans
-    are scored (spans/d-rule/anchor come from infill_masked_set). Own training mask is REPLACED,
-    so interior spans stay two-sided; short-context rows are DROPPED. ``blind_fill``: see forecast.
-    """
-    from metrics.protocols import infill_masked_set
-
-    B, T, _ = patches.shape
-    S = PATCH_SIZE
-    M = MAX_MASKED_PATCHES
-    P = PREDICTION_PATCHES
-    device = patches.device
-
-    bg_mgdl, bg_z = _window_bg_mgdl(patches, mask_idx, valid, targets, norm_stats)
-
-    keep: list[int] = []
-    sets: list[tuple[int, Any, np.ndarray]] = []
-    for b in range(B):
-        n_ctx = int(n_context_patches.reshape(-1)[b])
-        try:
-            ms = infill_masked_set(n_ctx, rng)
-        except ValueError:
-            # Context can't hold MASK_MAX_SPANS spans + separators: no masked set for this row.
-            continue
-        n_pad = T - ms.seq_len
-        assert n_pad >= 0, f"row {b}: n_ctx={n_ctx} exceeds the collated width {T}"
-        keep.append(b)
-        sets.append((b, ms, bg_mgdl[b, n_pad:n_pad + ms.seq_len]
-                     .reshape(-1).detach().cpu().numpy()))
-    if not keep:
-        return None
-
-    rows = torch.tensor(keep, device=device, dtype=torch.long)
-    n = len(keep)
-
-    # Every patch starts VISIBLE with true bg restored; this protocol's own spans then withhold
-
-    # and announce. The bit is rewritten wholesale: training mask's announcement isn't this one.
-    inf_patches = patches[rows].clone()
-    inf_patches[:, :, _BG_FEAT::N_INPUT_FEATURES] = bg_z[rows]
-    inf_patches[:, :, BG_MASKED_FEAT::N_INPUT_FEATURES] = 0.0
-
-    inf_masked = torch.zeros(n, T, dtype=torch.bool, device=device)
-    inf_mask_idx = torch.zeros(n, M, dtype=torch.long, device=device)
-    inf_anchor = torch.zeros(n, M, dtype=torch.float32, device=device)
-    for i, (_b, ms, cgm) in enumerate(sets):
-        n_pad = T - ms.seq_len
-        patch_cols = torch.from_numpy(ms.mask_idx).to(device) + n_pad    # (M,)
-        live = torch.from_numpy(ms.valid).to(device)                     # (M,)
-        inf_mask_idx[i] = patch_cols
-        inf_masked[i, patch_cols[live]] = True
-        # Padded slots anchor from the first patch, as data._build_sample does.
-
-        # MaskedSet.valid discards these padded slots downstream.
-        anchor = np.full(M, float(cgm[ms.anchor_step[0]]), dtype=np.float32)
-        anchor[ms.valid] = cgm[ms.anchor_step[ms.valid]]
-        inf_anchor[i] = torch.from_numpy(anchor).to(device)
-
-    withheld = inf_masked.unsqueeze(-1).expand(n, T, S)
-    for feat_idx in NON_MASKABLE_FEATS:
-        block = inf_patches[:, :, feat_idx::N_INPUT_FEATURES]
-        inf_patches[:, :, feat_idx::N_INPUT_FEATURES] = block.masked_fill(withheld, 0.0)
-    announce = inf_patches[:, :, BG_MASKED_FEAT::N_INPUT_FEATURES]
-    inf_patches[:, :, BG_MASKED_FEAT::N_INPUT_FEATURES] = announce.masked_fill(
-        withheld, 1.0)
-    # Masking isn't inferable from position; z=0 in a withheld slot decodes to an ordinary
-
-    # reading, so the bit IS the announcement: check it before the forward, not after.
-    assert bool(((inf_patches[:, :, BG_MASKED_FEAT::N_INPUT_FEATURES] > 0.5)
-                 == withheld).all()), (
-        "the bg_masked feat does not reproduce the infill protocol's masked set")
-    # Against THIS protocol's masked set, not the sample's original one.
-    if blind_fill is not None:
-        blind_masked_doses(inf_patches, inf_masked, blind_fill)
-
-    lens = n_context_patches.to(device).reshape(-1)[rows] + P
-    is_pad = (torch.arange(T, device=device).unsqueeze(0)
-              < (T - lens).unsqueeze(1))
-    attn = create_attention_mask_from_visible(~inf_masked, is_pad)
-    return {'patches': inf_patches, 'attn_mask': attn, 'mask_idx': inf_mask_idx,
-            'anchor_bg': inf_anchor, 'sets': sets, 'bg_mgdl': bg_mgdl}
-
-
-# Five metrics.scoring rules + two metrics.protocols protocols, mapped onto header column names.
-
-# Every number is computed there; this only names them, so no rule grows a second definition.
-
-# One tuple each, read by log header, checkpoint record and this mapping; a family added
-
-# to the header and forgotten here reads as an always-empty, unmeasured column.
+# The metrics.scoring rules, mapped onto header column names; every number is computed there.
 FAN_SCORE_FAMILIES: tuple[str, ...] = (
     'crps', 'winkler90', 'sharp90', 'sharp50', 'joint_cov90')
-INFILL_FAMILIES: tuple[str, ...] = (
-    'crps_n', 'rmse', 'rmse_interp', 'crps', 'winkler90',
-    'marginal90_cov', 'marginal90_width_mean')
-
-
-def _infill_column(base: str, d: int) -> str:
-    """One infill column name, built by ``metrics.protocols`` and never locally. ``column``
-    refuses an infill name without a ``d``, which keeps a pooled masked-BG scalar — a figure
-    that improves for free — out of the log and out of the table."""
-    from metrics.protocols import INFILL, column
-    return column(INFILL, base, d)
-
-
-def _infill_reachable_d() -> "tuple[int, ...]":
-    """The ``d`` bins the infill protocol can populate at the live sampler."""
-    from metrics.protocols import INFILL, reachable_d
-    return reachable_d(INFILL)
 
 
 def _absent_if_nan(x: "float | None") -> "float | None":
@@ -2207,76 +1964,6 @@ def _forecast_fan_columns(
     return out
 
 
-def _infill_baseline(masked_set, cgm: np.ndarray) -> np.ndarray:
-    """The infill protocol's own baseline over one window's scored steps.
-    ``metrics.protocols.baseline_for`` picks it from the protocol, so a caller cannot pair
-    infill with persistence by mistake. ``cgm`` IS the window, starting at step 0."""
-    from metrics.protocols import baseline_for
-    return baseline_for(masked_set, cgm, 0)
-
-
-def _infill_fan_columns(scores) -> dict[str, Any]:
-    """Infill protocol columns, every one named with its d.
-    Point errors come from InfillScores, scored against LINEAR INTERPOLATION between
-    bracketing visible readings, never persistence (a strawman against a two-sided span).
-    Fan figures come from metrics.scoring over the same collected fan.
-    """
-    from metrics.protocols import INFILL, column, reachable_d
-    from metrics.scoring import (
-        coverage_sharpness_by_d, crps_by_d, winkler_by_d,
-    )
-
-    point = scores.columns()
-    q, true, d, _group = scores.fan()
-    out: dict[str, Any] = {}
-    if d.size == 0:
-        return out
-
-    crps = crps_by_d(q, true, d)
-    winkler = winkler_by_d(q, true, d)
-    coverage = coverage_sharpness_by_d(q, true, d)
-    n90 = _nominal_for(_TAU_LO_IDX)
-    for dd in reachable_d(INFILL):
-        cs = coverage[n90].by_d.get(dd)
-        out[column(INFILL, 'crps_n', dd)] = float(crps.n_by_d.get(dd, 0))
-        out[column(INFILL, 'rmse', dd)] = _absent_if_nan(
-            point.get(column(INFILL, 'rmse', dd)))
-        # InfillScores names the baseline column interp_rmse; log header names it rmse_interp.
-        out[column(INFILL, 'rmse_interp', dd)] = _absent_if_nan(
-            point.get(column(INFILL, 'interp_rmse', dd)))
-        out[column(INFILL, 'crps', dd)] = _absent_if_nan(crps.by_d.get(dd))
-        out[column(INFILL, 'winkler90', dd)] = _absent_if_nan(
-            winkler[n90].by_d.get(dd))
-        out[column(INFILL, 'marginal90_cov', dd)] = _absent_if_nan(
-            cs.coverage if cs else None)
-        out[column(INFILL, 'marginal90_width_mean', dd)] = _absent_if_nan(
-            cs.mean_width if cs else None)
-    return out
-
-
-def _slot_jump_hours(
-    logits: torch.Tensor,
-    mask_idx: torch.Tensor,
-    valid: torch.Tensor,
-    adv_per_patch: float,
-) -> torch.Tensor:
-    """Per-sample inter-SLOT clock-advance deviation, in hours (no-jump witness).
-    M slots are an arbitrary masked set; expected advance is per PAIR (mask_idx[j+1]-mask_idx[j]
-    patches), pairs touching a padded slot dropped. Returns (hours, has_pair), both (B,).
-    has_pair is NOT OPTIONAL: a one-slot row has no pair; the 0/0 clamp hands back 0.0, best value.
-    """
-    if logits.shape[1] < 2:
-        return (logits.new_zeros(logits.shape[0]),
-                torch.zeros(logits.shape[0], dtype=torch.bool, device=logits.device))
-    hours, _ = time_of_day_decode_bins(logits, TIME_PROBE_N_BINS)          # (B, M)
-    step = circular_hour_residual(hours[:, 1:], hours[:, :-1])             # (B, M-1)
-    expected = (mask_idx[:, 1:] - mask_idx[:, :-1]).to(step.dtype) * adv_per_patch
-    pair = (valid[:, 1:] & valid[:, :-1]).to(step.dtype)
-    dev = circular_hour_residual(step, expected).abs() * pair
-    n_pair = pair.sum(dim=-1)
-    return dev.sum(dim=-1) / n_pair.clamp(min=1.0), n_pair > 0
-
-
 def _slot_cross_window_loss(
     logits_k: torch.Tensor,
     logits_next: torch.Tensor,
@@ -2284,9 +1971,9 @@ def _slot_cross_window_loss(
     valid: torch.Tensor,
 ) -> torch.Tensor:
     """Paired-window phase-advance penalty at a PER-SAMPLE advance.
-    Same form as utils.time_cross_window_consistency_loss, but advance is a (B,) tensor: window
-    k's slot 0 is its first masked patch (sampler puts it anywhere), k+1 carries the forecast
-    span; gap comes from the shipped per-slot true hours. Exactly 0 when no row is valid.
+    Same form as utils.time_cross_window_consistency_loss, but advance is a (B,) tensor: a
+    boundary row pairs with the window one horizon EARLIER, so its advance is negative; the
+    gap comes from the shipped per-patch true hours. Exactly 0 when no row is valid.
     """
     pk = torch.softmax(logits_k[:, 0, :], dim=-1)
     pn = torch.softmax(logits_next[:, 0, :], dim=-1)
@@ -2471,12 +2158,11 @@ def _run_paired_rescue_probe(
     n_rows: int,
     hypo_threshold: float = BG_HYPO_THRESHOLD,
     hyper_threshold: float = BG_HYPER_THRESHOLD,
-    forecast_protocol: Any = None,
 ) -> dict[str, Any]:
     """The two paired-arm rescue readings, probe-independent: ``none`` against its dosed twin.
 
     Of the rows whose ``none`` tail crosses the threshold past the lag, the share whose dosed
-    tail does not — truth, then model medians; a blind run passes a dose-withholding builder.
+    tail does not — truth, then model medians; a blind dataset withholds the doses itself.
     """
     out: dict[str, Any] = {k: None for k in ARM_RESCUE_COLUMNS}
     for side, _arm, _label in ARM_RESCUE_SIDES:
@@ -2505,27 +2191,14 @@ def _run_paired_rescue_probe(
                     + [builder(i, dosed_arm) for i in idxs])
                 patches = batch['patches'].to(device, non_blocking=True)
                 bf = batch['bg_formula_data']
-                mask_idx = bf['mask_idx'].long().to(device, non_blocking=True)
-                build = forecast_protocol or _forecast_protocol
-                fc = build(patches, mask_idx, bf['valid'].to(device, non_blocking=True),
-                           batch['n_context_patches'])
-                if fc is None:
-                    continue
-                rows_np = fc['rows'].detach().cpu().numpy()
                 _, median = model(
-                    fc['patches'], fc['attn_mask'],
-                    bf['last_bg'].float().to(device, non_blocking=True)[fc['rows']]
-                    .unsqueeze(1).expand(-1, PREDICTION_PATCHES),
-                    fc['mask_idx'])
+                    patches, batch['attn_mask'].to(device, non_blocking=True),
+                    bf['last_bg'].float().to(device, non_blocking=True))
                 pred = _median_to_mgdl(median.float()).detach().cpu().numpy()
-                true = (bf['true_bg_trajectory'][:, :n_steps].float().numpy())[rows_np]
-                pos = {int(r): j for j, r in enumerate(rows_np)}
+                true = bf['true_bg_trajectory'][:, :n_steps].float().numpy()
                 for i in range(k):
-                    a, b = pos.get(i), pos.get(i + k)
-                    if a is None or b is None:
-                        continue
-                    true_pairs.append(np.stack([true[a], true[b]]))
-                    pred_pairs.append(np.stack([pred[a], pred[b]]))
+                    true_pairs.append(np.stack([true[i], true[i + k]]))
+                    pred_pairs.append(np.stack([pred[i], pred[i + k]]))
         if not true_pairs:
             continue
         for tag, stacked in (('true', np.stack(true_pairs)),
@@ -2556,13 +2229,11 @@ def _run_validation(
     bg_hyper_threshold: float = BG_HYPER_THRESHOLD,
     blind: bool = BLIND,
 ) -> dict[str, Any]:
-    """Validation on a fixed patient set, in batches: THREE forwards per batch (objective,
-    forecast, infill), each scoring different slots. Forecast needs trailing PREDICTION_PATCHES,
-    not the objective forward's own masked set (names defined only against a right-edge zone).
-    No pooled masked-BG scalar. ``blind`` must match the checkpoint's masked-channel policy.
+    """Validation on a fixed patient set, in batches: ONE forward per batch, the forecast, which
+    the loss and every horizon-keyed metric read. ``blind`` must match the checkpoint's
+    masked-channel policy; the dataset applies it.
     """
     model.eval()
-    blind_fill = zero_dose_fill(norm_stats) if blind else None
     totals: dict[str, float] = {'loss_total': 0.0, 'loss_Q': 0.0, 'loss_D': 0.0, 'loss_M': 0.0,
                                 'loss_DTS': 0.0, 'loss_C': 0.0, 'pinball': 0.0}
     n_samples = 0
@@ -2585,15 +2256,9 @@ def _run_validation(
     # Materialized val samples reused by the counterfactual probe (avoids re-running the simulator).
     val_samples_ordered: list[dict] = []
 
-    # INFILL's accumulator (metrics.protocols) and the generator its spans are drawn from.
-    from metrics.protocols import InfillScores
-    infill_scores = InfillScores()
-    infill_rng = np.random.default_rng(INFILL_PROTOCOL_SEED)
-    infill_windows = 0
-
     # Time-of-day probe, over the WHOLE val set: needs the full residual distribution.
 
-    # tod_* decode SLOT 0, scored vs that slot's own true hour (slot 0 = patch mask_idx[0]).
+    # tod_* decode the first horizon patch, scored vs that patch's own true hour.
     tod_adv = _PATCH_HOURS                            # phase advance per patch
     tod_pred_hours: list[torch.Tensor] = []
     tod_true_hours: list[torch.Tensor] = []
@@ -2612,23 +2277,17 @@ def _run_validation(
             attn_mask = batch['attn_mask'].to(device, non_blocking=True)
             bg_formula = {k: (v.to(device, non_blocking=True) if isinstance(v, torch.Tensor) else v)
                           for k, v in batch['bg_formula_data'].items()}
-            targets = batch['targets'].to(device, non_blocking=True).float()   # (B, M, S) mg/dL
-            mask_idx = bg_formula['mask_idx'].long()                      # (B, M) padded axis
-            slot_valid = bg_formula['valid']                              # (B, M) bool
-            anchor_bg = bg_formula['anchor_bg'].float()                   # (B, M) mg/dL
-            slot_hour = bg_formula['slot_hour'].float()                   # (B, M) hours
+            targets = batch['targets'].to(device, non_blocking=True).float()   # (B, P, S) mg/dL
+            last_bg = bg_formula['last_bg'].float()                       # (B,) mg/dL
+            slot_hour = bg_formula['slot_hour'].float()                   # (B, P) hours
 
-            q_tau_obj, median_obj, time_pred = model(
-                patches, attn_mask, anchor_bg, mask_idx, return_time=True)
-            B_batch = median_obj.shape[0]
+            q_tau, median, time_pred = model(patches, attn_mask, last_bg, return_time=True)
+            q_tau = q_tau.float()
+            median = median.float()
+            B_batch = median.shape[0]
 
-            # f applied to target once inside risk_total_loss; valid keeps padded slots (41.8% of
-
-            # head output/sample) from being supervised against patch 0 behind a plausible anchor.
-            loss_total, parts = risk_total_loss(
-                q_tau_obj.float(), median_obj.float(), targets, weighting,
-                valid=slot_valid, mask_idx=mask_idx,
-            )
+            # f is applied to the target once, inside risk_total_loss.
+            loss_total, parts = risk_total_loss(q_tau, median, targets, weighting)
 
             totals['loss_total'] += float(loss_total) * B_batch
             totals['loss_Q'] += float(parts.get('loss_Q', float('nan'))) * B_batch
@@ -2638,19 +2297,16 @@ def _run_validation(
             totals['loss_C'] += float(parts.get('loss_C', float('nan'))) * B_batch
             totals['pinball'] += float(parts.get('pinball', parts.get('loss_Q', float('nan')))) * B_batch
 
-            # Time-of-day probe (diagnostic, never in loss/selection), off the OBJECTIVE forward.
+            # Time-of-day probe (diagnostic, never in loss/selection).
 
-            # Decodes slot 0 to hour+confidence R, scored vs its true hour; always valid, no filter.
+            # Decodes the first horizon patch to hour+confidence R, scored vs its true hour.
             if time_pred is not None:
                 hours0, R0 = time_of_day_decode_bins(time_pred[:, 0, :], TIME_PROBE_N_BINS)  # (B,)
                 tod_pred_hours.append(hours0.detach().cpu())
                 tod_true_hours.append(slot_hour[:, 0].detach().cpu())
                 tod_conf_vals.append(R0.detach().cpu())
-                # Only rows with a consecutive-slot pair (VALIDATION_N_PATIENTS: 45/1000, -4.5%).
-                _jump, _jump_pair = _slot_jump_hours(
-                    time_pred, mask_idx, slot_valid, tod_adv)
-                if bool(_jump_pair.any()):
-                    tod_jump_vals.append(_jump[_jump_pair].detach().cpu())
+                tod_jump_vals.append(time_inter_patch_jump_hours(
+                    time_pred, TIME_PROBE_N_BINS, tod_adv).detach().cpu())
                 # Cross-window no-jump witness: 2nd forward on window k+1 (teacher-forced),
 
                 # measures |clock diff - true gap|; shares n_ctx/padding, runs under k+1's OWN mask.
@@ -2659,17 +2315,14 @@ def _run_validation(
                     if _nw is not None and bool(_nw['valid'].any()):
                         _nw_patches = _nw['patches'].to(device, non_blocking=True)
                         _nw_attn = _nw['attn_mask'].to(device, non_blocking=True)
-                        _nw_anchor = _nw['anchor_bg'].to(device, non_blocking=True).float()
-                        _nw_mask_idx = _nw['mask_idx'].to(device, non_blocking=True).long()
+                        _nw_anchor = _nw['last_bg'].to(device, non_blocking=True).float()
                         _nw_hour = _nw['slot_hour'].to(device, non_blocking=True).float()
                         _nw_valid = _nw['valid'].to(device, non_blocking=True)
                         _assert_mask_is_this_window(
                             _nw_patches, _nw_attn, 'val cross-window forward')
                         _, _, _time_pred_next = model(
-                            _nw_patches, _nw_attn, _nw_anchor, _nw_mask_idx,
-                            return_time=True,
-                        )
-                        # Slots aren't 1 horizon apart; true gap comes off shipped clocks.
+                            _nw_patches, _nw_attn, _nw_anchor, return_time=True)
+                        # A boundary row pairs backward; the true gap comes off shipped clocks.
 
                         # BOTH clock diffs: needs a SECOND wrap; +11.9h/-11.9h is 0.2h, not 23.8h.
                         _adv = circular_hour_residual(_nw_hour[:, 0], slot_hour[:, 0])
@@ -2680,29 +2333,8 @@ def _run_validation(
                         tod_xwin_vals.append(_xwin[_nw_valid].detach().cpu())
             n_samples += B_batch
 
-            fc = _forecast_protocol(
-                patches, mask_idx, slot_valid, batch['n_context_patches'], blind_fill)
-            if fc is None:
-                continue
-            fc_rows = fc['rows']
-            q_tau, median = model(
-                fc['patches'], fc['attn_mask'], bg_formula['last_bg'].float()[fc_rows]
-                .unsqueeze(1).expand(-1, PREDICTION_PATCHES),
-                fc['mask_idx'],
-            )
-            q_tau = q_tau.float()
-            median = median.float()
-            B_fc = median.shape[0]
+            B_fc = B_batch
             agg['fc_n'] = agg.get('fc_n', 0.0) + float(B_fc)
-            # Every metric reads the forecast subset, so bg_formula is narrowed once, not per use.
-            bg_formula = {
-                k: (v.index_select(0, fc_rows)
-                    if isinstance(v, torch.Tensor) and v.dim() > 0 and v.shape[0] == B_batch
-                    else v)
-                for k, v in bg_formula.items()
-            }
-            last_bg = bg_formula['last_bg'].float()                       # (B_fc,)
-            # risk_total_loss needs the target as (B, P, S) to match ``median``.
             true_bg_full = (
                 bg_formula['true_bg_trajectory'][:, :PREDICTION_PATCHES * PATCH_SIZE]
                 .float().reshape(-1, PREDICTION_PATCHES, PATCH_SIZE)
@@ -2763,33 +2395,7 @@ def _run_validation(
                 arm_sums[_gid] = _part if _gid not in arm_sums else arm_sums[_gid] + _part
                 arm_ns[_gid] = arm_ns.get(_gid, 0.0) + float(_m.sum())
 
-            # Interior, two-sided spans: scored vs LINEAR INTERPOLATION, not persistence.
-
-            # Right-edge span the inference builder requires rides along masked and UNSCORED.
-            infill = _infill_protocol(
-                patches, mask_idx, slot_valid, targets,
-                batch['n_context_patches'], norm_stats, infill_rng, blind_fill)
-            if infill is not None:
-                q_inf, median_inf = model(
-                    infill['patches'], infill['attn_mask'],
-                    infill['anchor_bg'], infill['mask_idx'])
-                bands_inf = kovatchev_f_inv(q_inf.float()).detach().cpu().numpy()
-                med_inf = kovatchev_f_inv(median_inf.float()).detach().cpu().numpy()
-                for i, (_b, ms, cgm) in enumerate(infill['sets']):
-                    slots = ms.scored_slot
-                    if not slots.any():
-                        continue
-                    steps = ms.scored_steps()
-                    infill_scores.add(
-                        ms.scored_d(),
-                        med_inf[i][slots],
-                        cgm[steps].reshape(-1, PATCH_SIZE),
-                        _infill_baseline(ms, cgm),
-                        bands_inf[i][slots],
-                    )
-                    infill_windows += 1
-
-            # Nocturnal subset of the forecast protocol (no third forward).
+            # Nocturnal subset of the same forward.
             pred_start_hours = bg_formula.get('pred_start_hour')
             if pred_start_hours is not None:
                 night_idx = [j for j, h in enumerate(pred_start_hours)
@@ -3033,8 +2639,6 @@ def _run_validation(
             np.repeat(np.arange(n_win, dtype=np.int64), P),
             observed_days,
         ))
-    result.update(_infill_fan_columns(infill_scores))
-    result['_infill_windows'] = float(infill_windows)
 
     def _curve_corr(prefix: str) -> float | None:
         n_c = agg.get(f'{prefix}_n', 0.0)
@@ -3096,7 +2700,6 @@ def _run_validation(
         model, val_dataset, device,
         min(len(val_dataset), VALIDATION_PROBE_N_PATIENTS),
         hypo_threshold=bg_hypo_threshold, hyper_threshold=bg_hyper_threshold,
-        forecast_protocol=lambda p, mi, v, nc: _forecast_protocol(p, mi, v, nc, blind_fill),
     ))
 
     # Its arms add action curves (curves only); a blind model reads a masked dose as constant.
@@ -3241,18 +2844,11 @@ def _tau_tag(tau: float) -> str:
 
 
 def _train_log_columns() -> "list[tuple[str, int]]":
-    """logs/training_log.csv columns as (name, decimals).
-    DILATE is one call per span-length bucket, not scale-free in H=L*PATCH_SIZE (shape term
-    grows with H, TDI does not), so alpha weights differ per bucket, log_sigma_D absorbs it.
-    loss_D_L{L}/n_spans_L{L} ride beside the combined value: comparable only at equal mixture.
-    """
+    """logs/training_log.csv columns as (name, decimals)."""
     return [
         ('step', 0), ('loss_total', 6), ('loss_ema', 6),
         ('loss_Q', 6), ('loss_D', 6), ('loss_D_shape', 6), ('loss_D_tdi', 6), ('loss_M', 6),
         ('loss_DTS', 6), ('loss_C', 6),
-        *[(f'loss_D_L{L}', 6) for L in MASK_SPAN_LENGTHS],
-        *[(f'n_spans_L{L}', 3) for L in MASK_SPAN_LENGTHS],
-        ('n_masked_mean', 3), ('n_spans_mean', 3),
         ('loss_tod', 6), ('loss_tod_xwin', 6),
         ('log_sigma_Q', 6), ('log_sigma_D', 6),
         ('grad_norm', 6), ('lr_muon', 8), ('lr_adam', 8),
@@ -3262,10 +2858,9 @@ def _train_log_columns() -> "list[tuple[str, int]]":
 
 def _val_log_columns() -> "list[tuple[str, int]]":
     """logs/validation_log.csv columns as (name, decimals).
-    eh IS the d axis (protocol masks PREDICTION_PATCHES, patch p is p+1 away).
-    Infill d caps at ceil(L/2), scored vs LINEAR INTERPOLATION not persistence; pinball IS loss_Q.
+    eh IS the d axis (the horizon is PREDICTION_PATCHES, patch p is p+1 away); pinball IS loss_Q.
     """
-    from metrics.protocols import FORECAST, INFILL, column, reachable_d
+    from metrics.protocols import FORECAST, reachable_d
 
     eh = _excursion_bucket_horizons(PREDICTION_PATCHES)
     at = _alarm_curve_taus()
@@ -3274,7 +2869,6 @@ def _val_log_columns() -> "list[tuple[str, int]]":
         f"the forecast protocol's per-patch horizons {eh} must be its d axis "
         f"{fc_d} one-for-one — @30/@60/@90/@120 IS d = 1..{len(fc_d)}"
     )
-    inf_d = reachable_d(INFILL)
     return [
         ('step', 0),
         ('val_loss_total', 6), ('val_loss_Q', 6), ('val_loss_D', 6), ('val_loss_M', 6),
@@ -3331,7 +2925,7 @@ def _val_log_columns() -> "list[tuple[str, int]]":
         ('tod_bias_h', 4), ('tod_std_h', 4), ('tod_p90_h', 4), ('tod_gross_rate', 4),
         ('tod_mae_hiconf', 4),
         ('tod_jump_h', 4), ('tod_xwin_jump_h', 4),
-        # Protocol coverage: fc_n counts forecast windows (context-edge masked -> dropped).
+        # fc_n counts the forecast windows scored.
         ('fc_n', 4),
         # Strictly-proper scoring per d (=eh): crps mg/dL; winkler90 = interval score at alpha=.10.
 
@@ -3348,9 +2942,6 @@ def _val_log_columns() -> "list[tuple[str, int]]":
         *[(f'alarm_hypo_det@{_tau_tag(t)}@{h}', 4) for t in at for h in eh],
         *[(f'alarm_hypo_fa_day@{_tau_tag(t)}@{h}', 4) for t in at for h in eh],
         *[(f'alarm_hypo_lead_min@{_tau_tag(t)}@{h}', 2) for t in at for h in eh],
-        # Infill protocol, per d (metrics.protocols.column); rmse_interp is the scored baseline.
-        *[(column(INFILL, base, d), 4)
-          for base in INFILL_FAMILIES for d in inf_d],
         # Per-horizon excursion buckets.
         *[(f'hypo_recall@{h}', 4) for h in eh],
         *[(f'hypo_precision@{h}', 4) for h in eh],
@@ -3561,10 +3152,6 @@ def train(
         'arch_version': ARCH_VERSION, 'loss_schema': LOSS_SCHEMA, 'mse_alpha': MSE_ALPHA,
         'curvature_lambda': CURVATURE_LAMBDA,
         'spread_tie_beta': SPREAD_TIE_BETA,
-        # The sampler constants the run trained under — the provenance a loader compares against.
-        'mask_span_lengths': list(MASK_SPAN_LENGTHS),
-        'max_masked_patches': MAX_MASKED_PATCHES,
-        'mask_right_edge_quota': MASK_RIGHT_EDGE_QUOTA,
         # What a masked patch withheld; an absent key reads as announced.
         'masked_channel_policy': masked_channel_policy(blind=blind),
         'master_seed': master_seed, 'total_steps': total_steps, 'batch_size': batch_size,
@@ -3648,12 +3235,10 @@ def train(
             k: (v.to(device, non_blocking=True) if isinstance(v, torch.Tensor) else v)
             for k, v in batch['bg_formula_data'].items()
         }
-        # Masked set and everything keyed to it, (B,M) padded axis; targets = raw mg/dL per slot.
-        mask_idx = bg_formula['mask_idx'].long()                      # (B, M)
-        slot_valid = bg_formula['valid']                              # (B, M) bool
-        anchor_bg = bg_formula['anchor_bg'].float()                   # (B, M) mg/dL
-        slot_hour = bg_formula['slot_hour'].float()                   # (B, M) hours
-        targets = batch['targets'].to(device, non_blocking=True).float()   # (B, M, S)
+        # The horizon: anchor, per-patch true hour, and raw mg/dL targets.
+        anchor_bg = bg_formula['last_bg'].float()                     # (B,) mg/dL
+        slot_hour = bg_formula['slot_hour'].float()                   # (B, P) hours
+        targets = batch['targets'].to(device, non_blocking=True).float()   # (B, P, S)
 
         # Cross-window probe input (window k+1), probe-only overhead, skipped when penalty is off.
         next_window = None
@@ -3663,8 +3248,7 @@ def train(
                 next_window = {
                     'patches': _nw['patches'].to(device, non_blocking=True),
                     'attn_mask': _nw['attn_mask'].to(device, non_blocking=True),
-                    'anchor_bg': _nw['anchor_bg'].to(device, non_blocking=True).float(),
-                    'mask_idx': _nw['mask_idx'].to(device, non_blocking=True).long(),
+                    'anchor_bg': _nw['last_bg'].to(device, non_blocking=True).float(),
                     'slot_hour': _nw['slot_hour'].to(device, non_blocking=True).float(),
                     'valid': _nw['valid'].to(device, non_blocking=True),
                 }
@@ -3714,37 +3298,29 @@ def train(
         # Wrapped so a non-finite loss or exception (CUDA fault from NaN) routes to skip/restore.
         try:
             # Forward (fp32-native — no autocast).
-            q_tau, median, time_pred = model(
-                patches, attn_mask, anchor_bg, mask_idx, return_time=True)
+            q_tau, median, time_pred = model(patches, attn_mask, anchor_bg, return_time=True)
             q_tau = q_tau.float()
             median = median.float()
 
-            # f applied to target once in the loss; valid discards padded slots (gather patch 0);
-
-            # mask_idx groups slots into spans for per-span DILATE buckets and spline nodes.
-            loss_total, parts = risk_total_loss(
-                q_tau, median, targets, weighting,
-                valid=slot_valid, mask_idx=mask_idx,
-            )
+            # f is applied to the target once, in the loss.
+            loss_total, parts = risk_total_loss(q_tau, median, targets, weighting)
 
             # TOD probe loss, on BACKWARD tensor only; loss_total/selection stay on BG accuracy.
 
-            # Target: TRUE hour, not pred_start_hour+.5j (off (mask_idx[j]-n_ctx-j)*.5h).
-
-            # Padded slots are dropped; loss_tod is the only witness, nothing gates on it.
+            # Target: each horizon patch's TRUE hour; loss_tod is a witness, nothing gates on it.
             _tod_extra = loss_total.new_zeros(())
-            _tod_loss_val = float('nan')    # per-slot CE (logged as loss_tod)
+            _tod_loss_val = float('nan')    # per-patch CE (logged as loss_tod)
             _tod_xwin_val = float('nan')    # cross-window penalty alone (logged as loss_tod_xwin)
             if time_pred is not None:
                 _tod_ce = time_of_day_bin_ce(
-                    time_pred[slot_valid], slot_hour[slot_valid],
+                    time_pred.reshape(-1, TIME_PROBE_N_BINS), slot_hour.reshape(-1),
                     TIME_PROBE_N_BINS, TIME_PROBE_LABEL_SMOOTH_BINS
                 )
                 _tod_loss_val = float(_tod_ce.detach())
                 _tod_loss = _tod_ce
                 # Cross-window phase-advance penalty: 2nd forward on k+1 couples two INDEPENDENT
 
-                # clocks; advance is per SAMPLE (k+1=forecast span, k=wherever sampler put slot 0).
+                # clocks; the advance is per SAMPLE, negative where the pair shifts backward.
 
                 # Rides _tod_extra only, masked+subsampled; inside try, so a non-finite propagates.
                 if (next_window is not None
@@ -3764,8 +3340,7 @@ def train(
                             'train cross-window forward')
                         _, _, time_pred_next = model(
                             next_window['patches'][:n_sub], nw_mask,
-                            next_window['anchor_bg'][:n_sub],
-                            next_window['mask_idx'][:n_sub], return_time=True,
+                            next_window['anchor_bg'][:n_sub], return_time=True,
                         )
                         _tod_adv = circular_hour_residual(
                             next_window['slot_hour'][:n_sub, 0], slot_hour[:n_sub, 0])
@@ -3864,11 +3439,6 @@ def train(
                 'loss_Q': loss_q, 'loss_D': loss_d,
                 'loss_D_shape': loss_d_shape, 'loss_D_tdi': loss_d_tdi, 'loss_M': loss_m,
                 'loss_DTS': loss_dts, 'loss_C': loss_c,
-                # Per-bucket DILATE + span histogram: Q:D balance moves with mixture, even pinned.
-                **{k: float(v) for k, v in parts.items()
-                   if k.startswith('loss_D_L') or k.startswith('n_spans_L')},
-                'n_masked_mean': float(parts.get('n_masked_mean', float('nan'))),
-                'n_spans_mean': float(parts.get('n_spans_mean', float('nan'))),
                 'loss_tod': loss_tod, 'loss_tod_xwin': loss_tod_xwin,
                 'log_sigma_Q': log_sigma_q, 'log_sigma_D': log_sigma_d,
                 'grad_norm': grad_norm_val,
@@ -4005,9 +3575,6 @@ def train(
                 val_record[f'evalfix_clarke_A@{h}'] = _r(val_metrics.get(f'evalfix_clarke_A@{h}'))
                 val_record[f'dts_a@{h}'] = _r(val_metrics.get(f'dts_a@{h}'))
 
-            # Protocol namespaces + d axes from metrics.protocols, same source as _val_log_columns.
-            from metrics import protocols as _protocols
-
             # Families the CSV carried and this didn't: 24 excursion buckets, 12+6 nocturnal.
             _eh_rec = _excursion_bucket_horizons(PREDICTION_PATCHES)
             for h in _eh_rec:
@@ -4024,9 +3591,7 @@ def train(
                 val_record[f'night_clarke_A@{h}'] = _r(val_metrics.get(f'night_clarke_A@{h}'))
                 val_record[f'night_mard@{h}'] = _r(val_metrics.get(f'night_mard@{h}'))
 
-            # eh is the forecast protocol's d=1..PREDICTION_PATCHES one-sided; infill axis/names
-
-            # come from metrics.protocols; nothing pooled over d reads as a selection scalar.
+            # eh is d=1..PREDICTION_PATCHES; nothing pooled over d reads as a selection scalar.
             for h in _eh_rec:
                 for _k in FAN_SCORE_FAMILIES:
                     val_record[f'{_k}@{h}'] = _r(val_metrics.get(f'{_k}@{h}'))
@@ -4046,10 +3611,6 @@ def train(
             for h in _eh_rec:
                 val_record[f'alarm_hypo_n_events@{h}'] = val_metrics.get(
                     f'alarm_hypo_n_events@{h}')
-            for _d in _protocols.reachable_d(_protocols.INFILL):
-                for _k in INFILL_FAMILIES:
-                    _c = _protocols.column(_protocols.INFILL, _k, _d)
-                    val_record[_c] = _r(val_metrics.get(_c))
             val_history.append(val_record)
 
             # best.pt = min val_loss_total (= risk_total_loss).
@@ -4289,10 +3850,6 @@ if __name__ == '__main__':
     rows.append(('median_loss', _cfg.MEDIAN_LOSS,
                  'cli' if args.median_loss is not None else 'config.py'))
     rows.append(('curvature_lambda', str(CURVATURE_LAMBDA), 'config.py'))
-    # Read back off config: what the run trains with is what config published + checkpoint records.
-    rows.append(('mask_span_lengths', str(MASK_SPAN_LENGTHS), 'config.py'))
-    rows.append(('max_masked_patches', str(MAX_MASKED_PATCHES), 'config.py'))
-    rows.append(('mask_right_edge_quota', str(MASK_RIGHT_EDGE_QUOTA), 'config.py'))
     key_w = max(len(k) for k, _, _ in rows)
     val_w = max(len(v) for _, v, _ in rows)
     body = [f"  {k:<{key_w}}  {v:<{val_w}}  [{s}]" for k, v, s in rows]

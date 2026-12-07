@@ -16,8 +16,7 @@ def _onehot_logits(bins: torch.Tensor, n_bins: int, hot: float = 20.0) -> torch.
 
 
 def _forward_inputs(B: int = 2):
-    """``(patches, attn_mask, anchor_bg, mask_idx)`` right-edge, ``M = PREDICTION_PATCHES``
-    so the probe emits one row per horizon patch."""
+    """``(patches, attn_mask, anchor_bg)``; the probe emits one row per horizon patch."""
     from tests.forward_inputs import right_edge_inputs
 
     return right_edge_inputs(B, all_true_mask=True)
@@ -181,9 +180,9 @@ def test_model_forward_bin_logits_shape_and_disable(monkeypatch):
     B = 2
     torch.manual_seed(0)
     m_with = model_mod.T1DMAI().eval()
-    patches, attn_mask, anchor_bg, mask_idx = _forward_inputs(B)
+    patches, attn_mask, anchor_bg = _forward_inputs(B)
     with torch.no_grad():
-        q1, med1, time_pred = m_with(patches, attn_mask, anchor_bg, mask_idx, return_time=True)
+        q1, med1, time_pred = m_with(patches, attn_mask, anchor_bg, return_time=True)
 
     assert time_pred is not None, "enabled probe must return per-patch logits"
     expected = (B, PREDICTION_PATCHES, TIME_PROBE_N_BINS)
@@ -194,7 +193,7 @@ def test_model_forward_bin_logits_shape_and_disable(monkeypatch):
     m_without = model_mod.T1DMAI().eval()
     assert m_without.time_head is None, "disabled probe must not build time_head"
     with torch.no_grad():
-        q0, med0, tp0 = m_without(patches, attn_mask, anchor_bg, mask_idx, return_time=True)
+        q0, med0, tp0 = m_without(patches, attn_mask, anchor_bg, return_time=True)
 
     assert tp0 is None, "disabled probe must yield time_pred=None"
     max_q = float((q0 - q1).abs().max())

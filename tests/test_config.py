@@ -45,35 +45,15 @@ def test_patch_dim_consistency():
         "config.N_MASK_BITS must be deleted (the trailing mask-bit tier is gone)"
 
 
-def test_mask_sampler_constants():
-    """Tuned between runs, so assert shape and constraints, never one tuple.
+def test_mask_sampler_constants_are_gone():
+    """The model is forecast-only: the head's rows are the PREDICTION_PATCHES horizon."""
+    import config
 
-    ``MAX_MASKED_PATCHES`` is both the sampler's cap on ``sum(L)`` and ``M``, the
-    head's slot count."""
-    from config import (MASK_MAX_SPANS, MASK_SPAN_LENGTHS, MAX_MASKED_PATCHES,
-                        MIN_CONTEXT_PATCHES, PREDICTION_PATCHES)
-
-    assert isinstance(MASK_SPAN_LENGTHS, tuple) and MASK_SPAN_LENGTHS, \
-        f"MASK_SPAN_LENGTHS must be a non-empty tuple, got {MASK_SPAN_LENGTHS!r}"
-    assert all(isinstance(L, int) and L >= 1 for L in MASK_SPAN_LENGTHS), \
-        f"MASK_SPAN_LENGTHS must hold positive ints, got {MASK_SPAN_LENGTHS}"
-    assert list(MASK_SPAN_LENGTHS) == sorted(set(MASK_SPAN_LENGTHS)), \
-        f"MASK_SPAN_LENGTHS must be strictly ascending, got {MASK_SPAN_LENGTHS}"
-    assert isinstance(MASK_MAX_SPANS, int) and MASK_MAX_SPANS >= 1, \
-        f"MASK_MAX_SPANS must be a positive int, got {MASK_MAX_SPANS!r}"
-    assert isinstance(MAX_MASKED_PATCHES, int), \
-        "MAX_MASKED_PATCHES is M, the head's slot count, so it must be an int, " \
-        f"got {MAX_MASKED_PATCHES!r}"
-    assert MAX_MASKED_PATCHES >= MASK_SPAN_LENGTHS[-1], (
-        f"a single longest span ({MASK_SPAN_LENGTHS[-1]}) must fit the masked-patch "
-        f"budget ({MAX_MASKED_PATCHES}), or the sampler rejects for ever")
-    # shortest drawable window must hold the largest masked set plus its mandatory separators.
-    shortest_T = MIN_CONTEXT_PATCHES + PREDICTION_PATCHES
-    assert MAX_MASKED_PATCHES + (MASK_MAX_SPANS - 1) <= shortest_T, (
-        f"{MAX_MASKED_PATCHES} masked patches + {MASK_MAX_SPANS - 1} separators "
-        f"do not fit the shortest window ({shortest_T} patches)")
-    print(f"\n[DUMP] mask knobs | spans<={MASK_MAX_SPANS} lengths={MASK_SPAN_LENGTHS} "
-          f"budget={MAX_MASKED_PATCHES} (== M); shortest window {shortest_T} ✓")
+    for gone in ('MASK_MAX_SPANS', 'MASK_SPAN_LENGTHS', 'MAX_MASKED_PATCHES',
+                 'MASK_RIGHT_EDGE_QUOTA'):
+        assert not hasattr(config, gone), f"config.{gone} must be deleted (no span sampler)"
+    assert isinstance(config.PREDICTION_PATCHES, int) and config.PREDICTION_PATCHES >= 1
+    assert config.MAX_SEQ_LEN == config.MAX_CONTEXT_PATCHES + config.PREDICTION_PATCHES
 
 
 def test_channel_count_is_not_the_feature_count():
@@ -138,8 +118,8 @@ def test_architecture_redesign_constants():
     assert not hasattr(config, 'BG_INPUT_RISK_SPACE'), \
         "config.BG_INPUT_RISK_SPACE must be deleted (risk-space input is unconditional)"
 
-    assert config.ARCH_VERSION == 'risk-v5', \
-        f"ARCH_VERSION must be 'risk-v5', got {config.ARCH_VERSION!r}"
+    assert config.ARCH_VERSION == 'risk-v6', \
+        f"ARCH_VERSION must be 'risk-v6', got {config.ARCH_VERSION!r}"
     # the head is one MLP over spline step states: width and init scale are the only knobs
     assert sorted(n for n in dir(config) if n.startswith('BG_HEAD_')) == \
         ['BG_HEAD_HIDDEN', 'BG_HEAD_INIT_SCALE'], \

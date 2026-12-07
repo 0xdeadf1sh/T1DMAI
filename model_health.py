@@ -1019,12 +1019,9 @@ def run_data_pass(
         pph = 60 // (arch.patch_size * STEP_MINUTES)
         config._PATCHES_PER_HOUR = pph
         config.PREDICTION_PATCHES = config.PREDICTION_HORIZON_HOURS * pph
-        for k in ('min_context_patches', 'max_context_patches', 'max_masked_patches',
-                  'mask_right_edge_quota'):
+        for k in ('min_context_patches', 'max_context_patches'):
             if tc.get(k) is not None:
                 setattr(config, k.upper(), tc[k])
-        if tc.get('mask_span_lengths') is not None:
-            config.MASK_SPAN_LENGTHS = tuple(tc['mask_span_lengths'])
         config.MAX_SEQ_LEN = config.MAX_CONTEXT_PATCHES + config.PREDICTION_PATCHES
         for m in ('model', 'data', 'risk_loss', 'attribution', 'inference'):
             sys.modules.pop(m, None)
@@ -1141,9 +1138,7 @@ def run_data_pass(
                 patches = batch['patches'].to(device)
                 attn_mask = batch['attn_mask'].to(device)
                 bgf = batch['bg_formula_data']
-                anchor_bg = bgf['anchor_bg'].float().to(device)
-                mask_idx = bgf['mask_idx'].long().to(device)
-                valid = bgf['valid'].bool().to(device)
+                anchor_bg = bgf['last_bg'].float().to(device)
                 y_risk = kovatchev_f_target(batch['targets'].float().to(device))
                 n_ctx = int(batch['n_context_patches'][0])
                 T = patches.shape[1]
@@ -1153,17 +1148,16 @@ def run_data_pass(
                 collecting[0] = True
                 cap.clear()
                 with capture_attention(model) as sink:
-                    q_tau, median, time_pred = model(patches, attn_mask, anchor_bg, mask_idx,
+                    q_tau, median, time_pred = model(patches, attn_mask, anchor_bg,
                                                      return_time=True)
                 collecting[0] = False
-                base = float(pinball_loss(q_tau, y_risk, QUANTILE_LEVELS, valid))
+                base = float(pinball_loss(q_tau, y_risk, QUANTILE_LEVELS))
                 base_sum += base
                 n_done += 1
-                windows.append((patches.cpu(), attn_mask.cpu(), anchor_bg.cpu(), mask_idx.cpu(),
-                                valid.cpu(), y_risk.cpu()))
+                windows.append((patches.cpu(), attn_mask.cpu(), anchor_bg.cpu(), y_risk.cpu()))
 
                 # -- attention geometry --------------------------------------------
-                m_rows = mask_idx[0][valid[0]].unique()
+                m_rows = torch.arange(T - PRED, T, device=device)
                 am = attn_mask[0]                                       # (T, T)
                 masked_col = torch.zeros(T, dtype=torch.bool, device=device)
                 masked_col[m_rows] = True
@@ -1217,7 +1211,7 @@ def run_data_pass(
                             cka[b, a] += c
                 n_tok += int(real.numel())
                 resid_var += cap['final_in'][0, real].var(0).cpu().numpy()
-                v = valid[0]
+                v = slice(None)
                 bg0 += cap['bg_in1'][0, v].abs().reshape(-1, arch.bg_head_hidden).mean(0).cpu().numpy()
                 bg1 += cap['bg_in2'][0, v].abs().reshape(-1, arch.bg_head_hidden).mean(0).cpu().numpy()
                 if th is not None and 'time_in1' in cap:
@@ -1225,8 +1219,8 @@ def run_data_pass(
 
                 # -- spline: step state vs the own-patch state -------------------
                 x_final = cap['final_out']
-                h_spline = cap['bg_in0']                                 # (1, M, S, D)
-                h_own = x_final.gather(1, mask_idx.unsqueeze(-1).expand(1, -1, D))
+                h_spline = cap['bg_in0']                                 # (1, P, S, D)
+                h_own = x_final[:, T - PRED:]
                 raw_spline = cap['head_raw'][0, v]                       # (Mv, S, 7)
                 raw_own = model.bg_head(h_own.unsqueeze(2).expand(-1, -1, S, -1))[0, v]
                 dev = (h_spline[0, v] - h_own[0, v].unsqueeze(1))        # (Mv, S, D)
@@ -1240,8 +1234,8 @@ def run_data_pass(
                 # -- ablations ----------------------------------------------------
                 def pin(hs) -> float:
                     try:
-                        q, _ = model(patches, attn_mask, anchor_bg, mask_idx)
-                        return float(pinball_loss(q, y_risk, QUANTILE_LEVELS, valid))
+                        q, _ = model(patches, attn_mask, anchor_bg)
+                        return float(pinball_loss(q, y_risk, QUANTILE_LEVELS))
                     finally:
                         for hh in hs:
                             hh.remove()
@@ -1253,11 +1247,9 @@ def run_data_pass(
                     abl_ffn[i] += pin([blk.ffn.register_forward_hook(zero_out)])
                     abl_block[i] += pin([blk.register_forward_hook(skip_block)])
 
-                # Scored on the forecast-zone slots only, so every rung compares the same slot set.
-                keep_slot = valid & (mask_idx >= T - PRED)
                 for rung in ladder:
                     k = rung['patches']
-                    if k >= n_ctx or int(keep_slot.sum()) == 0:
+                    if k >= n_ctx:
                         continue
                     cut = T - (k + PRED)
                     is_pad = torch.zeros(1, T, dtype=torch.bool, device=device)
@@ -1266,9 +1258,9 @@ def run_data_pass(
                     am_k = create_attention_mask_from_visible(visible, is_pad)
                     p_k = patches.clone()
                     p_k[:, :cut] = 0
-                    q_k, _ = model(p_k, am_k, anchor_bg, mask_idx)
-                    rung['trunc'] += float(pinball_loss(q_k, y_risk, QUANTILE_LEVELS, keep_slot))
-                    rung['base'] += float(pinball_loss(q_tau, y_risk, QUANTILE_LEVELS, keep_slot))
+                    q_k, _ = model(p_k, am_k, anchor_bg)
+                    rung['trunc'] += float(pinball_loss(q_k, y_risk, QUANTILE_LEVELS))
+                    rung['base'] += base
                     rung['n'] += 1
 
                 if (si + 1) % 16 == 0 or si + 1 == n:
@@ -1330,15 +1322,14 @@ def run_data_pass(
     print(f"[data] width ladders: D_MODEL {ks_d}, FFN_DIM {ks_f}, BG_HEAD_HIDDEN {ks_b}…")
     try:
         with torch.no_grad():
-            for (patches, attn_mask, anchor_bg, mask_idx, valid, y_risk) in windows:
+            for (patches, attn_mask, anchor_bg, y_risk) in windows:
                 patches, attn_mask = patches.to(device), attn_mask.to(device)
-                anchor_bg, mask_idx = anchor_bg.to(device), mask_idx.to(device)
-                valid, y_risk = valid.to(device), y_risk.to(device)
+                anchor_bg, y_risk = anchor_bg.to(device), y_risk.to(device)
 
                 def pin2(hs) -> float:
                     try:
-                        q, _ = model(patches, attn_mask, anchor_bg, mask_idx)
-                        return float(pinball_loss(q, y_risk, QUANTILE_LEVELS, valid))
+                        q, _ = model(patches, attn_mask, anchor_bg)
+                        return float(pinball_loss(q, y_risk, QUANTILE_LEVELS))
                     finally:
                         for hh in hs:
                             hh.remove()

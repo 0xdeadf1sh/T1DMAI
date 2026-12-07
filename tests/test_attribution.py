@@ -17,9 +17,11 @@ def _make_context(n_ctx: int | None = None, flat_bg: bool = False) -> torch.Tens
     (``grad ⊙ input`` with zero input), silently killing the channel that matters
     most. ``flat_bg=True`` asks for that degenerate case on purpose."""
     from config import PATCH_SIZE, N_INPUT_FEATURES, MIN_CONTEXT_PATCHES
+    from data import BG_MASKED_FEAT
     if n_ctx is None:
         n_ctx = MIN_CONTEXT_PATCHES
     ctx = torch.randn(n_ctx, PATCH_SIZE, N_INPUT_FEATURES)
+    ctx[:, :, BG_MASKED_FEAT] = 0.0
     if flat_bg:
         ctx[:, :, 0] = 0.0
     else:
@@ -69,23 +71,21 @@ def test_attention_weights_reproduce_sdpa():
 def test_captured_weights_are_row_stochastic_and_respect_the_mask():
     """Every captured row is a distribution, and a blocked column gets no mass."""
     from attribution import capture_attention
-    from inference import _resolve_mask_spans, _run_forward, PREDICTION_PATCHES
+    from inference import _run_forward, PREDICTION_PATCHES
 
     model = _model()
     stats = _get_stats()
     context = _make_context()
     n_ctx = int(context.shape[0])
-    spans = _resolve_mask_spans(None, n_ctx)
 
     with capture_attention(model) as captured:
-        _run_forward(model, context, stats, mask_spans=spans)
+        _run_forward(model, context, stats)
         layers = [calls[0].detach().clone() for calls in captured]
 
     assert len(layers) == len(model.blocks)
-    # Rebuild the forward's mask: visible everywhere but the masked set, no padding on inference.
+    # Rebuild the forward's mask: visible everywhere but the horizon, no padding on inference.
     visible = torch.ones(1, n_ctx + PREDICTION_PATCHES, dtype=torch.bool)
-    for start, length in spans:
-        visible[0, start:start + length] = False
+    visible[0, n_ctx:] = False
     from utils import create_attention_mask_from_visible
     mask = create_attention_mask_from_visible(visible)[0]
 
@@ -231,22 +231,22 @@ def test_explain_shapes_and_default_span():
     print(f"[DUMP] channel share {dict(zip(CHANNEL_NAMES, result.channel_share))}")
 
 
-def test_explain_reads_an_interior_span():
-    """An infill span explains its own slots, not the trailing forecast's."""
+def test_explain_reads_a_span_narrower_than_the_horizon():
+    """A sub-span of the horizon explains its own patches, not the whole forecast's."""
     from attribution import explain
-    from inference import PREDICTION_PATCHES
 
     model = _model()
     stats = _get_stats()
     context = _make_context()
     n_ctx = int(context.shape[0])
-    infill = (40, 3)
-    spans = [infill, (n_ctx, PREDICTION_PATCHES)]
+    sub = (n_ctx + 1, 2)
 
-    result = explain(model, context, stats, mask_spans=spans, span=infill)
+    result = explain(model, context, stats, span=sub)
 
-    assert result.span == infill
-    assert list(result.slot_patches) == [40, 41, 42]
+    assert result.span == sub
+    assert list(result.slot_patches) == [n_ctx + 1, n_ctx + 2]
+    whole = explain(model, context, stats)
+    assert not np.array_equal(result.where, whole.where)
 
 
 def test_bg_saliency_matches_the_true_response_of_the_forecast():
@@ -256,20 +256,16 @@ def test_bg_saliency_matches_the_true_response_of_the_forecast():
     this column is delta alone, whose SIGN disagrees with the forecast's actual
     response on most patients — a finite difference is the only check that catches it."""
     from attribution import explain
-    from inference import _resolve_mask_spans, _run_forward, PREDICTION_PATCHES
+    from inference import _run_forward, PREDICTION_PATCHES
 
     model = _model()
     stats = _get_stats()
     context = _make_context()
     n_ctx = int(context.shape[0])
     span = (n_ctx, PREDICTION_PATCHES)
-    spans = _resolve_mask_spans(None, n_ctx)
 
     def target_at(ctx: torch.Tensor) -> float:
-        out = _run_forward(model, ctx, stats, mask_spans=spans)
-        sel = (out['valid'] & (out['mask_idx'] >= span[0])
-               & (out['mask_idx'] < span[0] + span[1]))
-        return float(out['median'][sel].mean())
+        return float(_run_forward(model, ctx, stats)['median'].mean())
 
     result = explain(model, context, stats, span=span)
     assert result.anchor_in_graph, "the anchor term was dropped — clamped fixture?"
@@ -320,7 +316,23 @@ def test_a_channel_pinned_at_its_mean_reads_as_zero():
 
 
 def test_the_anchor_cell_is_a_visible_context_patch():
-    """The anchor term is read off the span's left neighbour, never a masked patch."""
+    """The anchor term is read off the last context patch, whatever sub-span is explained."""
+    from attribution import explain
+
+    model = _model()
+    stats = _get_stats()
+    context = _make_context()
+    n_ctx = int(context.shape[0])
+
+    for span in (None, (n_ctx + 2, 1)):
+        result = explain(model, context, stats, span=span)
+        assert result.anchor_patch == n_ctx - 1
+        assert result.anchor_patch not in set(result.masked_patches.tolist())
+        assert result.anchor_in_graph
+
+
+def test_explain_refuses_a_span_outside_the_horizon():
+    """Nothing was predicted there, so there is nothing to explain."""
     from attribution import explain
     from inference import PREDICTION_PATCHES
 
@@ -328,25 +340,10 @@ def test_the_anchor_cell_is_a_visible_context_patch():
     stats = _get_stats()
     context = _make_context()
     n_ctx = int(context.shape[0])
-    infill = (40, 3)
 
-    result = explain(model, context, stats,
-                     mask_spans=[infill, (n_ctx, PREDICTION_PATCHES)], span=infill)
-
-    assert result.anchor_patch == infill[0] - 1
-    assert result.anchor_in_graph
-
-
-def test_explain_refuses_a_span_outside_the_masked_set():
-    """Nothing was predicted there, so there is nothing to explain."""
-    from attribution import explain
-
-    model = _model()
-    stats = _get_stats()
-    context = _make_context()
-
-    with pytest.raises(ValueError, match="no head slot"):
-        explain(model, context, stats, span=(10, 2))
+    for span in ((10, 2), (n_ctx - 1, 2), (n_ctx, PREDICTION_PATCHES + 1), (n_ctx, 0)):
+        with pytest.raises(ValueError, match="leaves the horizon"):
+            explain(model, context, stats, span=span)
 
 
 def test_return_rolls_records_every_forward_without_changing_one():
@@ -443,18 +440,23 @@ def test_masked_patches_are_reported_as_withheld_not_as_zero():
     of true: the mask bit is set and the model conditions on it. ``masked_patches``
     is what lets a reader tell the two apart."""
     from attribution import explain
+    from config import NON_MASKABLE_FEATS
+    from data import BG_MASKED_FEAT
     from inference import PREDICTION_PATCHES
 
     model = _model()
     stats = _get_stats()
     context = _make_context()
     n_ctx = int(context.shape[0])
-    infill = (40, 3)
-    spans = [infill, (n_ctx, PREDICTION_PATCHES)]
+    # A CGM gap in the context, as the feature builder ships one: bg zeroed, bit set.
+    gap = list(range(40, 43))
+    for feat in NON_MASKABLE_FEATS:
+        context[gap, :, feat] = 0.0
+    context[gap, :, BG_MASKED_FEAT] = 1.0
 
-    result = explain(model, context, stats, mask_spans=spans, span=infill)
+    result = explain(model, context, stats)
 
-    expected = list(range(40, 43)) + list(range(n_ctx, n_ctx + PREDICTION_PATCHES))
+    expected = gap + list(range(n_ctx, n_ctx + PREDICTION_PATCHES))
     assert sorted(result.masked_patches.tolist()) == expected
 
     bg = result.channel_names.index('bg_absolute')

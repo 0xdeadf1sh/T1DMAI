@@ -22,12 +22,12 @@ from data import (
     checkpoint_masked_channel_policy, zero_dose_fill,
 )
 from normalization import normalize, CHANNEL_NAMES
-from utils import bspline_step_weights, last_bg_mgdl_from_context, time_of_day_decode_bins
-from inference import _build_patches_tensor, _resolve_mask_spans
+from utils import forecast_step_weights, last_bg_mgdl_from_context, time_of_day_decode_bins
+from inference import _build_patches_tensor
 from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
 
 from exporters.modified_forward import (
-    HeadRawForward, build_slot_selection, build_struct_mask,
+    HeadRawForward, build_struct_mask,
     build_struct_mask_from_visible, load_model, window_labels, NEG_FILL,
 )
 from exporters.descriptor import build_descriptor, build_model_card, write_descriptor
@@ -40,47 +40,23 @@ HEAD_TOL = 1e-4
 
 
 class Window:
-    """One built export input: padded patches, additive mask, slot selection, per-slot anchors.
+    """One built export input: padded patches, additive mask, the forecast anchor.
 
     All set in :func:`build_representative_input`, so the modified and stock paths cannot describe
-    different masked sets.
+    different windows.
     """
 
     patches: torch.Tensor      # (1, T, PATCH_DIM)
     struct: torch.Tensor       # (T, T) additive
     bool_mask: torch.Tensor    # (T, T) bool
-    slot_sel: torch.Tensor     # (M, T) one-hot rows
-    mask_idx: torch.Tensor     # (1, M) int64; padded slots repeat patch 0
-    anchors: torch.Tensor      # (1, M) mg/dL
-    spans: list
+    anchor: torch.Tensor       # (1,) mg/dL, the last context step
+    gaps: list                 # context patches flagged bg_masked, padded coordinates
     n_ctx: int
     T: int
-    n_masked: int
 
 
 def executorch_version() -> str:
     return importlib.metadata.version("executorch")
-
-
-def _slot_anchor_cells(spans, n_ctx):
-    """(patch, step) cell each masked slot anchors on: left neighbour's last step, or right's
-    first when the span opens the window. Only a VISIBLE cell may be named — feat 0 of a masked
-    patch is a legal z that decodes to a plausible mg/dL, so a bad index fails silently.
-    """
-    patch_idx: list[int] = []
-    step_idx: list[int] = []
-    for start, length in spans:
-        if start > 0:
-            p, s = start - 1, cfg.PATCH_SIZE - 1
-        else:
-            p, s = start + length, 0
-        assert 0 <= p < n_ctx, (
-            f"span ({start}, {length}) anchors on patch {p}, outside the {n_ctx} "
-            f"context patches"
-        )
-        patch_idx += [p] * length
-        step_idx += [s] * length
-    return patch_idx, step_idx
 
 
 def dose_signals(n_steps: int) -> dict[str, np.ndarray]:
@@ -107,13 +83,13 @@ def build_representative_input(
     stats: dict[str, dict[str, float]],
     n_ctx: int | None = None,
     seq_len: int | None = None,
-    mask_spans=None,
+    gaps=None,
     blind: bool = False,
 ) -> Window:
     """A plausible normalized fixed-T input from a synthetic BG series; no simulator needed. Uses
     the real training preprocessing, so patches/mask/mask-bit are construction-identical to a
-    real run. Context is LEFT-PADDED so absolute RoPE positions match training; mask_spans is
-    UNPADDED window coordinates, as inference.predict takes it.
+    real run. Context is LEFT-PADDED so absolute RoPE positions match training; gaps names
+    context patches with no CGM, in UNPADDED coordinates.
     """
     T = int(seq_len or cfg.MAX_SEQ_LEN)
     c = T - cfg.PREDICTION_PATCHES
@@ -129,7 +105,7 @@ def build_representative_input(
     # CHANNEL_NAMES order comes from normalization; a channel added there raises here, not misplaced
     raw = np.stack([signals[name] for name in CHANNEL_NAMES], axis=-1).astype(np.float32)
     feats = normalize(raw, stats)                                       # (N, C) z-space
-    # feat BG_MASKED_FEAT is the mask bit, set later by _build_patches_tensor; left 0 here
+    # feat BG_MASKED_FEAT is the mask bit: a gap sets it here, the horizon in _build_patches_tensor
     assert len(CHANNEL_NAMES) == BG_MASKED_FEAT, (
         f"{len(CHANNEL_NAMES)} signal channels but bg_masked sits at feat "
         f"{BG_MASKED_FEAT}; the signal block is no longer feats [0, {BG_MASKED_FEAT})"
@@ -137,56 +113,41 @@ def build_representative_input(
     ctx = np.zeros((n_steps, cfg.N_INPUT_FEATURES), dtype=np.float32)
     ctx[:, :len(CHANNEL_NAMES)] = feats
     context = torch.from_numpy(ctx).reshape(n_ctx, cfg.PATCH_SIZE, cfg.N_INPUT_FEATURES)
+    gaps = sorted(int(g) for g in (gaps or []))
+    for g in gaps:
+        for feat in cfg.NON_MASKABLE_FEATS:
+            context[g, :, feat] = 0.0
+        context[g, :, BG_MASKED_FEAT] = 1.0
 
-    spans = _resolve_mask_spans(mask_spans, n_ctx)
     patches, _bool_unpadded = _build_patches_tensor(
-        context, normalization_stats=stats, mask_spans=mask_spans,
+        context, normalization_stats=stats,
     )                                                                   # (n_ctx+P, PATCH_DIM)
     if blind:
         masked = torch.zeros(patches.shape[0], dtype=torch.bool)
-        for s, L in spans:
-            masked[s:s + L] = True
+        masked[n_ctx:] = True
         blind_masked_doses(patches, masked, zero_dose_fill(stats))
     pad0 = c - n_ctx
     if pad0 > 0:
         pad = torch.zeros(pad0, cfg.PATCH_DIM, dtype=patches.dtype)
         patches = torch.cat([pad, patches], dim=0)                      # (T, PATCH_DIM)
 
-    # context-side masked patches in padded coordinates; window_labels masks the future zone itself
-    extra = [p + pad0 for s, L in spans for p in range(s, s + L) if p < n_ctx]
-    visible, is_pad, idx_abs = window_labels(n_ctx, extra, T)
+    gaps_abs = [g + pad0 for g in gaps]
+    visible, is_pad = window_labels(n_ctx, gaps_abs, T)
     struct = build_struct_mask_from_visible(visible, is_pad, dtype=torch.float32)
-    bool_mask = (struct == 0.0)
-
-    p_cells, s_cells = _slot_anchor_cells(spans, n_ctx)
-    anchor_v = last_bg_mgdl_from_context(context, stats, p_cells, s_cells)   # (n_masked,)
-    m = cfg.MAX_MASKED_PATCHES
-    n_masked = len(idx_abs)
-    assert n_masked == anchor_v.numel(), (
-        f"{n_masked} masked patches but {anchor_v.numel()} anchors"
-    )
-    # padded slots read patch 0 with a legal mg/dL anchor; ``valid`` discards their outputs
-    mask_idx = torch.zeros(1, m, dtype=torch.int64)
-    mask_idx[0, :n_masked] = torch.tensor(idx_abs, dtype=torch.int64)
-    anchors = torch.full((1, m), float(anchor_v[0]), dtype=torch.float32)
-    anchors[0, :n_masked] = anchor_v
 
     w = Window.__new__(Window)
     w.patches = patches.unsqueeze(0).float()
     w.struct = struct
-    w.bool_mask = bool_mask
-    w.mask_idx = mask_idx
-    w.anchors = anchors
-    w.slot_sel = build_slot_selection(idx_abs, T)
-    w.spans = spans
+    w.bool_mask = (struct == 0.0)
+    w.anchor = last_bg_mgdl_from_context(context, stats).float().reshape(1)
+    w.gaps = gaps_abs
     w.n_ctx = n_ctx
     w.T = T
-    w.n_masked = n_masked
     return w
 
 
 def stock_head_raw(model, w: Window) -> torch.Tensor:
-    """STOCK forward's internal head_raw — bool mask, gather by index — on the same masked set.
+    """STOCK forward's internal head_raw — bool mask — on the same window.
     head_raw is a forward local; assemble_quantiles is swapped for a capturing shim to catch it.
     """
     captured: dict[str, torch.Tensor] = {}
@@ -199,29 +160,27 @@ def stock_head_raw(model, w: Window) -> torch.Tensor:
     model_module.assemble_quantiles = _cap
     try:
         with torch.no_grad():
-            model(w.patches, w.bool_mask, w.anchors, w.mask_idx)
+            model(w.patches, w.bool_mask, w.anchor)
     finally:
         model_module.assemble_quantiles = orig
     return captured["head_raw"]
 
 
 def eager_time_logits(model, w: Window) -> torch.Tensor:
-    """Stock forward's per-slot time-probe logits — the reference for the exported time_logits."""
+    """Stock forward's per-patch time-probe logits — the reference for the exported time_logits."""
     with torch.no_grad():
-        _q, _m, time_pred = model(
-            w.patches, w.bool_mask, w.anchors, w.mask_idx, return_time=True,
-        )
+        _q, _m, time_pred = model(w.patches, w.bool_mask, w.anchor, return_time=True)
     assert time_pred is not None, "eager forward returned time_pred=None (probe absent)"
     return time_pred
 
 
 def head_from_hidden(
-    head_path: str, block: dict, hidden: torch.Tensor, w: Window,
+    head_path: str, block: dict, hidden: torch.Tensor,
 ) -> torch.Tensor:
     """head_raw rebuilt from hidden + the flat head file — the on-device decode, in miniature.
 
-    Gathers each span's node states, applies B-spline step weights, then the head file's SiLU MLP.
-    Surplus slots come back as 0.0, not patch 0's value: compare only on [:, :w.n_masked].
+    Nodes are the last PREDICTION_PATCHES + 1 patches of hidden; B-spline step weights, then the
+    head file's SiLU MLP.
     """
     buf = np.fromfile(head_path, dtype="<f4")
     off = 0
@@ -235,28 +194,15 @@ def head_from_hidden(
     assert off == buf.size, f"head file has {buf.size} floats, tensors account for {off}"
 
     B, T, D = hidden.shape
-    S = cfg.PATCH_SIZE
-    slot_patch = w.slot_sel.argmax(dim=-1).tolist()
-    out = torch.zeros(B, w.slot_sel.shape[0], S, 1 + 2 * cfg.N_SPREADS, dtype=hidden.dtype)
-    j = 0
-    while j < w.n_masked:
-        # a span is a run of consecutive patches in the slot order, as utils._span_layout reads it
-        k = j
-        while k + 1 < w.n_masked and slot_patch[k + 1] == slot_patch[k] + 1:
-            k += 1
-        first, last, L = slot_patch[j], slot_patch[k], k - j + 1
-        has_left = int(first > 0 and bool(w.bool_mask[first, first - 1]))
-        has_right = int(last + 1 < T and bool(w.bool_mask[last, last + 1]))
-        nodes = hidden[:, first - has_left:last + 1 + has_right]        # (B, n_nodes, D)
-        weights = bspline_step_weights(L, bool(has_left), bool(has_right)).to(hidden.dtype)
-        h = torch.einsum('rn,bnd->brd', weights, nodes).view(B, L, S, D)
-        for name in ("l0", "l1"):
-            h = torch.nn.functional.silu(
-                torch.nn.functional.linear(h, ten[f"{name}.weight"], ten[f"{name}.bias"])
-            )
-        out[:, j:k + 1] = torch.nn.functional.linear(h, ten["l2.weight"], ten["l2.bias"])
-        j = k + 1
-    return out
+    S, P = cfg.PATCH_SIZE, cfg.PREDICTION_PATCHES
+    nodes = hidden[:, T - P - 1:]                                       # (B, P+1, D)
+    weights = forecast_step_weights().to(hidden.dtype)
+    h = torch.einsum('rn,bnd->brd', weights, nodes).view(B, P, S, D)
+    for name in ("l0", "l1"):
+        h = torch.nn.functional.silu(
+            torch.nn.functional.linear(h, ten[f"{name}.weight"], ten[f"{name}.bias"])
+        )
+    return torch.nn.functional.linear(h, ten["l2.weight"], ten["l2.bias"])
 
 
 def export_pte(wrapper, w: Window, out_path: str) -> dict:
@@ -267,7 +213,7 @@ def export_pte(wrapper, w: Window, out_path: str) -> dict:
     ensure_flatc()
     with torch.no_grad():
         ep = torch.export.export(
-            wrapper, (w.patches, w.struct, w.slot_sel), strict=False,
+            wrapper, (w.patches, w.struct), strict=False,
         )
     lowered = to_edge_transform_and_lower(ep, partitioner=[XnnpackPartitioner()])
     et_prog = lowered.to_executorch()
@@ -312,9 +258,9 @@ def _census(lowered) -> dict:
     return info
 
 
-def run_pte_outputs(pte_path: str, patches, struct, slot_sel) -> list:
+def run_pte_outputs(pte_path: str, patches, struct) -> list:
     """Run the ``.pte`` -> outputs in order: ``[head_raw, time_logits, hidden]``."""
-    args = [patches.contiguous(), struct.contiguous(), slot_sel.contiguous()]
+    args = [patches.contiguous(), struct.contiguous()]
     try:
         from executorch.runtime import Runtime
         rt = Runtime.get()
@@ -331,10 +277,10 @@ def run_pte_outputs(pte_path: str, patches, struct, slot_sel) -> list:
 def write_time_head_golden(model, w: Window, out_path: str) -> None:
     """Rust decode golden for utils.time_of_day_resultant. Each row pairs a logit vector with
     softmax probs and resultant (hour, R), gating the Rust port against this geometry. Rows mix
-    real per-slot logits with synthetic ones (one-hot, uniform, bimodal, wrap-around).
+    real per-patch logits with synthetic ones (one-hot, uniform, bimodal, wrap-around).
     """
     n = cfg.TIME_PROBE_N_BINS
-    real = eager_time_logits(model, w)[0]                              # (M, n_bins)
+    real = eager_time_logits(model, w)[0]                              # (P, n_bins)
 
     rows_logits: list[tuple[str, list[float]]] = []
     for p in range(min(cfg.PREDICTION_PATCHES, real.shape[0])):
@@ -383,7 +329,7 @@ def write_time_head_golden(model, w: Window, out_path: str) -> None:
         "n_bins": n,
         "bin_hours": cfg.TIME_PROBE_BIN_HOURS,
         "bin_centers_hours": centers,
-        "reduction": "the slot holding the first forecast patch, for the app's "
+        "reduction": "row 0, the first forecast patch, for the app's "
                      "current-hour belief",
         "hour_tol": 1e-3,
         "R_tol": 1e-4,
@@ -425,16 +371,15 @@ def main() -> None:
 
     T = int(args.seq_len or cfg.MAX_SEQ_LEN)
     c = T - cfg.PREDICTION_PATCHES
-    m = cfg.MAX_MASKED_PATCHES
+    m = cfg.PREDICTION_PATCHES
     print(f"[input] layout={cfg.INPUT_LAYOUT} masked_channel_policy={policy}")
 
-    # two masked sets on one geometry: the trailing forecast the app runs every cycle, plus infill
+    # one geometry twice: a gap-free context, and one with a CGM gap flagged in the bit
     w_fc = build_representative_input(stats, seq_len=T, blind=blind)
-    infill_spans = [(c // 2, 4), (c, cfg.PREDICTION_PATCHES)]
-    w_inf = build_representative_input(stats, seq_len=T, mask_spans=infill_spans, blind=blind)
+    w_gap = build_representative_input(
+        stats, seq_len=T, gaps=list(range(c // 2, c // 2 + 4)), blind=blind)
     print(f"[input] T={T} patches={tuple(w_fc.patches.shape)} "
-          f"struct={tuple(w_fc.struct.shape)} slot_sel={tuple(w_fc.slot_sel.shape)}")
-    print(f"[input] forecast slots={w_fc.n_masked} infill slots={w_inf.n_masked}")
+          f"struct={tuple(w_fc.struct.shape)} gap patches={w_gap.gaps}")
 
     # the struct builder must equal the stock create_attention_mask, no pad
     from utils import create_attention_mask
@@ -450,22 +395,20 @@ def main() -> None:
     tl_shape = (1, m, cfg.TIME_PROBE_N_BINS)
     hd_shape = (1, T, cfg.D_MODEL)
 
-    # (1) modified (struct + slot_sel) vs stock (bool + gather)
+    # (1) modified (additive struct) vs stock (bool mask)
     deltas: dict[str, float] = {}
-    for name, w in (("forecast", w_fc), ("infill", w_inf)):
+    for name, w in (("forecast", w_fc), ("gap", w_gap)):
         with torch.no_grad():
-            hr_mod, tl_mod, hd_mod = wrapper(w.patches, w.struct, w.slot_sel)
+            hr_mod, tl_mod, hd_mod = wrapper(w.patches, w.struct)
         assert hr_mod.shape == hr_shape, f"{name}: head_raw {tuple(hr_mod.shape)} != {hr_shape}"
         assert tl_mod.shape == tl_shape, f"{name}: time_logits {tuple(tl_mod.shape)} != {tl_shape}"
         assert hd_mod.shape == hd_shape, f"{name}: hidden {tuple(hd_mod.shape)} != {hd_shape}"
         hr_stock = stock_head_raw(model, w)
-        # REAL slots only: a padded slot repeats patch 0 on both paths, unread downstream
-        n = w.n_masked
-        d = float((hr_mod[:, :n] - hr_stock[:, :n]).abs().max())
+        d = float((hr_mod - hr_stock).abs().max())
         deltas[f"struct_{name}"] = d
         print(f"[verify] modified vs stock head_raw ({name:8s})     max|Δ| = {d:.3e}")
 
-    # export + lower: three inputs, three outputs
+    # export + lower: two inputs, three outputs
     work_dir = args.work_dir or args.out_dir
     os.makedirs(work_dir, exist_ok=True)
     pte_name = f"{args.model_id}.xnnpack.pte"
@@ -482,9 +425,9 @@ def main() -> None:
     print(f"[head] wrote {head_path} ({head_block['bytes']} bytes, "
           f"sha256={head_block['sha256'][:12]}…)")
 
-    # (2) .pte vs eager modified, on BOTH masked sets
-    for name, w in (("forecast", w_fc), ("infill", w_inf)):
-        outs = run_pte_outputs(pte_work, w.patches, w.struct, w.slot_sel)
+    # (2) .pte vs eager modified, on BOTH windows
+    for name, w in (("forecast", w_fc), ("gap", w_gap)):
+        outs = run_pte_outputs(pte_work, w.patches, w.struct)
         assert len(outs) == 3, (
             f"expected 3 .pte outputs (head_raw, time_logits, hidden), got {len(outs)}"
         )
@@ -492,26 +435,25 @@ def main() -> None:
         tl_pte = outs[1].reshape(tl_shape)
         hd_pte = outs[2].reshape(hd_shape)
         with torch.no_grad():
-            hr_mod, _tl_mod, _hd_mod = wrapper(w.patches, w.struct, w.slot_sel)
-        n = w.n_masked
-        deltas[f"pte_{name}"] = float((hr_pte[:, :n] - hr_mod[:, :n]).abs().max())
+            hr_mod, _tl_mod, _hd_mod = wrapper(w.patches, w.struct)
+        deltas[f"pte_{name}"] = float((hr_pte - hr_mod).abs().max())
         print(f"[verify] pte vs eager head_raw     ({name:8s})     max|Δ| = "
               f"{deltas[f'pte_{name}']:.3e}")
 
         tl_eager = eager_time_logits(model, w)
-        deltas[f"time_{name}"] = float((tl_pte[:, :n] - tl_eager[:, :n]).abs().max())
+        deltas[f"time_{name}"] = float((tl_pte - tl_eager).abs().max())
         print(f"[verify] pte vs eager time_logits  ({name:8s})     max|Δ| = "
               f"{deltas[f'time_{name}']:.3e}")
 
         # (3) the head side file reproduces head_raw from the graph's own hidden
-        hr_head = head_from_hidden(head_path, head_block, hd_pte, w)
-        deltas[f"head_{name}"] = float((hr_head[:, :n] - hr_pte[:, :n]).abs().max())
+        hr_head = head_from_hidden(head_path, head_block, hd_pte)
+        deltas[f"head_{name}"] = float((hr_head - hr_pte).abs().max())
         print(f"[verify] head file vs pte head_raw ({name:8s})     max|Δ| = "
               f"{deltas[f'head_{name}']:.3e}")
 
     # padded-context sanity: the shortest context the artifact accepts
     w16 = build_representative_input(stats, n_ctx=cfg.MIN_CONTEXT_PATCHES, seq_len=T, blind=blind)
-    o16 = run_pte_outputs(pte_work, w16.patches, w16.struct, w16.slot_sel)
+    o16 = run_pte_outputs(pte_work, w16.patches, w16.struct)
     finite16 = bool(all(torch.isfinite(o).all() for o in o16))
     print(f"[verify] padded n_ctx={cfg.MIN_CONTEXT_PATCHES} pte outputs finite = {finite16}")
 

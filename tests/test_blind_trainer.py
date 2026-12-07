@@ -1,10 +1,9 @@
 """``train.py`` under the blind policy (``config.BLIND`` / ``--blind``).
 
-Pins: both protocol forwards blind after the sample is built; the counterfactual section
+Pins: the validation batch is blind on the horizon only; the counterfactual section
 renders only when the probe ran; a resume refuses the other policy.
 """
 
-import numpy as np
 import pytest
 import torch
 
@@ -40,95 +39,40 @@ def _dose_cells(patches: torch.Tensor, rows, cols) -> dict[int, torch.Tensor]:
     return {f: patches[rows][:, cols, f::N_INPUT_FEATURES] for f in MASKABLE_FEATS}
 
 
-def test_the_forecast_protocol_blinds_the_zone_it_masks(blind_batch, stats):
-    """``_forecast_protocol`` masks ``[T-PREDICTION_PATCHES, T)`` and must fill its doses.
+def test_the_validation_batch_is_blind_on_the_horizon_and_only_there(blind_batch, stats):
+    """Validation forwards the dataset's own sample, so the dataset must blind the horizon.
 
-    The zone is announced here, as a batch off any other sampler carries it. Withhold only
-    bg and the clinical suite measures a conditioned forecast this model never trains on.
+    Withhold only bg and the clinical suite measures a conditioned forecast this model
+    never trains on; blind the context too and the evidence is destroyed.
     """
     fill = zero_dose_fill(stats)
+    plain_ds = T1DMDataset(master_seed=SEED, total_steps=N_SAMPLES, batch_size=1,
+                           normalization_stats=stats, patient_uniform_sample_prob=0.0)
+    plain = collate_fn([plain_ds[i] for i in range(N_SAMPLES)])
     T = blind_batch['patches'].shape[1]
+    assert plain['patches'].shape[1] == T, "the blind flag moved a window width"
     zone = list(range(T - PREDICTION_PATCHES, T))
-    # The boundary tail is masked at the dataset, so blind already filled it; announce a dose.
-    patches = blind_batch['patches'].clone()
-    for feat in MASKABLE_FEATS:
-        patches[:, zone, feat::N_INPUT_FEATURES] = float(fill[feat]) + 1.0
-    fc = train._forecast_protocol(
-        patches, blind_batch['bg_formula_data']['mask_idx'].long(),
-        blind_batch['bg_formula_data']['valid'], blind_batch['n_context_patches'],
-        fill)
-    assert fc is not None, "no row survived the forecast protocol's anchor filter"
-
-    rows = torch.arange(fc['patches'].shape[0])
-    print(f"\n[DUMP] forecast protocol: {len(rows)}/{N_SAMPLES} rows kept, "
-          f"T={T}, zone={zone[0]}..{zone[-1]}")
-
-    # The conditioned protocol on the SAME batch: the input the blind model must NOT validate on.
-    fc_announced = train._forecast_protocol(
-        patches, blind_batch['bg_formula_data']['mask_idx'].long(),
-        blind_batch['bg_formula_data']['valid'], blind_batch['n_context_patches'])
-    assert fc_announced is not None
+    rows = torch.arange(N_SAMPLES)
 
     moved = False
-    for feat, cells in _dose_cells(fc['patches'], rows, zone).items():
+    for feat, cells in _dose_cells(blind_batch['patches'], rows, zone).items():
         assert cells.shape[-1] == PATCH_SIZE
         expected = torch.full_like(cells, float(fill[feat]))
         assert torch.equal(cells, expected), (
-            f"feat {feat} in the forecast zone is not the fill: max|delta| "
+            f"feat {feat} on the horizon is not the fill: max|delta| "
             f"{float((cells - expected).abs().max()):.6g}")
-        was = fc_announced['patches'][rows][:, zone, feat::N_INPUT_FEATURES]
-        moved |= not torch.equal(was, cells)
+        moved |= not torch.equal(plain['patches'][:, zone, feat::N_INPUT_FEATURES], cells)
     assert moved, (
-        "the announced protocol built the same tensor — this batch announces no "
-        "dose in its forecast zone, so the assertions above have no subject")
+        "the announced dataset built the same tensor — this batch announces no "
+        "dose on its horizon, so the assertions above have no subject")
 
-    # And only there: blinding the whole window satisfies the above and destroys the context.
-    T_all = list(range(T - PREDICTION_PATCHES))
-    assert torch.equal(fc['patches'][:, T_all], fc_announced['patches'][:, T_all]), (
-        "the forecast protocol changed a patch outside its masked zone")
-    print(f"[DUMP] {len(T_all)} context patches identical to the announced build")
-
-
-def test_the_infill_protocol_blinds_the_spans_it_masks(blind_batch, stats):
-    """``_infill_protocol`` REPLACES the training mask, restoring bg and drawing its own spans.
-
-    Blinding follows ITS masked set: a revealed patch keeps what the sample left there; a
-    masked patch is blinded whether the sampler masked it or not.
-    """
-    fill = zero_dose_fill(stats)
-    bf = blind_batch['bg_formula_data']
-    infill = train._infill_protocol(
-        blind_batch['patches'], bf['mask_idx'].long(), bf['valid'],
-        blind_batch['targets'].float(), blind_batch['n_context_patches'],
-        stats, np.random.default_rng(0), fill)
-    if infill is None:
-        pytest.skip("no row's context could hold the infill protocol")
-
-    from data import BG_MASKED_FEAT
-    p = infill['patches']
-    masked = p[:, :, BG_MASKED_FEAT::N_INPUT_FEATURES][:, :, 0] > 0.5   # (n, T)
-    n_masked = int(masked.sum())
-    assert n_masked > 0
-    print(f"\n[DUMP] infill protocol: {p.shape[0]} rows, {n_masked} masked patches")
-
-    for feat in MASKABLE_FEATS:
-        block = p[:, :, feat::N_INPUT_FEATURES]                          # (n, T, S)
-        got = block[masked]
-        expected = torch.full_like(got, float(fill[feat]))
-        assert torch.equal(got, expected), (
-            f"feat {feat} on a patch this protocol masks is not the fill")
-
-    # And ONLY they: wiping the window satisfies the above while blinding the infill's evidence.
-    _revealed = ~masked
-    for feat in MASKABLE_FEATS:
-        got = p[:, :, feat::N_INPUT_FEATURES][_revealed]
-        was = blind_batch['patches'][
-            torch.tensor([b for b, _ms, _c in infill['sets']])
-        ][:, :, feat::N_INPUT_FEATURES][_revealed]
-        assert torch.equal(got, was), (
-            f"feat {feat} moved on a patch this protocol REVEALS — the blinding "
-            "reached past its own masked set")
-    print(f"[DUMP] {int(_revealed.sum())} revealed patches unchanged")
+    ctx = list(range(T - PREDICTION_PATCHES))
+    assert torch.equal(blind_batch['patches'][:, ctx], plain['patches'][:, ctx]), (
+        "the blind flag changed a patch outside the horizon")
+    assert torch.equal(blind_batch['attn_mask'], plain['attn_mask'])
+    assert torch.equal(blind_batch['targets'], plain['targets'])
+    print(f"\n[DUMP] blind validation batch: T={T}, horizon {zone[0]}..{zone[-1]} at the "
+          f"fill, {len(ctx)} context patches identical to the announced build")
 
 
 def test_the_counterfactual_section_renders_only_when_the_probe_ran():
@@ -172,32 +116,6 @@ def test_a_resume_refuses_the_other_policy():
         print(f"\n[DUMP] stored blind={stored}, run blind={run}: {msg}")
 
 
-def test_the_conformal_fit_blinds_the_interior_span(stats):
-    """The infill span sits INSIDE the context; its doses arrive with the context and
-    inference._build_patches_tensor withholds only bg there. A delta fit with doses
-    announced does not describe the blind model's interval.
-    """
-    import calibrate_conformal as C
-    from config import MAX_CONTEXT_PATCHES
-
-    fill = zero_dose_fill(stats)
-    n_ctx = MAX_CONTEXT_PATCHES
-    ctx = torch.rand(n_ctx, PATCH_SIZE, N_INPUT_FEATURES)
-    out = C._blind_context(ctx, fill)
-
-    span = range(C.INFILL_START_PATCH, C.INFILL_START_PATCH + C.INFILL_SPAN_LEN)
-    outside = [p for p in range(n_ctx) if p not in span]
-    print(f"\n[DUMP] infill span patches {span.start}..{span.stop - 1} of {n_ctx}")
-    for feat in MASKABLE_FEATS:
-        got = out[list(span), :, feat]
-        assert torch.equal(got, torch.full_like(got, float(fill[feat]))), (
-            f"feat {feat} in the infill span is not the fill")
-    assert torch.equal(out[outside], ctx[outside]), (
-        "the blind context changed a patch outside the infill span")
-    assert torch.equal(out[list(span), :, 0], ctx[list(span), :, 0]), (
-        "the blind context touched bg — that is the masked forward's business")
-
-
 def test_the_conformal_fit_refuses_a_policy_it_was_not_asked_for():
     """The flag and the checkpoint's stamp must agree, both ways.
 
@@ -226,7 +144,7 @@ def _guard_module():
 
 def _ckpt(policy) -> dict:
     """A checkpoint's ``training_config``, with or without the policy key."""
-    tc = {'mask_span_lengths': [1], 'max_masked_patches': 12}
+    tc = {}
     if policy is not None:
         tc['masked_channel_policy'] = policy
     return {'training_config': tc}

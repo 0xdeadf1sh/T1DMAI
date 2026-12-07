@@ -1,7 +1,7 @@
 """The pipeline golden T1DMDROID's fp64 Rust pre/post is pinned against; regenerate on change.
-Per case: raw history in the checkpoint's layout, masked set, patch tensor, per-slot anchors,
-head output, decoded fan. Floats carry a tolerance; the attention pattern is an exact digest.
-Two cases run the real model; ladders feed synthetic head_raw through every span length.
+Per case: raw history in the checkpoint's layout, gap patches, patch tensor, the anchor, head
+output, decoded forecast fan. Floats carry a tolerance; the attention pattern is an exact digest.
+Three cases run the real model; one feeds a synthetic head_raw through the decode.
 """
 
 from __future__ import annotations
@@ -17,15 +17,14 @@ import torch
 
 import config as cfg
 from normalization import normalize, CHANNEL_NAMES
-from utils import assemble_quantiles, last_bg_mgdl_from_context, span_sides
-from inference import _build_patches_tensor, _resolve_mask_spans
+from utils import assemble_quantiles, last_bg_mgdl_from_context
+from inference import _build_patches_tensor
 from data import (
     MASKED_CHANNEL_POLICY_BLIND, blind_masked_doses, checkpoint_masked_channel_policy,
     zero_dose_fill,
 )
 from exporters.modified_forward import load_model
 from exporters.head_weights import head_tensors
-from exporters.executorch_xnnpack import _slot_anchor_cells
 from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
 
 
@@ -60,9 +59,12 @@ def raw_history(n_steps: int) -> dict[str, np.ndarray]:
     return out
 
 
-def build_case(name: str, model, stats, n_ctx: int, mask_spans, with_forecast: bool,
+def build_case(name: str, model, stats, n_ctx: int, gaps=None,
                synthetic_head: bool = False, blind: bool = False) -> dict:
-    """One golden case: the raw inputs, the built graph input, and the decoded fan."""
+    """One golden forecast case: the raw inputs, the built graph input, and the decoded fan.
+
+    ``gaps`` names context patches with no CGM, in unpadded coordinates.
+    """
     n_steps = n_ctx * cfg.PATCH_SIZE
     raw = raw_history(n_steps)
     stacked = np.stack([raw[k] for k in CHANNEL_NAMES], axis=-1)          # (N, C) fp64
@@ -70,85 +72,61 @@ def build_case(name: str, model, stats, n_ctx: int, mask_spans, with_forecast: b
     n_ch = len(CHANNEL_NAMES)
 
     T = cfg.MAX_SEQ_LEN
-    p = cfg.PREDICTION_PATCHES if with_forecast else 0
+    p = cfg.PREDICTION_PATCHES
     pad0 = T - n_ctx - p
-
-    # With a future zone the trailing span is mandatory; else the whole window is observed history.
-    if with_forecast:
-        # Builder appends the trailing span; fixture's mask_spans lists only extra context spans.
-        full = sorted([(int(s), int(L)) for s, L in (mask_spans or [])] + [(n_ctx, p)])
-        spans = _resolve_mask_spans(full, n_ctx)
-    else:
-        spans = sorted((int(s), int(L)) for s, L in mask_spans)
+    gaps = sorted(int(g) for g in (gaps or []))
+    assert all(0 <= g < n_ctx - 1 for g in gaps), "a gap must sit left of the anchor patch"
 
     # fp64, rounded once at the boundary, like the Rust
     pt = np.zeros((T, cfg.PATCH_SIZE, cfg.N_INPUT_FEATURES), dtype=np.float64)
     pt[pad0:pad0 + n_ctx, :, :n_ch] = feats.reshape(n_ctx, cfg.PATCH_SIZE, n_ch)
-    if p:
-        zero_raw = normalize(np.zeros((1, n_ch), dtype=np.float64), stats)[0]
-        for feat_idx in cfg.MASKABLE_FEATS:
-            pt[pad0 + n_ctx:pad0 + n_ctx + p, :, feat_idx] = float(zero_raw[feat_idx])
+    zero_raw = normalize(np.zeros((1, n_ch), dtype=np.float64), stats)[0]
+    for feat_idx in cfg.MASKABLE_FEATS:
+        pt[pad0 + n_ctx:, :, feat_idx] = float(zero_raw[feat_idx])
 
-    context_spans = [(s, L) for s, L in spans if s < n_ctx]
-    extra = [q + pad0 for s, L in context_spans for q in range(s, s + L)]
     visible = torch.ones(T, dtype=torch.bool)
     is_pad = torch.zeros(T, dtype=torch.bool)
     is_pad[:pad0] = True
-    if p:
-        visible[pad0 + n_ctx:] = False
-    for q in extra:
+    visible[pad0 + n_ctx:] = False
+    horizon = list(range(pad0 + n_ctx, T))
+    withheld = [g + pad0 for g in gaps] + horizon
+    for q in withheld:
         visible[q] = False
-    idx_abs = sorted(extra + list(range(pad0 + n_ctx, T))) if p else sorted(extra)
-    for q in idx_abs:
         pt[q, :, 0] = 0.0
         pt[q, :, n_ch] = 1.0
+    # Blind withholds the horizon's doses only; a gap keeps what the patient logged.
     fill = zero_dose_fill(stats) if blind else {}
-    for q in idx_abs:
+    for q in horizon:
         for feat_idx, z in fill.items():
             pt[q, :, feat_idx] = z
 
-    context = torch.from_numpy(
-        np.concatenate([feats, np.zeros((n_steps, 1))], axis=-1)
-    ).reshape(n_ctx, cfg.PATCH_SIZE, cfg.N_INPUT_FEATURES).float()
+    ctx_np = np.concatenate([feats, np.zeros((n_steps, 1))], axis=-1).reshape(
+        n_ctx, cfg.PATCH_SIZE, cfg.N_INPUT_FEATURES)
+    for g in gaps:
+        ctx_np[g, :, 0] = 0.0
+        ctx_np[g, :, n_ch] = 1.0
+    context = torch.from_numpy(ctx_np).float()
     # hand-built fp64 tensor avoids a second fp32 quantisation; must agree with the shipped builder.
-    if with_forecast:
-        shipped, _ = _build_patches_tensor(
-            torch.from_numpy(
-                np.concatenate([feats, np.zeros((n_steps, 1))], axis=-1)
-            ).reshape(n_ctx, cfg.PATCH_SIZE, cfg.N_INPUT_FEATURES).float(),
-            normalization_stats=stats,
-            mask_spans=full,
-        )
-        if fill:
-            masked = torch.zeros(n_ctx + p, dtype=torch.bool)
-            masked[[q - pad0 for q in idx_abs]] = True
-            blind_masked_doses(shipped, masked, fill)
-        mine = torch.from_numpy(pt[pad0:].reshape(n_ctx + p, -1)).float()
-        d = float((shipped - mine).abs().max())
-        assert d < 1e-5, f"the fixture's patch tensor disagrees with _build_patches_tensor by {d:.3e}"
+    shipped, _ = _build_patches_tensor(context, normalization_stats=stats)
+    if fill:
+        masked = torch.zeros(n_ctx + p, dtype=torch.bool)
+        masked[n_ctx:] = True
+        blind_masked_doses(shipped, masked, fill)
+    mine = torch.from_numpy(pt[pad0:].reshape(n_ctx + p, -1)).float()
+    d = float((shipped - mine).abs().max())
+    assert d < 1e-5, f"the fixture's patch tensor disagrees with _build_patches_tensor by {d:.3e}"
 
-    p_cells, s_cells = _slot_anchor_cells(spans, n_ctx)
-    anchors = last_bg_mgdl_from_context(context, stats, p_cells, s_cells)
-
-    m = cfg.MAX_MASKED_PATCHES
-    n_masked = len(idx_abs)
-    assert n_masked == anchors.numel(), f"{n_masked} slots but {anchors.numel()} anchors"
-    mask_idx_t = torch.zeros(1, m, dtype=torch.int64)
-    mask_idx_t[0, :n_masked] = torch.tensor(idx_abs, dtype=torch.int64)
-    anchor_t = torch.full((1, m), float(anchors[0]), dtype=torch.float32)
-    anchor_t[0, :n_masked] = anchors
-    valid = torch.zeros(1, m, dtype=torch.bool)
-    valid[0, :n_masked] = True
+    anchor_t = last_bg_mgdl_from_context(context, stats).float().reshape(1)
 
     from utils import create_attention_mask_from_visible
     attend = create_attention_mask_from_visible(visible[None, :], is_pad[None, :])[0]
 
     hidden = None
     if synthetic_head:
-        # fixed pseudo-random head: the decode runs at every span length with no model in the loop
+        # fixed pseudo-random head: the decode runs with no model in the loop
         g = torch.Generator().manual_seed(20260818)
         head_raw = torch.randn(
-            1, m, cfg.PATCH_SIZE, 1 + 2 * cfg.N_SPREADS, generator=g, dtype=torch.float32,
+            1, p, cfg.PATCH_SIZE, 1 + 2 * cfg.N_SPREADS, generator=g, dtype=torch.float32,
         ) * 0.4
     else:
         captured: dict[str, torch.Tensor] = {}
@@ -166,54 +144,34 @@ def build_case(name: str, model, stats, n_ctx: int, mask_spans, with_forecast: b
             with torch.no_grad():
                 model(
                     torch.from_numpy(pt.reshape(T, -1)).float().unsqueeze(0),
-                    attend, anchor_t, mask_idx_t,
+                    attend, anchor_t,
                 )
         finally:
             model_module.assemble_quantiles = orig
             hook.remove()
         head_raw = captured['hr']
         hidden = captured['hidden'][0]                       # (T, D_MODEL)
-    # consumer's node rule per span, pinning head_from_hidden alongside the decode.
-    spans_out = []
-    j = 0
-    while j < n_masked:
-        k = j
-        while k + 1 < n_masked and idx_abs[k + 1] == idx_abs[k] + 1:
-            k += 1
-        first, last = idx_abs[j], idx_abs[k]
-        spans_out.append({
-            'first_slot': int(j), 'length': int(k - j + 1),
-            'has_left': bool(first > 0 and attend[first, first - 1]),
-            'has_right': bool(last + 1 < T and attend[last, last + 1]),
-        })
-        j = k + 1
-
     q_tau, median = assemble_quantiles(
-        head_raw.double(), anchor_t.double(), mask_idx_t, valid,
-        tie_beta=model.spread_tie_beta.double(), sides=span_sides(mask_idx_t, attend, valid),
+        head_raw.double(), anchor_t.double(), tie_beta=model.spread_tie_beta.double(),
     )
 
     return {
         "name": name,
         "n_ctx": n_ctx,
-        "with_forecast": with_forecast,
-        "mask_spans": [[int(s), int(L)] for s, L in (mask_spans or [])],
+        "gap_patches": gaps,
         "raw_bg": raw['bg_absolute'].tolist(),
         "raw_doses": [raw[k].tolist() for k in CHANNEL_NAMES[1:]],
         "t": T,
         "pad0": int(pad0),
-        "n_masked": int(n_masked),
-        "slot_patch": [int(i) for i in idx_abs],
-        "anchors": [float(x) for x in anchors.tolist()],
+        "anchor": float(anchor_t.item()),
         "patches_f32": [float(np.float32(v)) for v in pt.reshape(-1)],
         "attn_sha256": hashlib.sha256(
             attend.numpy().astype(np.uint8).tobytes(order="C")
         ).hexdigest(),
         "head_raw": [float(x) for x in head_raw.double().reshape(-1).tolist()],
-        "spans": spans_out,
         "hidden_f32": None if hidden is None else [float(np.float32(v)) for v in hidden.reshape(-1).tolist()],
-        "median_risk": [float(x) for x in median[0, :n_masked].reshape(-1).tolist()],
-        "q_tau_risk": [float(x) for x in q_tau[0, :n_masked].reshape(-1).tolist()],
+        "median_risk": [float(x) for x in median[0].reshape(-1).tolist()],
+        "q_tau_risk": [float(x) for x in q_tau[0].reshape(-1).tolist()],
     }
 
 
@@ -293,22 +251,14 @@ def main() -> None:
     policy = checkpoint_masked_channel_policy(ck)
     blind = policy == MASKED_CHANNEL_POLICY_BLIND
     n_ctx = cfg.MIN_CONTEXT_PATCHES
-    # Interior spans sit at fixed fractions of the context, so a short window still holds them.
-    at = lambda frac: int(frac * n_ctx)  # noqa: E731
+    g0 = int(0.48 * n_ctx)
 
     cases = [
-        build_case("forecast", model, stats, n_ctx, None, True, blind=blind),
-        build_case("infill", model, stats, n_ctx, [(at(0.36), 3), (at(0.6), 5)], True,
+        build_case("forecast", model, stats, n_ctx, blind=blind),
+        build_case("forecast_gap", model, stats, n_ctx, gaps=range(g0, g0 + 4), blind=blind),
+        build_case("forecast_full_context", model, stats, cfg.MAX_CONTEXT_PATCHES, blind=blind),
+        build_case("forecast_synthetic_head", model, stats, n_ctx, synthetic_head=True,
                    blind=blind),
-        # No future zone: a gap repair reads real evidence on BOTH sides of the span.
-        build_case("infill_no_forecast", model, stats, n_ctx, [(at(0.48), 4)], False,
-                   blind=blind),
-        # Span lengths 1..4 pin decode vs layout; a second ladder covers MASK_SPAN_LENGTHS[-1].
-        build_case("span_ladder", model, stats, n_ctx,
-                   [(at(0.06), 1), (at(0.12), 2), (at(0.24), 3), (at(0.42), 4)], False,
-                   synthetic_head=True, blind=blind),
-        build_case("span_ladder_long", model, stats, n_ctx,
-                   [(at(0.06), 5), (at(0.18), 7)], False, synthetic_head=True, blind=blind),
     ]
 
     doc = {
@@ -320,7 +270,6 @@ def main() -> None:
         "channel_names": list(CHANNEL_NAMES),
         "patch_size": cfg.PATCH_SIZE,
         "n_input_features": cfg.N_INPUT_FEATURES,
-        "max_masked_patches": cfg.MAX_MASKED_PATCHES,
         "prediction_patches": cfg.PREDICTION_PATCHES,
         "normalization_stats": stats,
         # normalize is fp32, consumer fp64-rounded-once: ulps apart in ln(g)^p, not bit-identity.

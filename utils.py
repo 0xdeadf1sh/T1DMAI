@@ -10,6 +10,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+import config  # noqa: F401  puts T1DMSIM on sys.path, which its padova import needs
 from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
 
 
@@ -473,133 +474,39 @@ def bspline_step_weights(L: int, has_left: bool, has_right: bool) -> torch.Tenso
     return W.clone()
 
 
-def _span_layout(
-    mask_idx: "torch.Tensor | None", valid: "torch.Tensor | None",
-    B: int, M: int, device: torch.device,
-) -> "tuple[torch.Tensor, torch.Tensor]":
-    """Group the M head slots into contiguous masked spans; returns (start, length), each (B,M).
+def forecast_step_weights() -> torch.Tensor:
+    """(PREDICTION_PATCHES*PATCH_SIZE, PREDICTION_PATCHES+1) spline over the forecast's nodes.
 
-    Slot j continues j-1 iff mask_idx[j]==mask_idx[j-1]+1 (both valid, if given); adjacency
-    identifies a span exactly since spans never abut. mask_idx=None => all M slots are one span.
+    Columns: the last context patch, then the horizon patches in order (§8.2, forecast case).
     """
-    ar = torch.arange(M, device=device)
-    if mask_idx is None:
-        new = ar.eq(0).unsqueeze(0).expand(B, M)
-    else:
-        cont = mask_idx[:, 1:] == mask_idx[:, :-1] + 1
-        if valid is not None:
-            cont = cont & valid[:, 1:] & valid[:, :-1]
-        new = torch.cat(
-            [torch.ones(B, 1, dtype=torch.bool, device=device), ~cont], dim=1)
-    ar_b = ar.unsqueeze(0).expand(B, M)
-    # Prefix max under an (M,M) causal mask, not torch.cummax: cummax won't lower to ExecuTorch.
-    src = torch.where(new, ar_b, torch.full_like(ar_b, -1)).unsqueeze(1)
-    causal = torch.ones(M, M, dtype=torch.bool, device=device).tril().unsqueeze(0)
-    start = torch.where(causal, src, torch.full_like(src, -1)).amax(dim=2)
-    ones = torch.ones(B, M, dtype=torch.long, device=device)
-    counts = torch.zeros(B, M, dtype=torch.long, device=device).scatter_add_(1, start, ones)
-    length = counts.gather(1, start)
-    return start, length
+    from config import PREDICTION_PATCHES
+    return bspline_step_weights(PREDICTION_PATCHES, True, False)
 
 
-def span_sides(
-    mask_idx: torch.Tensor, attn_mask: torch.Tensor, valid: "torch.Tensor | None" = None,
-) -> "tuple[torch.Tensor, torch.Tensor]":
-    """(has_left, has_right), each (B, M) bool: whether the slot's span may read a neighbour.
+def step_states(x: torch.Tensor, weights: "torch.Tensor | None" = None) -> torch.Tensor:
+    """(B, PREDICTION_PATCHES, PATCH_SIZE, D) per-step hidden states for the BG head.
 
-    The §8.2 node rule: inside the window, and readable from the span's first (last) patch.
+    x (B, T, D) final-normed, horizon at the right edge. Nodes are the last context patch and
+    the horizon patches; ``weights`` (P*S, P+1) defaults to the cubic B-spline.
     """
-    B, M = mask_idx.shape
-    attn = attn_mask
-    if attn.ndim == 2:
-        attn = attn.unsqueeze(0).expand(B, *attn.shape)
-    elif attn.ndim == 4:
-        attn = attn[:, 0]
-    T = attn.shape[-1]
-    start, length = _span_layout(mask_idx, valid, B, M, mask_idx.device)
-    p_first, p_last = mask_idx.gather(1, start), mask_idx.gather(1, start + length - 1)
-    la_pos, ra_pos = (p_first - 1).clamp(min=0), (p_last + 1).clamp(max=T - 1)
-    rows = torch.arange(B, device=mask_idx.device).unsqueeze(1)
-    has_l = (p_first > 0) & attn[rows, p_first, la_pos]
-    has_r = (p_last + 1 < T) & attn[rows, p_last, ra_pos]
-    return has_l, has_r
-
-
-def step_states(
-    x: torch.Tensor, mask_idx: torch.Tensor, attn_mask: torch.Tensor,
-    valid: "torch.Tensor | None" = None,
-) -> torch.Tensor:
-    """(B, M, PATCH_SIZE, D) per-step hidden states for the BG head.
-
-    A span's nodes are its L patches plus the readable visible patch each side; states are
-    the cubic B-spline over them. Padded/invalid slots are singletons, discarded via valid.
-    """
-    from config import PATCH_SIZE
+    from config import PATCH_SIZE, PREDICTION_PATCHES
     assert x.ndim == 3, f"x must be (B, T, D), got {tuple(x.shape)}"
     B, T, D = x.shape
-    assert mask_idx.shape[0] == B and mask_idx.ndim == 2, (
-        f"mask_idx must be (B, M) with B={B}, got {tuple(mask_idx.shape)}"
-    )
-    assert attn_mask.dtype == torch.bool, (
-        f"attn_mask must be bool (True = attend), got {attn_mask.dtype}"
-    )
-    M = mask_idx.shape[1]
-    S = PATCH_SIZE
-    dev = x.device
-    attn = attn_mask
-    if attn.ndim == 2:
-        attn = attn.unsqueeze(0).expand(B, T, T)
-    elif attn.ndim == 4:
-        attn = attn[:, 0]
-
-    node_state = x.gather(1, mask_idx.unsqueeze(-1).expand(B, M, D))   # (B, M, D)
-    start, length = _span_layout(mask_idx, valid, B, M, dev)
-    end = start + length - 1
-    p_first, p_last = mask_idx.gather(1, start), mask_idx.gather(1, end)
-    la_pos, ra_pos = (p_first - 1).clamp(min=0), (p_last + 1).clamp(max=T - 1)
-    has_l, has_r = span_sides(mask_idx, attn, valid)
-    xl = x.gather(1, la_pos.unsqueeze(-1).expand(B, M, D))
-    xr = x.gather(1, ra_pos.unsqueeze(-1).expand(B, M, D))
-    slot = torch.arange(M, device=dev).unsqueeze(0).expand(B, M)
-    i = slot - start + 1                                 # this slot's node index, 1..L
-    L = length
-    lo = torch.where(has_l, torch.zeros_like(L), torch.ones_like(L))
-    hi = torch.where(has_r, L + 1, L)
-
-    def node(n: torch.Tensor) -> torch.Tensor:
-        n = torch.maximum(torch.minimum(n, hi), lo)      # the end node repeats
-        st = node_state.gather(
-            1, (start + n - 1).clamp(0, M - 1).unsqueeze(-1).expand(B, M, D))
-        st = torch.where((n == 0).unsqueeze(-1), xl, st)
-        return torch.where((n == L + 1).unsqueeze(-1), xr, st)
-
-    out = []
-    for j in range(S):
-        dc = (j - (S - 1) / 2) / S                       # offset from the patch centre
-        k, u = (i - 1, dc + 1.0) if dc < 0 else (i, dc)
-        w = ((1 - u) ** 3 / 6, (3 * u ** 3 - 6 * u ** 2 + 4) / 6,
-             (-3 * u ** 3 + 3 * u ** 2 + 3 * u + 1) / 6, u ** 3 / 6)
-        out.append(sum(w_o * node(k + o) for w_o, o in zip(w, (-1, 0, 1, 2))))
-    return torch.stack(out, 2)                           # (B, M, S, D)
+    P, S = PREDICTION_PATCHES, PATCH_SIZE
+    assert T >= P + 1, f"window of {T} patches holds no context before a {P}-patch horizon"
+    if weights is None:
+        weights = forecast_step_weights()
+    assert weights.shape == (P * S, P + 1), (
+        f"step weights must be ({P * S}, {P + 1}), got {tuple(weights.shape)}")
+    nodes = x[:, T - P - 1:]                             # (B, P+1, D)
+    h = torch.einsum('rn,bnd->brd', weights.to(device=x.device, dtype=x.dtype), nodes)
+    return h.reshape(B, P, S, D)
 
 
-def _spread_growth(
-    start: torch.Tensor, length: torch.Tensor, S: int,
-    sides: "tuple[torch.Tensor, torch.Tensor]", dtype: torch.dtype,
-) -> torch.Tensor:
-    """(B, M, S) g = √d / span-mean √d, d the steps to the nearest readable side (§8.1)."""
-    B, M = start.shape
-    has_l, has_r = sides
-    slot = torch.arange(M, device=start.device).unsqueeze(0).expand(B, M)
-    p = ((slot - start) * S).unsqueeze(-1) + torch.arange(S, device=start.device)  # (B, M, S)
-    n = (length * S).unsqueeze(-1)
-    from_l, from_r = p + 1, n - p
-    l, r = has_l.unsqueeze(-1), has_r.unsqueeze(-1)
-    d = torch.where(l & r, torch.minimum(from_l, from_r),
-                    torch.where(l, from_l, torch.where(r, from_r, torch.ones_like(p))))
-    root = d.to(dtype).sqrt()
-    span_sum = torch.zeros(B, M, dtype=dtype, device=start.device).scatter_add(1, start, root.sum(2))
-    return root / (span_sum.gather(1, start) / n.squeeze(-1).to(dtype)).unsqueeze(-1)
+def _spread_growth(P: int, S: int, dtype: torch.dtype, device: torch.device) -> torch.Tensor:
+    """(P, S) g = √d / mean √d, d the steps from the forecast origin (§8.1)."""
+    root = torch.arange(1, P * S + 1, dtype=dtype, device=device).sqrt()
+    return (root / root.mean()).reshape(P, S)
 
 
 def _carry_is_zero(carry_spread: "torch.Tensor | float") -> bool:
@@ -611,76 +518,38 @@ def _carry_is_zero(carry_spread: "torch.Tensor | float") -> bool:
 
 def assemble_quantiles(
     head_raw: torch.Tensor, anchor_bg_mgdl: torch.Tensor,
-    mask_idx: "torch.Tensor | None" = None,
-    valid: "torch.Tensor | None" = None,
     carry_spread: "torch.Tensor | float" = 0.0,
     *, tie_beta: "torch.Tensor | float",
-    sides: "tuple[torch.Tensor, torch.Tensor] | None" = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Assemble the BG head's raw output into an ascending risk-space quantile fan.
 
-    Cols: 0 median delta, 1..N tau>.5 .75/.9/.95, N+1..2N tau<.5 .25/.1/.05. spread = span mean·g·
-    (1 + tie_beta·|Δm|), g from span_sides (§8.1); a (B,) anchor is one forecast span.
+    head_raw (B, P, S, 1+2N): 0 median delta, 1..N tau>.5 .75/.9/.95, N+1..2N tau<.5 .25/.1/.05.
+    anchor (B,) mg/dL. spread = horizon mean·g·(1 + tie_beta·|Δm|), g = √steps from the origin.
     """
     from config import N_SPREADS, N_QUANTILES, BG_QUANTILE_SPREAD_MIN
     import torch.nn.functional as F
     assert head_raw.ndim == 4 and head_raw.shape[-1] == 1 + 2 * N_SPREADS, (
-        f"head_raw must be (B, M, S, {1 + 2 * N_SPREADS}), got {tuple(head_raw.shape)}"
+        f"head_raw must be (B, P, S, {1 + 2 * N_SPREADS}), got {tuple(head_raw.shape)}"
     )
-    B_, M_, S_ = head_raw.shape[:3]
-    if anchor_bg_mgdl.ndim == 1:
-        assert mask_idx is None, (
-            "a (B,) anchor is the legacy single-span form and cannot describe a "
-            "general masked set — pass a (B, M) anchor with mask_idx"
-        )
-        assert anchor_bg_mgdl.shape[0] == B_, (
-            f"anchor_bg_mgdl must be (B,)=({B_},), got {tuple(anchor_bg_mgdl.shape)}"
-        )
-        anchor_bm = anchor_bg_mgdl.unsqueeze(1).expand(B_, M_)
-        if sides is None:
-            ones = torch.ones(B_, M_, dtype=torch.bool, device=head_raw.device)
-            sides = (ones, ~ones)
-    else:
-        assert sides is not None, "a (B, M) masked set must come with its span_sides"
-        assert anchor_bg_mgdl.shape == (B_, M_), (
-            f"anchor_bg_mgdl must be (B, M)=({B_}, {M_}), got "
-            f"{tuple(anchor_bg_mgdl.shape)}"
-        )
-        assert mask_idx is not None, (
-            "a (B, M) anchor is a general masked set and must come with its mask_idx"
-        )
-        anchor_bm = anchor_bg_mgdl
-    if mask_idx is not None:
-        assert mask_idx.shape == (B_, M_) and mask_idx.dtype == torch.int64, (
-            f"mask_idx must be (B, M)=({B_}, {M_}) int64, got "
-            f"{tuple(mask_idx.shape)} {mask_idx.dtype}"
-        )
-    if valid is not None:
-        assert valid.shape == (B_, M_) and valid.dtype == torch.bool, (
-            f"valid must be (B, M)=({B_}, {M_}) bool, got "
-            f"{tuple(valid.shape)} {valid.dtype}"
-        )
+    B_, P_, S_ = head_raw.shape[:3]
+    assert anchor_bg_mgdl.shape == (B_,), (
+        f"anchor_bg_mgdl must be (B,)=({B_},), got {tuple(anchor_bg_mgdl.shape)}"
+    )
 
     # Clamp first: a CGM-noisy reading can sit above the ceiling; silences kovatchev_f's warning.
     from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
-    anchor = kovatchev_f(anchor_bm.detach().clamp(BG_CLAMP_MIN, BG_CLAMP_MAX))  # (B,M)
-    anchor = anchor.unsqueeze(-1)                        # (B, M, 1)
-    delta_med = head_raw[..., 0]                         # (B, M, S)
-    if valid is not None:
-        # Padded slots are anchor-flat: no median gradient reaches their head_raw.
-        delta_med = delta_med * valid.to(delta_med.dtype).unsqueeze(-1)
-    m = anchor + delta_med                               # (B,M,S) median (risk)
+    anchor = kovatchev_f(anchor_bg_mgdl.detach().clamp(BG_CLAMP_MIN, BG_CLAMP_MAX))  # (B,)
+    anchor = anchor.reshape(B_, 1, 1)
+    delta_med = head_raw[..., 0]                         # (B, P, S)
+    m = anchor + delta_med                               # (B,P,S) median (risk)
 
-    spread = F.softplus(head_raw[..., 1:]) + BG_QUANTILE_SPREAD_MIN  # (B,M,S,2*N_SPREADS)
-    start, length = _span_layout(mask_idx, valid, B_, M_, head_raw.device)
-    idx = start.unsqueeze(-1).expand(B_, M_, spread.shape[-1])
-    span_sum = torch.zeros_like(spread[:, :, 0]).scatter_add(1, idx, spread.sum(dim=2))
-    span_mean = span_sum.gather(1, idx) / (length * S_).unsqueeze(-1).to(spread.dtype)
+    spread = F.softplus(head_raw[..., 1:]) + BG_QUANTILE_SPREAD_MIN  # (B,P,S,2*N_SPREADS)
+    span_mean = spread.mean(dim=(1, 2), keepdim=True)    # (B,1,1,2*N_SPREADS)
     beta = torch.as_tensor(tie_beta, dtype=spread.dtype, device=spread.device)
     # Detached: the median's shape is DILATE's/MSE's; pinball may not bend it through the band.
-    scale = 1.0 + beta * delta_med.detach().abs()        # (B,M,S)
-    growth = _spread_growth(start, length, S_, sides, spread.dtype)
-    spread = span_mean.unsqueeze(2) * (growth * scale).unsqueeze(-1)
+    scale = 1.0 + beta * delta_med.detach().abs()        # (B,P,S)
+    growth = _spread_growth(P_, S_, spread.dtype, spread.device)
+    spread = span_mean * (growth * scale).unsqueeze(-1)
     d_up = spread[..., :N_SPREADS]                       # τ>.5: .75/.9/.95
     d_dn = spread[..., N_SPREADS:]                       # τ<.5: .25/.1/.05
     c_up = c_dn = carry_spread
