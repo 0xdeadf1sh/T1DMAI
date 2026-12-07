@@ -50,14 +50,12 @@ Feast thine eyes on some of their forecasts (these have been trained on syntheti
 4. [Data](#4-data)
 5. [Method](#5-method)
 6. [Results](#6-results)
-7. [Mistral models](#7-mistral-models)
-8. [MiniRocket](#8-minirocket)
-9. [Limitations](#9-limitations)
-10. [Terms](#10-terms)
-11. [Full tables](#11-full-tables)
-12. [Reproduce](#12-reproduce)
-13. [Published scores](#13-published-scores)
-14. [References](#14-references)
+7. [Limitations](#7-limitations)
+8. [Terms](#8-terms)
+9. [Full tables](#9-full-tables)
+10. [Reproduce](#10-reproduce)
+11. [Published scores](#11-published-scores)
+12. [References](#12-references)
 
 ## 1. Background
 
@@ -67,7 +65,7 @@ to help me with my daily management. To this end I've made some auxiliary tools:
 - [T1DMSIM](https://github.com/0xdeadf1sh/T1DMSIM) creates synthetic CGM traces since UVA/Padova was too slow on my laptop.
 - [T1DMDROID](https://github.com/0xdeadf1sh/T1DMDROID) runs the models on my phone, also has some neat functionality like reading BG from multiple CGMs at once.
 
-For evaluation, I use the recommendations by Jacobs et al., IEEE Reviews in Biomedical Engineering, 2024 [[1]](#14-references). It's a nice paper that you should probably read.
+For evaluation, I use the recommendations by Jacobs et al., IEEE Reviews in Biomedical Engineering, 2024 [[1]](#12-references). It's a nice paper that you should probably read.
 
 ## 2. Main results
 
@@ -129,7 +127,7 @@ fine-tuned Timestral wins. More details below:
 | Timestral 5M, 28M, 123M and 209M | Foundation | Zero-shot and fine-tuned. Past insulin and carbs; on my data also the future ones [27]. |
 | T1DMAI D16 DILATE and D16 MSE | T1DMAI | 31k parameters. Glucose, carbs and insulin. |
 
-Numbers in brackets point to [References](#14-references). Everything except the baselines and
+Numbers in brackets point to [References](#12-references). Everything except the baselines and
 the foundation models was trained from scratch on each dataset's training split. T1DMAI comes in two versions: **sim only** is the checkpoint in `models/`, and
 **sim + LoRA** adds a frozen-base rank 1 adapter [23] (3771 parameters) trained on the real training
 split.
@@ -167,7 +165,7 @@ train the adapters while withholding those inputs.
   <img alt="Distribution of my CGM readings in the 35 test days" src="screenshots/personal-glucose.png">
 </picture>
 
-**MetaboNet** [[2]](#14-references). Official split, 279 test people from 9 studies. Blind, because most of them use
+**MetaboNet** [[2]](#12-references). Official split, 279 test people from 9 studies. Blind, because most of them use
 closed-loop pumps whose future insulin reacts to glucose the model hasn't seen.
 
 | Source | Subjects | Person-days | Forecasts | CGM coverage % | Mean mg/dL | CV % | < 54 % | < 70 % | 70-180 % | > 180 % | > 250 % |
@@ -376,111 +374,7 @@ closed-loop pumps whose future insulin reacts to glucose the model hasn't seen.
 | T1DMAI D16 DILATE | 31,253 | 5,679 | 168 h |
 | T1DMAI D16 MSE | 31,253 | 7,342 | 168 h |
 
-## 7. Mistral models
-
-Timestral [[27]](#14-references) on two 48 h spans of my test days, zero-shot and fine-tuned on my
-training split. Bands are the raw 50% and 90% quantiles of the model.
-
-### Timestral, zero-shot
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-days-timestral-5m-1-dark.png">
-  <img alt="Timestral 5M (zero-shot) forecasting my glucose, test days block 1" src="screenshots/personal-days-timestral-5m-1.png">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-days-timestral-5m-2-dark.png">
-  <img alt="Timestral 5M (zero-shot) forecasting my glucose, test days block 2" src="screenshots/personal-days-timestral-5m-2.png">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-days-timestral-28m-1-dark.png">
-  <img alt="Timestral 28M (zero-shot) forecasting my glucose, test days block 1" src="screenshots/personal-days-timestral-28m-1.png">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-days-timestral-28m-2-dark.png">
-  <img alt="Timestral 28M (zero-shot) forecasting my glucose, test days block 2" src="screenshots/personal-days-timestral-28m-2.png">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-days-timestral-123m-1-dark.png">
-  <img alt="Timestral 123M (zero-shot) forecasting my glucose, test days block 1" src="screenshots/personal-days-timestral-123m-1.png">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-days-timestral-123m-2-dark.png">
-  <img alt="Timestral 123M (zero-shot) forecasting my glucose, test days block 2" src="screenshots/personal-days-timestral-123m-2.png">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-days-timestral-209m-1-dark.png">
-  <img alt="Timestral 209M (zero-shot) forecasting my glucose, test days block 1" src="screenshots/personal-days-timestral-209m-1.png">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-days-timestral-209m-2-dark.png">
-  <img alt="Timestral 209M (zero-shot) forecasting my glucose, test days block 2" src="screenshots/personal-days-timestral-209m-2.png">
-</picture>
-
-### Timestral, fine-tuned
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-days-timestral-5m-ft-1-dark.png">
-  <img alt="Timestral 5M (fine-tuned) forecasting my glucose, test days block 1" src="screenshots/personal-days-timestral-5m-ft-1.png">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-days-timestral-5m-ft-2-dark.png">
-  <img alt="Timestral 5M (fine-tuned) forecasting my glucose, test days block 2" src="screenshots/personal-days-timestral-5m-ft-2.png">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-days-timestral-28m-ft-1-dark.png">
-  <img alt="Timestral 28M (fine-tuned) forecasting my glucose, test days block 1" src="screenshots/personal-days-timestral-28m-ft-1.png">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-days-timestral-28m-ft-2-dark.png">
-  <img alt="Timestral 28M (fine-tuned) forecasting my glucose, test days block 2" src="screenshots/personal-days-timestral-28m-ft-2.png">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-days-timestral-123m-ft-1-dark.png">
-  <img alt="Timestral 123M (fine-tuned) forecasting my glucose, test days block 1" src="screenshots/personal-days-timestral-123m-ft-1.png">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-days-timestral-123m-ft-2-dark.png">
-  <img alt="Timestral 123M (fine-tuned) forecasting my glucose, test days block 2" src="screenshots/personal-days-timestral-123m-ft-2.png">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-days-timestral-209m-ft-1-dark.png">
-  <img alt="Timestral 209M (fine-tuned) forecasting my glucose, test days block 1" src="screenshots/personal-days-timestral-209m-ft-1.png">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-days-timestral-209m-ft-2-dark.png">
-  <img alt="Timestral 209M (fine-tuned) forecasting my glucose, test days block 2" src="screenshots/personal-days-timestral-209m-ft-2.png">
-</picture>
-
-## 8. MiniRocket
-
-MiniRocket [[28]](#14-references) on the same two 48 h spans, trained on my training split. Bands
-are residual quantiles on the last 5 days of the training split.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-days-minirocket-1-dark.png">
-  <img alt="MiniRocket forecasting my glucose, test days block 1" src="screenshots/personal-days-minirocket-1.png">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-days-minirocket-2-dark.png">
-  <img alt="MiniRocket forecasting my glucose, test days block 2" src="screenshots/personal-days-minirocket-2.png">
-</picture>
-
-## 9. Limitations
+## 7. Limitations
 
 - My data is N=1 over 35 days.
 - The test sets differ a lot (in range 89% vs 75%, CV 28% vs 40%), so don't compare numbers
@@ -497,7 +391,7 @@ are residual quantiles on the last 5 days of the training split.
 - CPU timings are single runs on one laptop core and varied by up to 45% between runs.
 - LightGBM, LSTM (15 h), Chronos-2, TimesFM 2.5, Timestral and MiniRocket have no CPU timing yet.
 
-## 10. Terms
+## 8. Terms
 
 | Term | Meaning |
 | --- | --- |
@@ -508,7 +402,7 @@ are residual quantiles on the last 5 days of the training split.
 | After a meal | At least 5 g of carbs logged in the 2 hours before. |
 | Parameter count | Stored weights and constants in the exported model. |
 
-## 11. Full tables
+## 9. Full tables
 
 A * marks the lowest RMSE and the models not significantly worse than it.
 
@@ -768,7 +662,7 @@ A * marks the lowest RMSE and the models not significantly worse than it.
 
 Raw numbers are in [results/](results/).
 
-## 12. Reproduce
+## 10. Reproduce
 
 ```bash
 python -m zoo.run MODEL --cache CACHE --template template.parquet --truth truth.parquet [--causal]
@@ -781,11 +675,11 @@ python leaderboard.py MANIFEST.json --out results
 
 Chronos-2, TimesFM 2.5 and Timestral run under `.venv-zoo` (`requirements-zoo.txt`).
 
-## 13. Published scores
+## 11. Published scores
 
 RMSE (mg/dL) that each model's paper reports, beside the same model on my data and on
 MetaboNet. The papers use other people, splits, inputs and history lengths, so a gap between the
-two sides is not a like-for-like comparison. My data is non-blind, MetaboNet blind ([Terms](#10-terms)).
+two sides is not a like-for-like comparison. My data is non-blind, MetaboNet blind ([Terms](#8-terms)).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/published-rmse-dark.png">
@@ -815,7 +709,7 @@ RMSE in mg/dL at the single step 30 or 60 min ahead, as printed in each paper. T
 
 Chronos-Bolt (Zhang et al. 2026) and N-HiTS (Potosnak et al. 2025; Sergazinov et al. 2024) are published only as RMSE averaged over every step up to the horizon, which is not the same quantity, so they have no row.
 
-## 14. References
+## 12. References
 
 1. Jacobs PG, Herrero P, Facchinetti A, Vehi J, et al. Artificial Intelligence and Machine Learning for Improving Glycemic Control in Diabetes: Best Practices, Pitfalls, and Opportunities. IEEE Reviews in Biomedical Engineering 17:19-41, 2024. <https://doi.org/10.1109/RBME.2023.3331297>
 2. Wolff MK, Calhoun P, Aiello EM, Qin Y, Royston SF. MetaboNet: The Largest Publicly Available Consolidated Dataset for Type 1 Diabetes Management. arXiv:2601.11505, 2026. <https://arxiv.org/abs/2601.11505>
