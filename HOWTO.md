@@ -61,14 +61,6 @@ venv/bin/python resize_model.py --d-model 32 --heads 2 --layers 2 --report-only
 Without that flag the file is rewritten, which is the intended behaviour and
 also the way an unattended command has twice replaced a working configuration.
 
-A resize invalidates `scratch/bitident_ref_v25.pt`, which is frozen at one
-capacity. The gate reports the mismatch rather than passing; re-freeze once the
-capacity is settled:
-
-```bash
-venv/bin/python scratch/bitident.py freeze
-```
-
 ---
 
 ## 2. Context window
