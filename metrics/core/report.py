@@ -19,6 +19,7 @@ from config import (
     METRIC_BAND_TAU_LO, METRIC_BAND_TAU_HI,
     HYPO_ALARM_QUANTILE_TAU, HYPER_ALARM_QUANTILE_TAU,
 )
+from data import checkpoint_masked_channel_policy, masked_channel_policy
 from model import T1DMAI
 from normalization import load_normalization_stats
 from inference import predict, predict_rolling
@@ -47,6 +48,12 @@ def load_model(device, path: str = CKPT):
     The EMA shadow is merged over the live weights below.
     """
     ckpt = torch.load(path, map_location=device, weights_only=True)
+    # Every metrics driver announces the true future doses, which a blind model never saw.
+    policy = checkpoint_masked_channel_policy(ckpt)
+    if policy != masked_channel_policy(blind=False):
+        raise SystemExit(
+            f"{path}: masked_channel_policy is {policy!r}; the metrics drivers announce "
+            "horizon doses and would score this checkpoint out of distribution")
     m = T1DMAI().to(device)
     sd = ckpt['model_state_dict']
     ema = ckpt.get('model_ema_state_dict')
