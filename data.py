@@ -58,6 +58,36 @@ def checkpoint_masked_channel_policy(ckpt: dict[str, Any] | None) -> str:
     return stored_masked_channel_policy((ckpt or {}).get('training_config'))
 
 
+def require_curves_layout(what: str) -> None:
+    """Exit unless config bound the curves layout; the simulator bridge emits action curves only."""
+    if INPUT_LAYOUT != 'curves':
+        raise SystemExit(
+            f"{what} is curves-only (the simulator bridge builds action curves, not point "
+            f"doses) and config bound {INPUT_LAYOUT!r}; set T1DMAI_INPUT_LAYOUT=curves")
+
+
+def check_eval_checkpoint(ckpt: dict[str, Any], path: str, announces: bool = True) -> None:
+    """Exit unless ``ckpt`` was trained at the bound layout and context range.
+
+    ``announces``: the caller feeds true horizon doses, so a blind checkpoint is refused too.
+    """
+    layout = ckpt.get('input_layout', 'curves')
+    if layout != INPUT_LAYOUT:
+        raise SystemExit(
+            f"{path}: trained on the {layout!r} input layout and config bound "
+            f"{INPUT_LAYOUT!r}; set T1DMAI_INPUT_LAYOUT={layout}")
+    trained_max = (ckpt.get('training_config') or {}).get('max_context_patches')
+    if trained_max is not None and int(trained_max) != MAX_CONTEXT_PATCHES:
+        raise SystemExit(
+            f"{path}: trained at max_context_patches={trained_max} and config has "
+            f"{MAX_CONTEXT_PATCHES}; it would be scored at a context width it never saw")
+    policy = checkpoint_masked_channel_policy(ckpt)
+    if announces and policy != masked_channel_policy(blind=False):
+        raise SystemExit(
+            f"{path}: masked_channel_policy is {policy!r}; this driver announces horizon "
+            "doses and would score the checkpoint out of distribution")
+
+
 def zero_dose_fill(stats: dict[str, dict[str, float]]) -> dict[int, float]:
     """``{feat_idx: z}`` over ``MASKABLE_FEATS`` — per-feat ``normalize(0)``, z-space.
 
@@ -238,6 +268,9 @@ TAIL_DOSE_CHANNELS: tuple[str, ...] = (TAIL_DOSE_BOLUS_U, TAIL_DOSE_CARB_G)
 SIM_CHANNEL = {'bg_absolute': 'bg_observed', 'carb_intake': 'total_carb',
                'insulin_combined': 'total_insulin'}
 SIM_CHANNEL |= {c: c for c in INPUT_LAYOUTS['events'][1:]}
+# The carb dose first, then its descriptors; augmentation scales the first and shifts them all.
+CARB_EVENT_CHANNELS = tuple(c for c in INPUT_LAYOUTS['events'] if c.startswith('carb_'))
+assert CARB_EVENT_CHANNELS[:1] == ('carb_g',), CARB_EVENT_CHANNELS
 # What this layout reads from a cache; one built with --events serves both layouts.
 READ_CACHE_CHANNELS = CACHE_CHANNEL_NAMES + tuple(
     SIM_CHANNEL[n] for n in CHANNEL_NAMES if SIM_CHANNEL[n] not in CACHE_CHANNEL_NAMES)
@@ -305,17 +338,21 @@ def augment_trajectory(traj: dict[str, np.ndarray],
         g = float(np.exp(rng.normal(0.0, gain_sd))) if gain_sd else 1.0
         o = float(rng.normal(0.0, off_sd)) if off_sd else 0.0
         out['bg_observed'] = traj['bg_observed'] * g + o
-    carb = SIM_CHANNEL['carb_intake']
     if scale_sd or shift:
-        c = traj[carb].astype(np.float32)
-        if scale_sd:
-            c = c * float(np.exp(rng.normal(0.0, scale_sd)))
+        # Under events the dose moves with its descriptors; only the grams are scaled.
+        carbs = (CARB_EVENT_CHANNELS if INPUT_LAYOUT == 'events'
+                 else (SIM_CHANNEL['carb_intake'],))
+        s = float(np.exp(rng.normal(0.0, scale_sd))) if scale_sd else 1.0
         k = int(rng.integers(-shift, shift + 1)) if shift else 0
-        if k > 0:
-            c = np.concatenate([np.zeros(k, c.dtype), c[:-k]])
-        elif k < 0:
-            c = np.concatenate([c[-k:], np.zeros(-k, c.dtype)])
-        out[carb] = c
+        for i, name in enumerate(carbs):
+            c = traj[name].astype(np.float32)
+            if i == 0:
+                c = c * s
+            if k > 0:
+                c = np.concatenate([np.zeros(k, c.dtype), c[:-k]])
+            elif k < 0:
+                c = np.concatenate([c[-k:], np.zeros(-k, c.dtype)])
+            out[name] = c
     return out
 
 

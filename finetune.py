@@ -229,8 +229,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--blind",
         action=argparse.BooleanOptionalAction,
-        default=True,
-        help="a masked patch withholds its doses as well as bg; default: config.BLIND",
+        default=None,
+        help="the horizon withholds its doses as well as bg; default: config.BLIND",
     )
     p.add_argument("--log-interval", type=int, default=100)
     p.add_argument(
