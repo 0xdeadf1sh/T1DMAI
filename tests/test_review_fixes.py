@@ -126,6 +126,29 @@ def test_finetune_blind_flag_defaults_to_config():
     assert args.blind is None, f"--blind default is {args.blind!r}, not deferred to config"
 
 
+def test_checkpoint_loss_knobs_are_read_back(monkeypatch):
+    """validate and finetune score under the checkpoint's D slot; resume refuses another."""
+    import config
+    import finetune
+    import train
+    from model import T1DMAI
+
+    for k in ("MEDIAN_LOSS", "MSE_ALPHA", "CURVATURE_LAMBDA", "INPUT_LAYOUT"):
+        monkeypatch.setattr(config, k, getattr(config, k))
+    monkeypatch.setenv(config.INPUT_LAYOUT_ENV, config.INPUT_LAYOUT)
+    ckpt = {"model_state_dict": T1DMAI().state_dict(), "arch_version": config.ARCH_VERSION,
+            "input_layout": config.INPUT_LAYOUT,
+            "training_config": {"median_loss": "dts", "mse_alpha": 0.25,
+                                "curvature_lambda": 0.5}}
+    with pytest.raises(SystemExit, match="median_loss"):
+        train._check_resume_architecture(
+            {**ckpt, "training_config": {"median_loss": "dts"}}, "dts.pt")
+    finetune._apply_checkpoint_dims(ckpt)
+    got = (config.MEDIAN_LOSS, config.MSE_ALPHA, config.CURVATURE_LAMBDA)
+    print(f"\n[DUMP] loss knobs | config now {got}")
+    assert got == ("dts", 0.25, 0.5)
+
+
 class _Subjects:
     def __init__(self, subjects: list[dict]) -> None:
         self.subjects = subjects

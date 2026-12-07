@@ -48,6 +48,10 @@ def _apply_checkpoint_dims(ckpt: dict) -> None:
         "min_context_patches",
         "max_context_patches",
         "prediction_horizon_hours",
+        # risk_loss reads these off config per call; log_sigma_D was fitted to this D slot.
+        "median_loss",
+        "mse_alpha",
+        "curvature_lambda",
     ):
         if tc.get(k) is not None:
             setattr(config, k.upper(), tc[k])
@@ -315,6 +319,7 @@ def main() -> None:
         EMA_DECAY,
         GRADIENT_CLIP_NORM,
         LOSS_SCHEMA,
+        MEDIAN_LOSS,
         METRIC_BAND_TAU_HI,
         METRIC_BAND_TAU_LO,
         MSE_ALPHA,
@@ -745,6 +750,7 @@ def main() -> None:
                     finetune=vars(args) | {"init_from": init_from},
                     masked_channel_policy=masked_channel_policy(blind=args.blind),
                     mse_alpha=MSE_ALPHA,
+                    median_loss=MEDIAN_LOSS,
                     curvature_lambda=CURVATURE_LAMBDA,
                 ),
                 "finetune_step": step,

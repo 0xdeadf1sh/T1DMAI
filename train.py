@@ -2792,6 +2792,9 @@ def _check_resume_architecture(ckpt: dict, path: str, blind: bool = BLIND) -> No
     if tc.get('mse_alpha') is not None and float(tc['mse_alpha']) != float(_cfg.MSE_ALPHA):
         sys.exit(f"--checkpoint {path}: mse_alpha {tc['mse_alpha']} != config.py "
                  f"{_cfg.MSE_ALPHA}")
+    if tc.get('median_loss') is not None and tc['median_loss'] != _cfg.MEDIAN_LOSS:
+        sys.exit(f"--checkpoint {path}: median_loss {tc['median_loss']!r} != this run's "
+                 f"{_cfg.MEDIAN_LOSS!r} (config.MEDIAN_LOSS / --median-loss)")
     # L_C rides outside the fusion, so a changed lambda moves loss_total without moving log_sigma.
     if (tc.get('curvature_lambda') is not None
             and float(tc['curvature_lambda']) != float(_cfg.CURVATURE_LAMBDA)):
