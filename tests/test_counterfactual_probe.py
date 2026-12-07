@@ -81,8 +81,8 @@ def test_counterfactual_probe_smoke():
     print(f"[DUMP] cf_probe | all {len(expected_keys)} cf_* keys present and finite/None ✓")
 
 
-def test_cf_reference_response_is_the_sim_open_loop():
-    """A rung's reference is BG_SCALE_FACTOR × the curve's mass inside the horizon."""
+def test_cf_ladder_rungs_carry_their_own_pk():
+    """Each rung is its own dose-scaled curve; a gain divides by its mass inside the horizon."""
     from sim_dose_reference import _cf_bolus_curve, _CF_LADDER
     from config import CF_INSULIN_BOLUS_U, PREDICTION_PATCHES, PATCH_SIZE
     from T1DMSIM.simulator import bolus_pk_for_dose

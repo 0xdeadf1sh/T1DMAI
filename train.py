@@ -65,7 +65,7 @@ from utils import (
 )
 
 from T1DMSIM.simulator import (
-    BG_CLAMP_MIN, BG_CLAMP_MAX, BG_SCALE_FACTOR, DT_MINUTES,
+    BG_CLAMP_MIN, BG_CLAMP_MAX, DT_MINUTES,
 )
 
 import sim_dose_reference
@@ -1177,9 +1177,10 @@ def _render_validation_table(
         _pct_row(f'insulin sign (+{CF_INSULIN_BOLUS_U:g} U; ref 100%)', 'cf_insulin_sign')
         _pct_row('carb monotonic (0/½/1/2×; ref 100%)', 'cf_carb_monotonic')
         _pct_row('insulin monotonic (0/½/1/2×; ref 100%)', 'cf_insulin_monotonic')
-        _ratio_row(_sim_ref_label('carb gain', 'cf_carb_gain', unit='×'), 'cf_carb_gain')
-        _ratio_row(_sim_ref_label('insulin gain', 'cf_insulin_gain', unit='×'),
-                   'cf_insulin_gain')
+        for _g_label, _g_key in (('carb gain, mg/dL per g', 'cf_carb_gain'),
+                                 ('insulin gain, mg/dL per U·ICR', 'cf_insulin_gain')):
+            info_row(_sim_ref_label(_g_label, _g_key), val_metrics.get(_g_key),
+                     fmt='{:.2f}', prev_key=_g_key, direction='none')
         _ratio_row(_sim_ref_label('carb linearity 2×/1×', 'cf_carb_linearity', unit='×'),
                    'cf_carb_linearity')
         _ratio_row(_sim_ref_label('insulin linearity 2×/1×', 'cf_insulin_linearity', unit='×'),
@@ -1676,7 +1677,7 @@ def _run_counterfactual_probe(
     """Counterfactual dose-response probe over up to VALIDATION_PROBE_N_PATIENTS samples.
     Arms on one context: baseline, carb and insulin at _CF_LADDER multiples of the CF_*
     dose (each rung its own curve, SPEC/invariants.md §5), the carb dose with its ICR-matched
-    bolus. Terminal Δ; gains divide by the open loop. No rescue: see _run_paired_rescue_probe.
+    bolus. Terminal Δ; gains are mg/dL per logged gram. No rescue: see _run_paired_rescue_probe.
     """
     from inference import predict
 
@@ -1691,11 +1692,10 @@ def _run_counterfactual_probe(
     carb_curves = [_cf_bolus_curve('carb', f * carb_B, _ps) for f in _CF_LADDER]
     ins_curves = [_cf_bolus_curve('insulin', f * ins_B, _ps) for f in _CF_LADDER]
 
-    # Open-loop sim response: BG_SCALE_FACTOR mg/dL per g; Sg pull-back sits on top, so gain < 1.
-    carb_ref = [BG_SCALE_FACTOR * np.cumsum(c) for c in carb_curves]         # (P*S,) mg/dL
-    ins_ref_per_icr = [BG_SCALE_FACTOR * np.cumsum(c) for c in ins_curves]  # × ICR → mg/dL
-    ins_linearity_ref = float(ins_ref_per_icr[-1][term] / ins_ref_per_icr[_CF_REF_RUNG][term])
-    carb_onset_ref = _cf_onset_step(carb_ref[_CF_REF_RUNG])
+    # Gains are mg/dL per gram of logged curve inside the horizon, as sim_dose_reference's.
+    carb_mass = float(carb_curves[_CF_REF_RUNG].sum(dtype=np.float64))
+    ins_mass = float(ins_curves[_CF_REF_RUNG].sum(dtype=np.float64))
+    ins_linearity_ref = float(ins_curves[-1].sum(dtype=np.float64) / ins_mass)
 
     def _renorm(raw: np.ndarray, m: float, s: float) -> torch.Tensor:
         """Raw per-step (P*S,) → normalized (P, S) torch tensor via log1p z."""
@@ -1782,7 +1782,7 @@ def _run_counterfactual_probe(
             mono_hits['carb'] += int(all(np.diff(carb_terms) >= -1e-6))
             mono_hits['insulin'] += int(all(np.diff(ins_terms) <= 1e-6))
 
-            gains['carb'].append(float(carb_1[term] / carb_ref[_CF_REF_RUNG][term]))
+            gains['carb'].append(float(carb_1[term] / carb_mass))
 
             if abs(carb_1[term]) >= _CF_LINEARITY_FLOOR_MGDL:
                 linearity['carb'].append(float(carb_d[-1][term] / carb_1[term]))
@@ -1795,16 +1795,14 @@ def _run_counterfactual_probe(
             ins_onset = _cf_onset_step(-ins_1)
             onset_hits['carb'] += int(carb_onset is not None)
             onset_hits['insulin'] += int(ins_onset is not None)
-            if carb_onset is not None and carb_onset_ref is not None:
-                onset_lag['carb'].append(float((carb_onset - carb_onset_ref) * DT_MINUTES))
+            if carb_onset is not None:
+                onset_lag['carb'].append(float((carb_onset + 1) * DT_MINUTES))
+            if ins_onset is not None:
+                onset_lag['insulin'].append(float((ins_onset + 1) * DT_MINUTES))
 
             # A real backup carries icr 0 (unknown): every ICR-scaled reading stays absent.
             if icr > 0.0:
-                gains['insulin'].append(
-                    float(-ins_1[term] / (icr * ins_ref_per_icr[_CF_REF_RUNG][term])))
-                ins_onset_ref = _cf_onset_step(icr * ins_ref_per_icr[_CF_REF_RUNG])
-                if ins_onset is not None and ins_onset_ref is not None:
-                    onset_lag['insulin'].append(float((ins_onset - ins_onset_ref) * DT_MINUTES))
+                gains['insulin'].append(float(-ins_1[term] / (icr * ins_mass)))
 
                 # The carb dose with the bolus this ICR prescribes, under that dose's own PK.
                 matched_curve = _cf_bolus_curve('insulin', carb_B / icr, _ps)
@@ -1813,8 +1811,7 @@ def _run_counterfactual_probe(
                     _renorm(ins_raw + matched_curve, ins_m, ins_s)) - baseline
                 if carb_1[term] >= _CF_LINEARITY_FLOOR_MGDL:
                     coverage.append(float(1.0 - meal_d[term] / carb_1[term]))
-                    coverage_ref.append(float(BG_SCALE_FACTOR * matched_curve.sum() * icr
-                                              / carb_ref[_CF_REF_RUNG][term]))
+                    coverage_ref.append(float(matched_curve.sum() * icr / carb_mass))
 
             n_probed += 1
 

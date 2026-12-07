@@ -863,8 +863,9 @@ Diagnostic only.
 Each dose-response row carries the simulator's own answer beside the model's.
 `sim_dose_reference.py` injects the same two doses into a deep copy of the
 simulator at 240 cache-row boundaries, behaviour off, against an undosed twin
-carrying identical noise; it divides the difference at 120 minutes by the same
-open-loop formula the probe uses and writes the median with its 10th and 90th
+carrying identical noise; it divides the difference at 120 minutes by the dose's
+logged curve mass inside the horizon, as the probe does (mg/dL per gram; insulin
+per unit times ICR), and writes the median with its 10th and 90th
 percentiles to `sim_dose_reference.json`, stamped with the T1DMSIM commit it was
 measured on. The table reads every `ref` from that file and prints `ref unknown`
 where the file is absent. The same script measures the noise-free expected tail's

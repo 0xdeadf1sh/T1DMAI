@@ -19,7 +19,7 @@ from config import (
     CF_CARB_BOLUS_G, CF_INSULIN_BOLUS_U, PATCH_SIZE, PREDICTION_PATCHES,
 )
 from T1DMSIM.simulator import (
-    BG_SCALE_FACTOR, DT_MINUTES, bolus_pk_for_dose, gamma_curve,
+    DT_MINUTES, bolus_pk_for_dose, gamma_curve,
 )
 from T1DMSIM.cache_simulator import (
     DEFAULT_CONTEXT_STEPS, DEFAULT_WARMUP_HOURS, DEFAULT_WARMUP_OFFSET_STEPS,
@@ -27,7 +27,7 @@ from T1DMSIM.cache_simulator import (
 )
 
 REFERENCE_FILE = 'sim_dose_reference.json'
-SCHEMA = 'sim-dose-reference-v1'
+SCHEMA = 'sim-dose-reference-v2'
 
 # Dose ladder, in multiples of the CF_* dose; every rung carries its own dose-scaled curve.
 _CF_LADDER = (0.5, 1.0, 2.0)
@@ -76,6 +76,11 @@ def _cf_onset_step(signed: np.ndarray) -> "int | None":
     """First step where the intended-direction response reaches _CF_ONSET_MGDL, else None."""
     hit = np.nonzero(signed >= _CF_ONSET_MGDL)[0]
     return int(hit[0]) if hit.size else None
+
+
+def _cf_mass(channel: str, total: float, n_steps: int) -> float:
+    """Grams (carb) or units (insulin) of the dose's logged curve inside ``n_steps``."""
+    return float(_cf_bolus_curve(channel, total, n_steps).sum(dtype=np.float64))
 
 
 def _cf_median(v: "list[float]") -> "float | None":
@@ -160,11 +165,8 @@ def measure_row(seed: int, cfg: RowConfig) -> "dict[str, Any]":
     term = n - 1
     far0 = (PREDICTION_PATCHES - 1) * PATCH_SIZE - 1
 
-    carb_ref = [BG_SCALE_FACTOR * np.cumsum(_cf_bolus_curve('carb', f * CF_CARB_BOLUS_G, n))
-                for f in _CF_LADDER]
-    ins_ref_per_icr = [
-        BG_SCALE_FACTOR * np.cumsum(_cf_bolus_curve('insulin', f * CF_INSULIN_BOLUS_U, n))
-        for f in _CF_LADDER]
+    carb_mass = _cf_mass('carb', CF_CARB_BOLUS_G, n)
+    ins_mass = _cf_mass('insulin', CF_INSULIN_BOLUS_U, n)
 
     def _carbs(grams: float) -> Any:
         return lambda c: c.inject_carbs(grams, _CF_CARB_GI, grams, _CF_CARB_GI)
@@ -179,7 +181,7 @@ def measure_row(seed: int, cfg: RowConfig) -> "dict[str, Any]":
     ins_1 = ins_d[_CF_REF_RUNG]
 
     out: "dict[str, Any]" = {k: None for k in REFERENCE_KEYS}
-    out['cf_carb_gain'] = float(carb_1[term] / carb_ref[_CF_REF_RUNG][term])
+    out['cf_carb_gain'] = float(carb_1[term] / carb_mass)
     out['cf_insulin_preaction_dbg'] = float(ins_1[:_CF_PRE_ACTION_STEPS].mean())
     if abs(carb_1[term]) >= _CF_LINEARITY_FLOOR_MGDL:
         out['cf_carb_linearity'] = float(carb_d[-1][term] / carb_1[term])
@@ -187,18 +189,14 @@ def measure_row(seed: int, cfg: RowConfig) -> "dict[str, Any]":
         out['cf_insulin_linearity'] = float(ins_d[-1][term] / ins_1[term])
 
     carb_onset = _cf_onset_step(carb_1)
-    carb_onset_ref = _cf_onset_step(carb_ref[_CF_REF_RUNG])
-    if carb_onset is not None and carb_onset_ref is not None:
-        out['cf_carb_onset_lag_min'] = float((carb_onset - carb_onset_ref) * DT_MINUTES)
+    if carb_onset is not None:
+        out['cf_carb_onset_lag_min'] = float((carb_onset + 1) * DT_MINUTES)
+    ins_onset = _cf_onset_step(-ins_1)
+    if ins_onset is not None:
+        out['cf_insulin_onset_lag_min'] = float((ins_onset + 1) * DT_MINUTES)
 
     if icr > 0.0:
-        out['cf_insulin_gain'] = float(
-            -ins_1[term] / (icr * ins_ref_per_icr[_CF_REF_RUNG][term]))
-        ins_onset = _cf_onset_step(-ins_1)
-        ins_onset_ref = _cf_onset_step(icr * ins_ref_per_icr[_CF_REF_RUNG])
-        if ins_onset is not None and ins_onset_ref is not None:
-            out['cf_insulin_onset_lag_min'] = float(
-                (ins_onset - ins_onset_ref) * DT_MINUTES)
+        out['cf_insulin_gain'] = float(-ins_1[term] / (icr * ins_mass))
         matched_u = CF_CARB_BOLUS_G / icr
 
         def _meal(c: Any) -> None:
