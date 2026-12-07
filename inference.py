@@ -37,6 +37,25 @@ def _conformal_to_np(delta: Any) -> np.ndarray:
     return np.asarray(delta)
 
 
+def _apply_conformal(bands: torch.Tensor, delta: Any) -> torch.Tensor:
+    """Recalibrate one window's ``bands`` (P, S, K) mg/dL; the median is held fixed.
+
+    ``delta`` is marginal (P*S, K), or Mondrian (N_REGION_BINS, P*S, K) as calibrate_conformal
+    stores it, the bin then read off where this forecast is heading.
+    """
+    from conformal import apply_quantile_conformal
+    d = _conformal_to_np(delta)
+    flat = bands.reshape(-1, N_QUANTILES).detach().cpu().numpy()
+    if d.ndim == 3:
+        import mondrian
+        fan = flat[None]
+        region = mondrian.region_bin(mondrian.forecast_destination(fan, _MEDIAN_IDX))
+        flat = mondrian.apply_mondrian(fan, d, region, _MEDIAN_IDX)[0]
+    else:
+        flat = apply_quantile_conformal(flat, d, _MEDIAN_IDX)
+    return torch.from_numpy(flat.astype(np.float32)).to(bands.device).reshape(bands.shape)
+
+
 def _assert_mask_announced(patches: torch.Tensor) -> torch.Tensor:
     """Check the bg_masked feat of ``patches`` (B, T, PATCH_DIM); return ``masked`` (B, T) bool.
     Run before EVERY forward: the bit must be 0.0/1.0 and uniform across PATCH_SIZE columns, the
@@ -221,10 +240,7 @@ def predict(
         bands = kovatchev_f_inv(q_tau)                             # (P, S, N_QUANTILES) mg/dL
         if conformal_delta is not None:
             # Recalibrate band edges (median untouched); delta fit on held-out data, None = raw.
-            from conformal import apply_quantile_conformal
-            bflat = bands.reshape(-1, N_QUANTILES).detach().cpu().numpy()
-            bflat = apply_quantile_conformal(bflat, _conformal_to_np(conformal_delta), _MEDIAN_IDX)
-            bands = torch.from_numpy(bflat.astype(np.float32)).to(bands.device).reshape(bands.shape)
+            bands = _apply_conformal(bands, conformal_delta)
         result['bands'] = bands
         result['last_bg'] = torch.tensor(float(last_bg), dtype=torch.float32)
 
@@ -414,10 +430,7 @@ def predict_rolling(
         bands = kovatchev_f_inv(q_tau)     # (PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES) mg/dL
         if conformal_delta is not None:
             # Recalibrate this roll's bands atop the carry widening; None = raw, bit-identical.
-            from conformal import apply_quantile_conformal
-            _bf = bands.reshape(-1, N_QUANTILES).detach().cpu().numpy()
-            _bf = apply_quantile_conformal(_bf, _conformal_to_np(conformal_delta), _MEDIAN_IDX)
-            bands = torch.from_numpy(_bf.astype(np.float32)).to(bands.device).reshape(bands.shape)
+            bands = _apply_conformal(bands, conformal_delta)
 
         # Accumulate native spread in quadrature: carry grows like √n over n (SPEC/inference.md §9).
         carry_spread = native if carry_spread is None else torch.hypot(carry_spread, native)

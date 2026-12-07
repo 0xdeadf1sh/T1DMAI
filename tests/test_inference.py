@@ -209,6 +209,37 @@ def test_bands_bracket_median():
           f"{(hi[0, 0] - lo[0, 0]).item():.2f} mg/dL; median == band[...,3] ✓")
 
 
+def test_predict_applies_the_stored_mondrian_delta():
+    """calibrate_conformal stores (N_REGION_BINS, P*S, K); predict picks the window's bin."""
+    import mondrian
+    from inference import predict
+    from model import T1DMAI
+    from config import PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES, QUANTILE_LEVELS
+
+    torch.manual_seed(5)
+    model = T1DMAI().eval()
+    stats = _get_stats()
+    context = _make_context()
+    H, med = PREDICTION_PATCHES * PATCH_SIZE, QUANTILE_LEVELS.index(0.5)
+
+    raw = predict(model, context, normalization_stats=stats)['bands']
+    fan = raw.reshape(1, H, N_QUANTILES).numpy()
+    region = int(mondrian.region_bin(mondrian.forecast_destination(fan, med))[0])
+
+    delta = np.zeros((mondrian.N_REGION_BINS, H, N_QUANTILES), dtype=np.float32)
+    delta[region, :, -1] = 7.0          # this window's bin widens the top edge
+    delta[1 - region, :, 0] = -50.0     # the other bin's correction must not be applied
+    out = predict(model, context, normalization_stats=stats, conformal_delta=delta)['bands']
+    marg = predict(model, context, normalization_stats=stats,
+                   conformal_delta=delta[region])['bands']
+    print(f"\n[DUMP] mondrian delta | region {region}, top edge moved "
+          f"{float((out[..., -1] - raw[..., -1]).mean()):.2f} mg/dL")
+    assert torch.allclose(out, marg), "the 3-D delta did not select this window's bin"
+    assert torch.allclose(out[..., med], raw[..., med]), "the median moved"
+    assert torch.allclose(out[..., 0], raw[..., 0]), "the other bin's delta leaked in"
+    assert float((out[..., -1] - raw[..., -1]).max()) > 0.0
+
+
 def test_predict_return_time_contract():
     """``time_pred`` is raw logits, or ``None`` when the probe is off; the default call
     omits the key entirely and leaves ``q_tau`` / ``median`` bit-identical."""
