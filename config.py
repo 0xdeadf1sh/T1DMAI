@@ -1,6 +1,12 @@
 """All tunable constants. CLI flags override these; train.py prints the resolved set."""
 
 import os as _os
+import sys as _sys
+
+# T1DMSIM's modules import each other by bare name (simulator -> padova).
+_T1DMSIM_DIR = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'T1DMSIM')
+if _T1DMSIM_DIR not in _sys.path:
+    _sys.path.insert(0, _T1DMSIM_DIR)
 
 # Owned by T1DMSIM (SIMULATOR_WARMUP_HOURS: hours to basal steady state); needs the symlink.
 from T1DMSIM.simulator import (
