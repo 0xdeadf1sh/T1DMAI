@@ -138,14 +138,13 @@ def _plan(
         idx, origin = idx[keep], origin[keep]
         if not len(idx):
             continue
-        bg = _interp_short_gaps(
-            np.asarray(cache.channels(rec, 0, n)["bg"], dtype=np.float32),
-            args.max_interp_steps,
-        )
+        raw = np.asarray(cache.channels(rec, 0, n)["bg"], dtype=np.float32)
+        bg = _interp_short_gaps(raw, args.max_interp_steps)
         c = np.concatenate([[0], np.cumsum(np.isfinite(bg).astype(np.int64))])
         # fin[p]: steps p..p+patch_size-1 all measured, i.e. one whole readable patch.
         fin = (c[patch_size:] - c[:-patch_size]) == patch_size
-        anchored = fin[origin - patch_size]
+        # A gap at the row's own reading would be filled from the zone, which is the answer.
+        anchored = fin[origin - patch_size] & np.isfinite(raw[origin - 1])
         idx, origin = idx[anchored], origin[anchored]
         if not len(idx):
             continue
@@ -223,9 +222,10 @@ class _ExportDataset(torch.utils.data.Dataset):
         seq_len = n_ctx + pp
         ch = _slice_padded(self.cache, rec, origin - n_ctx * ps, origin + pp * ps)
 
-        bg = _interp_short_gaps(ch["bg"].astype(np.float32), self.max_interp_steps)
-        # The zone's own bg is the answer; it must not reach the input by any route.
+        # The zone's own bg is the answer; withheld BEFORE the fill so no gap is bridged from it.
+        bg = ch["bg"].astype(np.float32)
         bg[n_ctx * ps :] = np.nan
+        bg = _interp_short_gaps(bg, self.max_interp_steps)
         if self.future_doses == DOSES_ZERO:
             ch = {c: v.copy() for c, v in ch.items()}
             for c, a in ch.items():
