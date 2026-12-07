@@ -18,6 +18,10 @@ statsmodels==0.15.0
 # --- Plotting & report figures ---
 matplotlib>=3.7
 
+# --- Live training dashboard (tools/train_monitor.py) ---
+plotext>=5.2,<6
+rich>=13
+
 # --- GUI (gui.py, gui_renderer.py, gui_controls.py) ---
 pygame>=2.5
 
