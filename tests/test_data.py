@@ -1,7 +1,7 @@
 """normalization.py and data.py — shapes, normalization, collation.
 Four input features ``[bg, carb, insulin, bg_masked]`` over THREE normalized channels:
 ``bg_absolute`` in Kovatchev risk space, the other two log1p; feat 3 is a per-patch bit,
-no statistics. Targets are raw mg/dL BG of ``MAX_MASKED_PATCHES`` slots."""
+no statistics. Targets are raw mg/dL BG of the ``PREDICTION_PATCHES`` horizon patches."""
 
 import math
 import numpy as np
