@@ -131,7 +131,7 @@ WEIGHT_DECAY_SCHEDULE_CORRECTION = True
 GRADIENT_CLIP_NORM = 1.0
 
 # Kendall-Gal fuses L_Q with (1-MSE_ALPHA)*L_D + MSE_ALPHA*L_M; log-sigmas EMA-excluded.
-DILATE_ALPHA = 0.5  # alpha*shape + (1-alpha)*TDI
+DILATE_ALPHA = 0.15  # alpha*shape + (1-alpha)*TDI
 # softmin softness, not an overflow guard: overflow-free down to gamma=1e-3, 1-homogeneous.
 
 # cost peak (f(BG_CLAMP_MAX)-f(BG_CLAMP_MIN))^2 = 99.6416 forces no particular gamma.
