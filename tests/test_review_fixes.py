@@ -126,6 +126,49 @@ def test_finetune_blind_flag_defaults_to_config():
     assert args.blind is None, f"--blind default is {args.blind!r}, not deferred to config"
 
 
+class _Subjects:
+    def __init__(self, subjects: list[dict]) -> None:
+        self.subjects = subjects
+
+    def train_len(self, rec: dict) -> int:
+        ts = int(rec["test_start"])
+        return int(rec["n"]) if ts < 0 else min(int(rec["n"]), ts)
+
+
+def test_val_days_cut_is_absolute_across_a_phone_archive_sensor_subjects():
+    """No sibling record of one archive may train on a step another holds out."""
+    import copy
+    import finetune
+    from finetune_data import STEP_S
+
+    day = 288
+    recs = [
+        {"pool": "phone", "source": "a", "sid": "p", "t0": 0, "n": 60 * day, "test_start": -1},
+        {"pool": "phone", "source": "a", "sid": "p-s1", "t0": 0, "n": 30 * day,
+         "test_start": -1},
+        {"pool": "phone", "source": "a", "sid": "p-s2", "t0": 50 * day * STEP_S,
+         "n": 10 * day, "test_start": -1},
+        {"pool": "metabonet", "source": "m", "sid": "x", "t0": 0, "n": 60 * day,
+         "test_start": -1},
+    ]
+    train, ev = _Subjects(copy.deepcopy(recs)), _Subjects(copy.deepcopy(recs))
+    finetune._hold_out_validation(train, ev, 7 * day)
+
+    val = [(r["pool"], r["source"], r["t0"] + r["val_lo"] * STEP_S,
+            r["t0"] + r["val_hi"] * STEP_S) for r in ev.subjects]
+    assert len(val) == 2, "a sensor subject ending before the cut gives up no validation span"
+    for r in train.subjects:
+        lo, hi = r["t0"], r["t0"] + train.train_len(r) * STEP_S
+        for pool, source, a, b in val:
+            if (pool, source) == (r["pool"], r["source"]):
+                overlap = min(hi, b) - max(lo, a)
+                assert overlap <= 0, f"{r['sid']} trains on {overlap / STEP_S / day:.2f} d of val"
+    by_sid = {r["sid"]: train.train_len(r) for r in train.subjects}
+    print(f"\n[DUMP] val-days cut | trainable days "
+          f"{ {k: round(v / day, 1) for k, v in by_sid.items()} }")
+    assert by_sid == {"p": 53 * day, "p-s1": 30 * day, "p-s2": 3 * day, "x": 53 * day}
+
+
 def test_carb_augmentation_moves_a_point_dose_with_its_descriptors(monkeypatch):
     """Under events the grams are scaled and every carb channel shifts by the same lag."""
     import config

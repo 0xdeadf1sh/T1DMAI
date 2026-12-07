@@ -110,6 +110,40 @@ def _drop_bound_modules() -> None:
         sys.modules.pop(m, None)
 
 
+def _wall_clock_group(rec: dict) -> tuple:
+    """Records that hold the same person's same wall-clock span: a phone archive's subjects."""
+    if rec["pool"] == "phone":
+        return (rec["pool"], rec["source"])
+    return (rec["pool"], rec["source"], rec["sid"])
+
+
+def _hold_out_validation(cache: object, eval_cache: object, hold: int) -> None:
+    """Give each long-enough record's last ``hold`` train steps to validation, in place.
+
+    A phone archive is stored once per sensor over one span, so the cut is made in absolute
+    time per group, at its latest hold-out: no record trains at or after it, none validates before.
+    """
+    from finetune_data import STEP_S
+
+    cut: dict[tuple, int] = {}
+    # Only subjects with at least two held-out spans of training left give one up.
+    long = [r for r in eval_cache.subjects if eval_cache.train_len(r) >= 3 * hold]
+    for rec in long:
+        g = _wall_clock_group(rec)
+        t = int(rec["t0"]) + (eval_cache.train_len(rec) - hold) * STEP_S
+        cut[g] = max(cut.get(g, t), t)
+    for rec in long:
+        lo = -((int(rec["t0"]) - cut[_wall_clock_group(rec)]) // STEP_S)
+        if lo < eval_cache.train_len(rec):
+            rec["val_lo"], rec["val_hi"] = max(lo, 0), eval_cache.train_len(rec)
+    eval_cache.subjects = [r for r in eval_cache.subjects if "val_hi" in r]
+    for rec in cache.subjects:
+        t = cut.get(_wall_clock_group(rec))
+        if t is not None:
+            keep = max((t - int(rec["t0"])) // STEP_S, 0)
+            rec["test_start"] = min(cache.train_len(rec), keep)
+
+
 def _cache_sources(cache: str) -> list[str]:
     """Sub-dataset names in a built cache; empty if it is missing or unreadable."""
     try:
@@ -417,17 +451,7 @@ def main() -> None:
     if args.val_days:
         from T1DMSIM.simulator import DT_MINUTES
 
-        hold = args.val_days * 24 * 60 // DT_MINUTES
-        # Only subjects with at least two held-out spans of training left give one up.
-        for rec in cache.subjects:
-            tl = cache.train_len(rec)
-            if tl >= 3 * hold:
-                rec["test_start"] = tl - hold
-        for rec in eval_cache.subjects:
-            tl = eval_cache.train_len(rec)
-            if tl >= 3 * hold:
-                rec["val_lo"], rec["val_hi"] = tl - hold, tl
-        eval_cache.subjects = [r for r in eval_cache.subjects if "val_hi" in r]
+        _hold_out_validation(cache, eval_cache, args.val_days * 24 * 60 // DT_MINUTES)
         assert eval_cache.subjects, f"--val-days {args.val_days}: no subject is long enough"
     train_ds = FinetuneTrainDataset(
         cache,

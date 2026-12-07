@@ -789,6 +789,9 @@ class FinetuneTrainDataset(torch.utils.data.Dataset):
         # The horizon is the target and the patch before it the anchor: both fully measured.
         if not visible[n_ctx - 1:].all():
             return None
+        # A gap at the anchor step would have been filled from the horizon, which is the target.
+        if not np.isfinite(ch['bg'][n_ctx * PATCH_SIZE - 1]):
+            return None
 
         if raw:
             return {**ch, 'bg': bg, 'start': start, 'seq_len': seq_len}
