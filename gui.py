@@ -24,6 +24,11 @@ import torch
 from config import BG_HYPO_THRESHOLD, BG_HYPER_THRESHOLD, PATCH_SIZE
 
 from gui_renderer import ui_px  # used by the constants below
+import config as _config
+if _config.INPUT_LAYOUT != 'curves':
+    raise SystemExit(
+        f"gui.py paints action curves and config bound the {_config.INPUT_LAYOUT!r} layout; "
+        f"run it with {_config.INPUT_LAYOUT_ENV}=curves on a curves checkpoint")
 from normalization import CHANNEL_NAMES as _CHANNEL_NAMES  # the strips' row order
 
 WINDOW_WIDTH = ui_px(1600)
@@ -290,17 +295,17 @@ def _advance_sim_hours(
     state,
     hours: float,
     norm_stats: dict,
-) -> int:
+) -> tuple[int, int]:
     """Step ``state.sim`` by ``hours`` and append the new truth to the state buffers.
 
-    Returns the NET patch shift, appended minus dropped off the left; 0 once the window is
-    sliding at ``MAX_CONTEXT_PATCHES`` rather than growing.
+    Returns ``(appended, net)`` patches; ``net`` is appended minus dropped off the left, 0 once
+    the window is sliding at ``MAX_CONTEXT_PATCHES`` rather than growing.
     """
     from config import PATCH_SIZE, N_INPUT_FEATURES
 
     sim = state.sim
     if sim is None or hours <= 0.0:
-        return 0
+        return 0, 0
 
     raw_new = sim.generate_hours(hours)
     features_new, bg_raw_new, context_raw_new = _features_from_raw(
@@ -310,7 +315,7 @@ def _advance_sim_hours(
     n_new_steps = features_new.shape[0]
     n_new_patches = n_new_steps // PATCH_SIZE
     if n_new_patches <= 0:
-        return 0
+        return 0, 0
 
     new_patches = torch.from_numpy(features_new).reshape(
         n_new_patches, PATCH_SIZE, N_INPUT_FEATURES,
@@ -337,7 +342,7 @@ def _advance_sim_hours(
         state.context_raw = state.context_raw[n_drop * PATCH_SIZE:]
         state.sim_start_hour = (
             float(getattr(state, 'sim_start_hour', 0.0)) + n_drop * 0.5) % 24.0
-    return n_new_patches - n_drop
+    return n_new_patches, n_new_patches - n_drop
 
 
 def _hour_at_pred_start(state) -> float:
@@ -1383,14 +1388,14 @@ class T1DMAIGui:
         if self.state.norm_stats is None:
             return
         try:
-            n_added = _advance_sim_hours(
+            n_new, n_added = _advance_sim_hours(
                 self.state, hours, self.state.norm_stats,
             )
         except Exception as e:
             traceback.print_exc()
             self.state.status_message = f"Sim advance error: {e}"
             return
-        if n_added <= 0:
+        if n_new <= 0:
             self.state.status_message = "Sim advance produced no new patches"
             return
         self.state.clear_overrides()
@@ -1400,7 +1405,7 @@ class T1DMAIGui:
             ct = self.chart_transform
             ct.update(chart_x_min=ct.cx_min + n_added, chart_x_max=ct.cx_max + n_added)
         self.state.status_message = (
-            f"Sim advanced by {hours:.1f}h ({n_added} patches) — "
+            f"Sim advanced by {hours:.1f}h ({n_new} patches) — "
             "press SPACE to predict"
         )
 
@@ -1428,16 +1433,18 @@ class T1DMAIGui:
         eval_start_step = int(self.state.context.shape[0]) * PATCH_SIZE
 
         try:
-            n_added = _advance_sim_hours(
+            n_new, n_added = _advance_sim_hours(
                 self.state, horizon_h, self.state.norm_stats,
             )
         except Exception as e:
             traceback.print_exc()
             self.state.status_message = f"Eval error: {e}"
             return
-        if n_added <= 0 or self.state.bg_raw is None:
+        if n_new <= 0 or self.state.bg_raw is None:
             self.state.status_message = "Eval: simulator advance failed"
             return
+        # The buffer slid left by the dropped patches, and the truth slid with it.
+        eval_start_step -= (n_new - n_added) * PATCH_SIZE
 
         # RAW post-noise truth under the same physical clamp the forecast targets
         from T1DMSIM.simulator import BG_CLAMP_MIN as _BMIN, BG_CLAMP_MAX as _BMAX
@@ -1893,29 +1900,35 @@ class T1DMAIGui:
 
                 # Per-roll: same compiler as the single-shot path, keyed to this roll's start patch.
                 state = self.state
-                # basal_rate_delta rides roll 0 alone, or a later roll re-triggers the ramp.
                 ramp_up = self._basal_ramp_up_h
                 ramp_down = self._basal_ramp_down_h
                 duration = self._basal_duration_h
+                n_rolls = self.state.prediction_rolls
+                plan: list = []
+
                 def overrides_fn(roll_idx, base_mu_np, abs_n_ctx):
                     if not state.has_edits() or state.norm_stats is None:
                         return None
-                    all_curve_events = (
-                        list(state.curve_events)
-                        + _events_to_curve_events(state.events, abs_n_ctx)
-                    )
-                    norm_dict, raw_dict = _compile_overrides_from_edits(
-                        PREDICTION_PATCHES,
-                        all_curve_events,
-                        state.basal_rate_delta if roll_idx == 0 else 0.0,
-                        abs_n_ctx,
-                        state.norm_stats,
-                        ramp_up, ramp_down, duration,
-                        pencil_strokes=state.pencil_strokes,
-                    )
+                    if not plan:
+                        # Compiled once from roll 0's origin: a per-roll compile re-doses each roll.
+                        assert roll_idx == 0, roll_idx
+                        plan.append(_compile_overrides_from_edits(
+                            n_rolls * PREDICTION_PATCHES,
+                            list(state.curve_events)
+                            + _events_to_curve_events(state.events, abs_n_ctx),
+                            state.basal_rate_delta,
+                            abs_n_ctx,
+                            state.norm_stats,
+                            ramp_up, ramp_down, duration,
+                            pencil_strokes=state.pencil_strokes,
+                        ))
+                    norm_dict, raw_dict = plan[0]
                     if not norm_dict:
                         return None
-                    return norm_dict, raw_dict
+                    rows = slice(roll_idx * PREDICTION_PATCHES,
+                                 (roll_idx + 1) * PREDICTION_PATCHES)
+                    return ({ch: v[rows] for ch, v in norm_dict.items()},
+                            {ch: v[rows] for ch, v in raw_dict.items()})
 
                 result = predict_rolling(
                     self.model, self.state.context, self.state.patient_seed,
@@ -3684,6 +3697,9 @@ def _load_checkpoint_into_model(
     """
     from model import T1DMAI
     ckpt = torch.load(path, map_location=device, weights_only=True)
+    layout = ckpt.get('input_layout', 'curves')
+    if layout != _config.INPUT_LAYOUT:
+        raise SystemExit(f"{path}: trained on the {layout!r} input layout; gui.py is curves-only")
     model = T1DMAI().to(device)
     live_sd = ckpt['model_state_dict']
     ema_sd = ckpt.get('model_ema_state_dict')
