@@ -220,6 +220,14 @@ its logged doses. Validation withholds them on the same patches and skips the
 counterfactual probe. The checkpoint records
 `masked_channel_policy`; a resume or fine-tune across policies is refused.
 
+The tools that drive the simulator bridge — `calibrate_conformal.py`, the
+`metrics/` drivers, `gui.py`, `make_readme_figures.py` and the `inference.py`
+demo — build action curves and run under the `curves` layout only; under
+`events` each exits naming `T1DMAI_INPUT_LAYOUT`. Their loaders also refuse a
+checkpoint trained on the other layout or at another `max_context_patches`, and
+those that announce horizon doses refuse a blind checkpoint. `model_health.py`
+restarts itself under the checkpoint's layout.
+
 The loss has four terms, all in risk space:
 
 - **Pinball loss** over all seven quantile levels, which calibrates each level to

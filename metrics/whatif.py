@@ -25,6 +25,7 @@ from metrics.core.features import (build_feature_stack, context_window, segment_
 from metrics.core.calibrate import _future_overrides
 from metrics.core.horizons import HORIZONS, HORIZON_IDX, GRID_MIN
 from metrics.core import run_eval
+from data import require_curves_layout
 from day_curves import load_model
 from inference import predict
 import sim_data                                       # metrics/sim, the sim source
@@ -44,6 +45,7 @@ STRIDE = 8 * PATCH_SIZE
 CAP = 40                                   # windows/segment
 ANNOUNCE = (0, 1)                          # carb, insulin
 # A set short of CHANNEL_TO_FEAT hits normalize(0): a phantom dose, an unseen regime.
+require_curves_layout('the what-if probe')
 assert ANNOUNCE == tuple(CHANNEL_TO_FEAT), (
     f"announced set {ANNOUNCE} != announceable set {tuple(CHANNEL_TO_FEAT)}")
 # Anchored on the training probe's dose scale; the 1.0x rung IS the CF_* dose.

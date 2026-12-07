@@ -53,6 +53,9 @@ def _apply_conformal(bands: torch.Tensor, delta: Any) -> torch.Tensor:
         flat = mondrian.apply_mondrian(fan, d, region, _MEDIAN_IDX)[0]
     else:
         flat = apply_quantile_conformal(flat, d, _MEDIAN_IDX)
+    # The delta is fitted in mg/dL and can push an edge at the rail past the physical range.
+    from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+    flat = np.clip(flat, BG_CLAMP_MIN, BG_CLAMP_MAX)
     return torch.from_numpy(flat.astype(np.float32)).to(bands.device).reshape(bands.shape)
 
 
@@ -499,6 +502,9 @@ if __name__ == '__main__':
 
     # ``weights_only=True`` is the secure-load path — it unpickles no arbitrary objects.
     ckpt = torch.load(args.checkpoint, map_location=device, weights_only=True)
+    from data import check_eval_checkpoint, require_curves_layout
+    require_curves_layout('the inference demo')
+    check_eval_checkpoint(ckpt, args.checkpoint)
 
     model = T1DMAI().to(device)
     if args.use_ema:

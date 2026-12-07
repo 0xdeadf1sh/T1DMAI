@@ -25,6 +25,7 @@ from config import (PATCH_SIZE, PREDICTION_PATCHES, MAX_CONTEXT_PATCHES,
                     BG_HYPO_THRESHOLD, BG_HYPER_THRESHOLD, CHANNEL_TO_FEAT,
                     TIME_PROBE_N_BINS)
 from normalization import load_normalization_stats
+from data import check_eval_checkpoint, require_curves_layout
 from model import T1DMAI
 from metrics.core.horizons import FIGURE_HORIZON_HOURS
 from metrics.core.calibrate import _future_overrides, CTX_STEPS
@@ -52,6 +53,7 @@ CTX = MAX_CONTEXT_PATCHES * PATCH_SIZE
 ANNOUNCE = (0, 1)                                 # carb, insulin
 
 # A short set leaves the slot at normalize(0), a phantom dose rather than an absence.
+require_curves_layout('the day-curves evaluation')
 assert ANNOUNCE == tuple(CHANNEL_TO_FEAT), (
     f"announced set {ANNOUNCE} != announceable set {tuple(CHANNEL_TO_FEAT)}")
 
@@ -64,6 +66,7 @@ CKPT = os.path.join(ROOT, 'checkpoints', 't1dmai_best.pt')
 def load_model(device, path: str = CKPT):
     """Load a checkpoint, build model to match the WEIGHTS it carries -> (model, stats, step)."""
     ckpt = torch.load(path, map_location=device, weights_only=True)
+    check_eval_checkpoint(ckpt, path)
     m = T1DMAI().to(device)
     sd = ckpt['model_state_dict']
     ema = ckpt.get('model_ema_state_dict')

@@ -19,7 +19,7 @@ import config
 import conformal
 import mondrian
 from model import T1DMAI
-from data import masked_channel_policy
+from data import check_eval_checkpoint, masked_channel_policy, require_curves_layout
 from inference import predict
 from normalization import load_normalization_stats
 
@@ -31,6 +31,7 @@ LO, HI, H10 = LEVELS.index(0.05), LEVELS.index(0.95), LEVELS.index(0.10)
 ANNOUNCE = (0, 1)                          # carb, insulin
 CAL_RUN_MARGIN_HOURS = 48.0                # simulated past the first full window, per patient
 # Checked: an announced set short of CHANNEL_TO_FEAT leaves that slot at normalize(0).
+require_curves_layout('conformal calibration on simulated patients')
 assert ANNOUNCE == tuple(config.CHANNEL_TO_FEAT), (
     f"announced set {ANNOUNCE} != announceable set {tuple(config.CHANNEL_TO_FEAT)}")
 
@@ -127,6 +128,7 @@ def main() -> None:
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     ckpt = torch.load(args.checkpoint, map_location=device, weights_only=True)
+    check_eval_checkpoint(ckpt, args.checkpoint, announces=False)
     model = T1DMAI().to(device)
     sd = ckpt['model_state_dict']
     ema = ckpt.get('model_ema_state_dict')

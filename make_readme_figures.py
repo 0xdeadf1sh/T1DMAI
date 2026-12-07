@@ -382,7 +382,9 @@ def draw_risk_space(t: Theme, path: Path) -> None:
 def _load_model(checkpoint: str, device):
     import torch
     from model import T1DMAI
+    from data import check_eval_checkpoint
     ck = torch.load(checkpoint, map_location=device, weights_only=False)
+    check_eval_checkpoint(ck, checkpoint)
     sd = ck["model_state_dict"]
     ema = ck.get("model_ema_state_dict")
     merged = {k: ema.get(k, v) for k, v in sd.items()} if ema else dict(sd)
@@ -396,10 +398,11 @@ def _sim_window(seed: int, stats, hours: float):
     """One simulator patient: normalized features and the raw channels behind them."""
     import numpy as np
     from T1DMSIM.simulator import T1DMSimulator, BG_CLAMP_MIN, BG_CLAMP_MAX
-    from data import simulate_discard_warmup
+    from data import require_curves_layout, simulate_discard_warmup
     from normalization import normalize
 
-    raw = simulate_discard_warmup(T1DMSimulator(seed=seed), hours)
+    require_curves_layout('the README forecast figure')
+    raw =simulate_discard_warmup(T1DMSimulator(seed=seed), hours)
     bg = np.clip(raw["bg_observed"], BG_CLAMP_MIN, BG_CLAMP_MAX).astype(np.float32)
     carb = np.maximum(raw["total_carb"], 0.0).astype(np.float32)
     ins = np.maximum(raw["total_insulin"], 0.0).astype(np.float32)

@@ -14,7 +14,8 @@ import torch
 from config import (N_INPUT_FEATURES, PATCH_SIZE, MAX_CONTEXT_PATCHES, PREDICTION_PATCHES,
                     PREDICTION_HORIZON_HOURS,
                     N_QUANTILES, TIME_PROBE_N_BINS, CHANNEL_TO_FEAT)
-from data import _make_simulator, simulate_discard_warmup, BG_MASKED_FEAT
+from data import (_make_simulator, simulate_discard_warmup, BG_MASKED_FEAT,
+                  require_curves_layout)
 from normalization import CHANNEL_NAMES, normalize
 from inference import predict, predict_rolling
 from utils import time_of_day_decode_bins
@@ -31,6 +32,7 @@ def _assert_announces_all(announce: tuple[int, ...]) -> None:
 
     A dropped slot sits at ``normalize(0)``, so the window scores as if nothing happened.
     """
+    require_curves_layout('the simulator evaluation')
     assert tuple(announce) == tuple(CHANNEL_TO_FEAT), (
         f"announced set {tuple(announce)} != announceable set {tuple(CHANNEL_TO_FEAT)}")
 

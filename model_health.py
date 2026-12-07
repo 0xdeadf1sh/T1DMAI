@@ -1704,8 +1704,14 @@ def main() -> None:
     path = Path(args.checkpoint) if args.checkpoint else find_best_checkpoint(Path(args.ckpt_dir))
     print(f"[load] {path}")
     ckpt = torch.load(path, map_location='cpu', weights_only=False)
+    import config as _layout_cfg
+    layout = ckpt.get('input_layout', 'curves')
+    if layout != _layout_cfg.INPUT_LAYOUT:
+        # config, normalization and data bind the layout at import; restart under the right one.
+        os.environ[_layout_cfg.INPUT_LAYOUT_ENV] = layout
+        os.execv(sys.executable, [sys.executable, *sys.argv])
 
-    sd_key = 'model_ema_state_dict' if args.ema else 'model_state_dict'
+    sd_key ='model_ema_state_dict' if args.ema else 'model_state_dict'
     if sd_key not in ckpt:
         raise KeyError(f"{sd_key} not in checkpoint; keys: {list(ckpt.keys())}")
     sd = ckpt[sd_key]

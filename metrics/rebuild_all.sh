@@ -6,6 +6,8 @@ cd "$(dirname "$0")/.."                       # repo root
 PY="${PYTHON:-$PWD/venv/bin/python}"
 [ -x "$PY" ] || PY=python
 sep() { echo; echo "########## $* ##########"; }
+# Every driver below feeds action curves; config's default layout is not that one.
+export T1DMAI_INPUT_LAYOUT=curves
 
 # day-curves append by counting existing *_day*.png; clear so numbering restarts
 rm -f metrics/sim/figures/*_day*.png

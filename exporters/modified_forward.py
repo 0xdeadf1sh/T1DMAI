@@ -152,6 +152,7 @@ def load_model(ckpt_path: str) -> "tuple[T1DMAI, dict]":
         ("D_MODEL", "d_model"), ("N_LAYERS", "n_layers"), ("N_HEADS", "n_heads"),
         ("PATCH_SIZE", "patch_size"), ("PREDICTION_PATCHES", "prediction_patches"),
         ("MAX_CONTEXT_PATCHES", "max_context_patches"),
+        ("MIN_CONTEXT_PATCHES", "min_context_patches"),
     ):
         if tc_key in tc:
             got = getattr(_cfg, cfg_name)
