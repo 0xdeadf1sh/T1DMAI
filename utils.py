@@ -483,6 +483,14 @@ def forecast_step_weights() -> torch.Tensor:
     return bspline_step_weights(PREDICTION_PATCHES, True, False)
 
 
+def step_weight_departure(weights: torch.Tensor) -> tuple[float, float]:
+    """(‖W − W0‖_F, max |row sum − 1|) of a (P*S, P+1) step map against the cubic B-spline."""
+    w = weights.detach().float().cpu()
+    w0 = forecast_step_weights()
+    assert w.shape == w0.shape, f"step weights {tuple(w.shape)} != {tuple(w0.shape)}"
+    return float((w - w0).norm()), float((w.sum(dim=1) - 1.0).abs().max())
+
+
 def step_states(x: torch.Tensor, weights: "torch.Tensor | None" = None) -> torch.Tensor:
     """(B, PREDICTION_PATCHES, PATCH_SIZE, D) per-step hidden states for the BG head.
 

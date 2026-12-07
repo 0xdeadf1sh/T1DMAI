@@ -71,11 +71,10 @@ the bit each masked patch carries.
 
 Two heads read the horizon's tokens, the last four of the window. The glucose
 head runs per 5-minute step rather than per patch. The last context token and
-the four horizon tokens are the control points of a uniform cubic B-spline; each
-step's input is that spline read at the step's own position, and one shared MLP
-maps it to a median offset from the anchor and to six spreads. The input path is
-twice differentiable across a patch seam, so a seam is not a place the forecast
-can break. At initialisation the forecast is a flat persistence line. Spreads
+the four horizon tokens are the nodes; each step's input is a learned weighted
+sum of them, and one shared MLP maps it to a median offset from the anchor and to
+six spreads. The weights start as a uniform cubic B-spline read at the step's own
+position and are trained with the rest of the model. At initialisation the forecast is a flat persistence line. Spreads
 pass through a softplus and a floor, then accumulate, so the seven quantiles are
 strictly ordered by construction, and the band widens with the square root of the
 distance from the forecast origin.
@@ -306,7 +305,7 @@ exceeds `U` redraws its arm uniformly over the other three. `bolus_carbs` is not
 capped, and the validation and calibration slabs never are, so a capped and an
 uncapped run are scored on the same windows.
 
-A checkpoint is stamped `arch_version` (`risk-v6`); a resume and the exporter
+A checkpoint is stamped `arch_version` (`risk-v7`); a resume and the exporter
 refuse one stamped otherwise.
 
 
@@ -624,7 +623,7 @@ The exported graph runs the forecast at one fixed sequence length and takes two
 inputs: the patches, and the attention mask as an additive float built outside
 the graph, with the horizon and any flagged context gap masked. The head reads
 the window's last `PREDICTION_PATCHES` rows. The descriptor is `schema_version`
-2, and a checkpoint whose `arch_version` is not `risk-v6` is refused. `--seq-len` exports a
+2, and a checkpoint whose `arch_version` is not `risk-v7` is refused. `--seq-len` exports a
 shorter window as a cheaper artifact with a shorter memory. The contract is in
 [T1DMCOMMON/SPEC/inference.md](https://github.com/0xdeadf1sh/T1DMCOMMON/blob/main/SPEC/inference.md).
 

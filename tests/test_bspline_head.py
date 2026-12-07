@@ -134,6 +134,66 @@ def test_step_states_read_the_last_context_patch_and_the_horizon_only():
         step_states(x, torch.zeros(L * S, L))
 
 
+def test_step_weight_is_a_parameter_that_starts_at_the_spline_and_draws_no_rng():
+    """The learned map equals the B-spline at init and leaves every other init draw alone."""
+    from model import T1DMAI
+    from utils import forecast_step_weights, step_weight_departure
+
+    torch.manual_seed(11)
+    model = T1DMAI()
+    after = torch.rand(1)
+    assert isinstance(model.step_weight, torch.nn.Parameter) and model.step_weight.requires_grad
+    assert torch.equal(model.step_weight.detach(), forecast_step_weights())
+    drift, row_dev = step_weight_departure(model.step_weight)
+    print(f"\n[DUMP] step_weight | init drift {drift:.3e}, row-sum dev {row_dev:.3e}")
+    assert drift == 0.0 and row_dev < 1e-6
+
+    torch.manual_seed(11)
+    ref = T1DMAI()
+    assert torch.equal(after, torch.rand(1)), "building the model consumed a different RNG stream"
+    assert all(torch.equal(a, b) for a, b in zip(model.parameters(), ref.parameters()))
+
+
+def test_step_weight_takes_gradient_and_moves_the_forecast(forecast_batch):
+    """The loss reaches the map, and a changed map changes the median."""
+    from model import T1DMAI
+
+    torch.manual_seed(12)
+    model = T1DMAI()
+    patches, attn, anchor_bg = forecast_batch
+    _q, median = model(patches, attn, anchor_bg)
+    median.pow(2).sum().backward()
+    g = model.step_weight.grad
+    assert g is not None and torch.isfinite(g).all() and float(g.abs().max()) > 0.0
+
+    with torch.no_grad():
+        _q0, m0 = model(patches, attn, anchor_bg)
+        model.step_weight.zero_()
+        model.step_weight[:, 0] = 1.0
+        _q1, m1 = model(patches, attn, anchor_bg)
+    gap = float((m1 - m0).abs().max())
+    print(f"\n[DUMP] step_weight | grad max {float(g.abs().max()):.3e}, median moved {gap:.3e}")
+    assert gap > 0.0
+    # Every step now reads the last context patch alone, so the median is flat over the horizon.
+    assert torch.allclose(m1, m1[:, :1, :1].expand_as(m1), atol=1e-5)
+
+
+def test_step_weight_sits_in_its_own_undecayed_adamw_group():
+    """Muon would orthogonalise the map and weight decay would pull it off the spline."""
+    from model import T1DMAI
+    from risk_loss import KendallGalWeighting
+    from train import _build_optimizers
+
+    model = T1DMAI()
+    muon_opt, adam_opt = _build_optimizers(model, KendallGalWeighting(), 0.02, 3e-4, 0.95)
+    in_muon = any(p is model.step_weight for g in muon_opt.param_groups for p in g['params'])
+    groups = [g for g in adam_opt.param_groups
+              if any(p is model.step_weight for p in g['params'])]
+    assert not in_muon
+    assert len(groups) == 1 and len(groups[0]['params']) == 1
+    assert groups[0]['weight_decay'] == 0.0
+
+
 def test_seam_step_and_slope_change_track_the_interior(scaled_model, forecast_batch):
     """Across the patch edges the mean |median step| and mean |slope change| sit within
     [0.5, 2.0]x their interior means."""

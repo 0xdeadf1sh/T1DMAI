@@ -53,7 +53,7 @@ class HeadRawForward(nn.Module):
             x = block(x, rope_cos, rope_sin, struct)
 
         hidden = m.final_norm(x)                                     # (B, T, D_MODEL)
-        head_raw = m.bg_head(step_states(hidden))
+        head_raw = m.bg_head(step_states(hidden, m.step_weight))
         time_logits = m.time_head(hidden[:, T - PREDICTION_PATCHES:])  # (B, P, N_BINS)
         return head_raw, time_logits, hidden
 
@@ -127,6 +127,9 @@ def load_model(ckpt_path: str) -> "tuple[T1DMAI, dict]":
     sd = ck["model_state_dict"]
     ema = ck.get("model_ema_state_dict")
     merged = {k: ema.get(k, v) for k, v in sd.items()} if ema else dict(sd)
+    assert "step_weight" in merged, (
+        "checkpoint carries no step_weight, the learned node-to-step map the head file ships; "
+        "refusing to export")
     for key in ("spread_tie_beta", "spread_growth"):
         assert key in merged, (
             f"checkpoint carries no {key}: its fan predates SPEC/inference.md §8.1's span-tied, "

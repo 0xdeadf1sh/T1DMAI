@@ -20,7 +20,7 @@ _LINEARS = (("l0", 0), ("l1", 2), ("l2", 4))
 
 
 def head_tensors(model) -> "list[tuple[str, torch.Tensor]]":
-    """FILE ORDER: each Linear's weight and bias.
+    """FILE ORDER: each Linear's weight and bias, then step_weight (P*S, P+1).
 
     Weights stay torch ``(out, in)`` row-major — a row per output unit.
     """
@@ -29,6 +29,7 @@ def head_tensors(model) -> "list[tuple[str, torch.Tensor]]":
         lin = model.bg_head[idx]
         out.append((f"{name}.weight", lin.weight.detach().float().contiguous()))
         out.append((f"{name}.bias", lin.bias.detach().float().contiguous()))
+    out.append(("step_weight", model.step_weight.detach().float().contiguous()))
     return out
 
 
@@ -56,6 +57,6 @@ def write_head_weights(model, path: str) -> dict[str, Any]:
         "out_dim": int(1 + 2 * cfg.N_SPREADS),
         "tensors": [{"name": n, "shape": list(t.shape)} for n, t in tensors],
         "note": "head_raw[b,p,s,:] = l2(silu(l1(silu(l0(H[b,p,s]))))), H the step state "
-                "at the centre of step s of horizon patch p: the cubic B-spline over the "
+                "of step s of horizon patch p: row p*S+s of step_weight applied to the "
                 "last PREDICTION_PATCHES + 1 rows of hidden",
     }

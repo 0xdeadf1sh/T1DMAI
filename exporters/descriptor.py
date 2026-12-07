@@ -232,7 +232,7 @@ def build_descriptor(
         },
     }
     if head is not None:
-        desc["head"] = {**head, "decoder": "bspline-forecast-nodes"}
+        desc["head"] = {**head, "decoder": "learned-step-weights"}
     if model_card is not None:
         desc["model_card"] = model_card
     return desc

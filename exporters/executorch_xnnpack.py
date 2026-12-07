@@ -22,7 +22,7 @@ from data import (
     checkpoint_masked_channel_policy, zero_dose_fill,
 )
 from normalization import normalize, CHANNEL_NAMES
-from utils import forecast_step_weights, last_bg_mgdl_from_context, time_of_day_decode_bins
+from utils import last_bg_mgdl_from_context, time_of_day_decode_bins
 from inference import _build_patches_tensor
 from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
 
@@ -196,7 +196,7 @@ def head_from_hidden(
     B, T, D = hidden.shape
     S, P = cfg.PATCH_SIZE, cfg.PREDICTION_PATCHES
     nodes = hidden[:, T - P - 1:]                                       # (B, P+1, D)
-    weights = forecast_step_weights().to(hidden.dtype)
+    weights = ten["step_weight"].to(hidden.dtype)
     h = torch.einsum('rn,bnd->brd', weights, nodes).view(B, P, S, D)
     for name in ("l0", "l1"):
         h = torch.nn.functional.silu(

@@ -20,7 +20,7 @@ from config import (
     TIME_PROBE_ENABLED, TIME_PROBE_HIDDEN, TIME_PROBE_DETACH, TIME_PROBE_INIT_SCALE,
     TIME_PROBE_N_BINS, SPREAD_TIE_BETA,
 )
-from utils import assemble_quantiles, step_states
+from utils import assemble_quantiles, forecast_step_weights, step_states
 
 
 class RMSNorm(nn.Module):
@@ -230,6 +230,9 @@ class T1DMAI(nn.Module):
             nn.Linear(BG_HEAD_HIDDEN, 1 + 2 * N_SPREADS),
         )
 
+        # Free (P*S, P+1) node-to-step map, started at the cubic B-spline; no RNG draw.
+        self.step_weight = nn.Parameter(forecast_step_weights())
+
         # β travels in the state dict: the exporter reads it; a checkpoint without it won't load.
         self.register_buffer('spread_tie_beta', torch.tensor(float(SPREAD_TIE_BETA)))
         # Marks the √-distance spread growth (§8.1): a checkpoint trained without it won't load.
@@ -331,7 +334,7 @@ class T1DMAI(nn.Module):
         x = self.final_norm(x)                           # (B, T, D_MODEL)
 
         # The collate left-pads, so the horizon is the last P patches of every row.
-        h_steps = step_states(x)                         # (B, P, PATCH_SIZE, D_MODEL)
+        h_steps = step_states(x, self.step_weight)       # (B, P, PATCH_SIZE, D_MODEL)
         head_raw = self.bg_head(h_steps)
         assert head_raw.shape == (
             B, P, PATCH_SIZE, 1 + 2 * N_SPREADS

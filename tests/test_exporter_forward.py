@@ -31,6 +31,9 @@ def model() -> T1DMAI:
     """Module-scoped: the trunk is not free."""
     torch.manual_seed(0)
     m = T1DMAI().eval()
+    # Off the B-spline, so a consumer that rebuilt the spline instead of reading the file fails.
+    with torch.no_grad():
+        m.step_weight.add_(0.05 * torch.randn_like(m.step_weight))
     for p in m.parameters():
         p.requires_grad_(False)
     return m
@@ -137,8 +140,10 @@ def test_head_raw_reads_the_trailing_patches(model, forecast):
 
     with torch.no_grad():
         head_raw, _tl, hidden = wrapper(w.patches, w.struct)
-        named = model.bg_head(step_states(hidden))
-        shifted = model.bg_head(step_states(hidden[:, :-1]))
+        named = model.bg_head(step_states(hidden, model.step_weight))
+        shifted = model.bg_head(step_states(hidden[:, :-1], model.step_weight))
+        spline = model.bg_head(step_states(hidden))
+    assert float((head_raw - spline).abs().max()) > 1e-6, "the learned map is not in the graph"
     at = float((head_raw - named).abs().max())
     off = float((head_raw - shifted).abs().max())
     print(f"[DUMP] trailing nodes max|d| = {at:.3e}; shifted one patch left = {off:.3e}")

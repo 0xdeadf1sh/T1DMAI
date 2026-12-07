@@ -321,16 +321,20 @@ H        = step_states(x)                          # (B, P, S, D_MODEL)
 head_raw = bg_head(H)                              # (B, P, S, C)
 ```
 
-**The step state is a spline over node tokens.** The nodes are the last context
-patch and the `P` horizon patches, `x[:, T-P-1:]`, and `utils.step_states`
-evaluates, for every horizon step, the uniform cubic B-spline over those `P + 1`
-node states. `utils.forecast_step_weights()` is the `(P·PATCH_SIZE) × (P + 1)`
-matrix that does it — `bspline_step_weights(P, True, False)`, a left neighbour
-and no right one: fixed, cached, holding no parameters.
+**The step state is a learned linear map over node tokens.** The nodes are the
+last context patch and the `P` horizon patches, `x[:, T-P-1:]`, and
+`utils.step_states` gives every horizon step a weighted sum of those `P + 1`
+node states. The weights are `model.step_weight`, a free
+`(P·PATCH_SIZE) × (P + 1)` parameter with no row-sum or sign constraint. It is
+initialised at `utils.forecast_step_weights()`, the uniform cubic B-spline with a
+left neighbour and no right one (`bspline_step_weights(P, True, False)`), and
+that construction draws nothing from the RNG.
 
-A patch seam is interior to the same spline as the steps around it, so the input
-path carries no jump in value or slope there and the loss needs no seam penalty.
-The head sees no position input.
+At initialisation a patch seam is interior to the same spline as the steps
+around it, so the input path carries no jump in value or slope there. Training
+moves the map freely; `training_log.csv` records its Frobenius distance from the
+spline (`step_w_drift`) and its largest row-sum departure from 1
+(`step_w_rowsum_dev`). The head sees no position input.
 
 The final layer initialises at `std = BG_HEAD_INIT_SCALE`, so at step 0 the head
 output is near zero, the median offset is near zero, and the forecast is a flat
@@ -543,9 +547,11 @@ added to the backward separately and never enters it.
 
 ### Parameter split
 
-Muon takes every parameter with `ndim ≥ 2`, the patch-embedding matrix included.
-AdamW takes the 1-D parameters — norm gains and biases — plus the two
-Kendall-Gal scalars in their own zero-decay group. Muon orthogonalises the
+Muon takes every parameter with `ndim ≥ 2`, the patch-embedding matrix included,
+except `step_weight`. AdamW takes the 1-D parameters — norm gains and biases —
+plus two zero-decay groups: the Kendall-Gal scalars, and `step_weight`, which is
+an interpolation map rather than a weight matrix, so neither orthogonalisation
+nor decay toward zero applies to it. Muon orthogonalises the
 momentum buffer with a few Newton-Schulz iterations, which equalises an
 anisotropic gradient spectrum; the operation is only meaningful for matrices,
 which is why the 1-D parameters go elsewhere.
@@ -599,7 +605,7 @@ then halves the optimizer state or restores from the EMA and continues.
 Periodic `t1dmai_step_{N}.pt` snapshots are independent of it. Each checkpoint
 carries its architecture in `training_config`, plus the normalization
 statistics, the EMA shadow, the weighting module, and the `arch_version`
-(`risk-v6`) / `loss_schema` provenance tags; a resume and the exporter's
+(`risk-v7`) / `loss_schema` provenance tags; a resume and the exporter's
 `load_model` both refuse a checkpoint stamped with another `arch_version`. Clinical
 metrics stay read-only diagnostics; there is no separate clinically-selected
 checkpoint, because the risk-space loss geometry and the band-edge detectors
@@ -1043,8 +1049,8 @@ downstream of it — the anchor, the assembly, the decode — is the consumer's.
 `NEG_FILL` rather than `-inf` keeps an fp16 NPU softmax finite, and underflows to
 the same zero in fp32. Beside `head_raw` and the time probe's logits the graph
 emits `hidden`, the final-normed hidden state of every patch, and the export writes
-`bg_head`'s weights out with it — together they let a consumer take the last
-`P + 1` rows of `hidden` as the spline nodes, rebuild the step states, re-run the
+`bg_head`'s weights and `step_weight` out with it — together they let a consumer
+take the last `P + 1` rows of `hidden` as the nodes, apply `step_weight`, re-run the
 head outside the graph, and adapt it on the node states without re-exporting.
 The descriptor is `schema_version` 2 and names `SPLINE_NODES = P + 1` and the
 spread growth; `load_model` refuses a checkpoint whose `arch_version` differs
@@ -1058,9 +1064,9 @@ window with a gap patch in its context.
 The count is computed from the architecture, never targeted. Per block it is
 dominated by the FFN at `3 · D_MODEL · FFN_DIM` and attention at `4 · D_MODEL²`;
 the norms are negligible. Multiply by `N_LAYERS` and add the patch embedding and
-the two heads. The glucose head is applied per step with shared weights, and the
-spline's weight matrix holds no parameters, so the horizon length enters the
-count nowhere.
+the two heads. The glucose head is applied per step with shared weights, so the
+horizon length enters the count only through `step_weight`, at
+`P · PATCH_SIZE · (P + 1)`.
 
 `resize_model.py` with no flags instantiates the model on the `meta` device and
 prints the current architecture and its exact count.

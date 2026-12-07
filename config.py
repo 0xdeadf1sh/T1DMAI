@@ -155,7 +155,7 @@ CURVATURE_LAMBDA = (
 KENDALL_LOGVAR_INIT = 0.0  # init for log_sigma_Q / log_sigma_D; clamped [-7, 7]
 
 # Provenance only: stamped into checkpoint/JSON/descriptor, compared by nothing at load time.
-ARCH_VERSION = "risk-v6"
+ARCH_VERSION = "risk-v7"
 LOSS_SCHEMA = "kendall-pinball-dilate-mse-v4"
 
 # mg/dL hypo/hyper cutoffs, also the CG-EGA/Clarke/TIR regions; TIR mirrors train.py's 70-180.

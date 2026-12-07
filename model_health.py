@@ -269,8 +269,10 @@ def map_optimizer_activity(
     output_names = {arch.bg_head_linears[-1]}
     if arch.time_head_linears:
         output_names.add(arch.time_head_linears[-1])
-    muon_groups = [[n for n in names if sd[n].ndim >= 2 and n not in output_names],
-                   [n for n in names if sd[n].ndim >= 2 and n in output_names]]
+    # step_weight is 2D but sits in its own AdamW group, after the Kendall-Gal one; not mapped.
+    mats = [n for n in names if sd[n].ndim >= 2 and n != 'step_weight']
+    muon_groups = [[n for n in mats if n not in output_names],
+                   [n for n in mats if n in output_names]]
     adam_groups = [[n for n in names if sd[n].ndim < 2]]
     out: dict[str, dict[str, float]] = {}
     notes: list[str] = []

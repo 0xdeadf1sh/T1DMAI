@@ -274,7 +274,7 @@ def main() -> None:
         "normalization_stats": stats,
         # normalize is fp32, consumer fp64-rounded-once: ulps apart in ln(g)^p, not bit-identity.
         "tolerances": {"patches": 5e-6, "anchor": 1e-3, "risk": 1e-8, "head_raw_from_hidden": 1e-5},
-        # head file's tensors pin hidden->nodes->spline->MLP==head_raw; fp32 spline, looser tol.
+        # head file's tensors pin hidden->nodes->step_weight->MLP==head_raw; fp32, looser tol.
         "head": [{"name": n, "shape": list(t.shape), "values": [float(v) for v in t.reshape(-1).tolist()]}
                  for n, t in head_tensors(model)],
         "attn_digest_note": "sha256 over the boolean attend pattern, row-major, one byte "
