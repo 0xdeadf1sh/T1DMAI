@@ -113,10 +113,10 @@ def build_descriptor(
                 "shape": [1, T, cfg.D_MODEL],
                 "dtype": precision, "space": "trunk-hidden",
                 "note": "(B, T, D_MODEL) final-normed hidden state per PATCH — the "
-                        "adapter seam. The spline nodes are the last "
+                        "adapter seam. The nodes are the last "
                         "PREDICTION_PATCHES + 1 rows: the last context patch, then the "
-                        "horizon. Build the step weights and feed the head block's "
-                        "weights to reproduce head_raw, with or without a low-rank "
+                        "horizon. Apply the head block's step_weight to them and feed "
+                        "its MLP to reproduce head_raw, with or without a low-rank "
                         "adapter.",
             },
         },
