@@ -129,11 +129,16 @@ class _UniformSkillRngProxy:
         self._rng = rng
         self._skill_min = skill_min
         self._skill_max = skill_max
+        self._skills_drawn = False
 
     def __getattr__(self, name: str):
         return getattr(self._rng, name)
 
-    def multivariate_normal(self, mean, _cov, *_args, **_kwargs):
+    def multivariate_normal(self, mean, cov, *args, **kwargs):
+        # generate_patient draws skills first; its later Padova population draw passes through.
+        if self._skills_drawn:
+            return self._rng.multivariate_normal(mean, cov, *args, **kwargs)
+        self._skills_drawn = True
         n = len(mean)
         # Strictly inside (0, 1) so the logit below is finite.
         lo = max(self._skill_min, 1e-3)

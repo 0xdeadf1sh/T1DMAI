@@ -28,7 +28,7 @@ from T1DMSIM.cache_simulator import (
     CHANNEL_NAMES,
     DEFAULT_ROWS_PER_CHUNK,
     N_TAIL_ARMS,
-    SKILLS_FILE,
+    MODALITY_FILE, SKILLS_FILE,
     TAIL_ARMS,
     _BLOSC2_MAX_CHUNK_BYTES,
     _resolve_rows_per_chunk,
@@ -98,7 +98,7 @@ def test_cache_layout(blosc2_cache: str) -> None:
     expected = (
         {f'{name}.b2nd' for name in CHANNEL_NAMES}
         | {f'tail_{name}.b2nd' for name in tail_channel_names(False)}
-        | {'icr.npy', SKILLS_FILE, 'meta.json', 'normalization_stats.json'}
+        | {'icr.npy', SKILLS_FILE, MODALITY_FILE, 'meta.json', 'normalization_stats.json'}
     )
     assert files == expected, f"Cache directory mismatch: {files} != {expected}"
 
