@@ -129,3 +129,24 @@ def test_architecture_redesign_constants():
     print(f"\n[DUMP] redesign | ROPE_BASE={config.ROPE_BASE} "
           f"DILATE_ALPHA={config.DILATE_ALPHA} DILATE_GAMMA={config.DILATE_GAMMA} "
           f"ARCH={config.ARCH_VERSION} LOSS={config.LOSS_SCHEMA} ✓")
+
+
+def test_aug_overrides_reach_a_fresh_interpreter_through_the_env():
+    """A DataLoader worker re-imports config, so --aug must travel in the environment."""
+    import os
+    import subprocess
+    import sys
+    import config
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = {**os.environ, config.AUGMENT_ENV: 'BG_GAIN_SD=0.05,CARB_SHIFT_MAX=6'}
+    code = ("import config; "
+            "print(config.AUG_BG_GAIN_SD, config.AUG_CARB_SHIFT_MAX, config.AUG_BG_OFFSET_SD)")
+    out = subprocess.run([sys.executable, '-c', code], cwd=root, env=env,
+                         capture_output=True, text=True, check=True).stdout.split()
+    print(f"\n[DUMP] aug env | fresh interpreter binds {out}")
+    assert out == ['0.05', '6', str(config.AUG_BG_OFFSET_SD)]
+    bad = subprocess.run([sys.executable, '-c', 'import config'], cwd=root,
+                         env={**os.environ, config.AUGMENT_ENV: 'NO_SUCH=1'},
+                         capture_output=True, text=True)
+    assert bad.returncode != 0 and 'AUG_NO_SUCH' in bad.stderr

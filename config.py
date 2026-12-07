@@ -148,6 +148,13 @@ AUG_BG_GAIN_SD = 0.0  # log-space sd of a CGM gain on context and target
 AUG_BG_OFFSET_SD = 0.0  # mg/dL sd of a CGM offset on context and target
 AUG_CARB_SCALE_SD = 0.0  # log-space sd of a logged-carb scale
 AUG_CARB_SHIFT_MAX = 0  # steps; logged carb curve shifted uniformly in [-k, k]
+# 'K=V,...' overrides of the AUG_* above; read at import so DataLoader workers bind them too.
+AUGMENT_ENV = "T1DMAI_AUG"
+for _kv in filter(None, _os.environ.get(AUGMENT_ENV, "").split(",")):
+    _k, _v = _kv.split("=")
+    _aug_name = f"AUG_{_k.strip().upper()}"
+    assert _aug_name in globals(), f"{AUGMENT_ENV}: no config.{_aug_name}"
+    globals()[_aug_name] = type(globals()[_aug_name])(float(_v))
 # Outside the Kendall fusion, so the trade against L_D is this number and not log_sigma_D's.
 CURVATURE_LAMBDA = (
     10.0  # weight on the median's mean squared second difference

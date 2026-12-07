@@ -22,9 +22,12 @@ def _layout_from_argv() -> None:
     """--inputs sets the layout env var before config binds it; workers inherit the env."""
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument('--inputs', choices=('curves', 'events'), default=None)
-    layout = pre.parse_known_args()[0].inputs
-    if layout is not None:
-        os.environ['T1DMAI_INPUT_LAYOUT'] = layout
+    pre.add_argument('--aug', default=None)
+    known = pre.parse_known_args()[0]
+    if known.inputs is not None:
+        os.environ['T1DMAI_INPUT_LAYOUT'] = known.inputs
+    if known.aug:
+        os.environ['T1DMAI_AUG'] = known.aug
 
 
 if __name__ == '__main__':
@@ -3780,11 +3783,8 @@ if __name__ == '__main__':
     import config as _cfg
     if args.median_loss is not None:
         _cfg.MEDIAN_LOSS = args.median_loss
-    for kv in (args.aug.split(',') if args.aug else ()):
-        k, v = kv.split('=')
-        name = f'AUG_{k.strip().upper()}'
-        assert hasattr(_cfg, name), f'--aug: no config.{name}'
-        setattr(_cfg, name, type(getattr(_cfg, name))(float(v)))
+    # config applied --aug at import, from the env var _layout_from_argv set; workers do the same.
+    assert (args.aug or '') == os.environ.get(_cfg.AUGMENT_ENV, ''), '--aug did not reach config'
     if args.vram_gb is not None and torch.cuda.is_available():
         total = torch.cuda.get_device_properties(0).total_memory
         torch.cuda.set_per_process_memory_fraction(min(1.0, args.vram_gb * 2**30 / total))
