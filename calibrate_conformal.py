@@ -29,6 +29,7 @@ MED = LEVELS.index(0.5)
 LO, HI, H10 = LEVELS.index(0.05), LEVELS.index(0.95), LEVELS.index(0.10)
 
 ANNOUNCE = (0, 1)                          # carb, insulin
+CAL_RUN_MARGIN_HOURS = 48.0                # simulated past the first full window, per patient
 # Checked: an announced set short of CHANNEL_TO_FEAT leaves that slot at normalize(0).
 assert ANNOUNCE == tuple(config.CHANNEL_TO_FEAT), (
     f"announced set {ANNOUNCE} != announceable set {tuple(config.CHANNEL_TO_FEAT)}")
@@ -65,7 +66,10 @@ def _collect(model, seeds, stats, device, blind: bool = False) -> dict:
     from metrics.core.calibrate import CTX_STEPS, PRED_STEPS
     n_ctx = config.MAX_CONTEXT_PATCHES
     Q, T, J, E, P = [], [], [], [], []
-    for pid, d in S.make_sim_runs(seeds, 96.0):
+    # A window needs CTX_STEPS behind it; the margin gives each patient several origins.
+    steps_per_hour = config.PATCH_SIZE * config._PATCHES_PER_HOUR
+    hours = (CTX_STEPS + PRED_STEPS) / steps_per_hour + CAL_RUN_MARGIN_HOURS
+    for pid, d in S.make_sim_runs(seeds, hours):
         feats = build_sim_feature_stack(d, stats)
         cgm = _smooth_sim_bg(d['bg_observed'])
         n = (len(cgm) // config.PATCH_SIZE) * config.PATCH_SIZE
@@ -84,6 +88,7 @@ def _collect(model, seeds, stats, device, blind: bool = False) -> dict:
             J.append(int(np.argmax(np.abs(tr - lb))))
             E.append(tr.max() - tr.min() > 25)
             P.append(pid)
+    assert Q, f"no calibration window fits a {hours:.0f} h run at CTX_STEPS={CTX_STEPS}"
     return {'q': np.asarray(Q), 'true': np.asarray(T), 'peak': np.asarray(J),
             'exc': np.asarray(E), 'patient': list(P)}
 
