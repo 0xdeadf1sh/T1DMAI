@@ -145,6 +145,9 @@ class TimesFM25(Forecaster):
         if self.causal:
             point, _ = m.forecast(horizon=ZONE, inputs=list(w.bg))
             return np.asarray(point, np.float64)[:, -ZONE:]
+        if chunk > 1:
+            # A pooled ridge is fitted on later windows' contexts, which hold this window's zone.
+            return self.predict_on_device(w)
         out = []
         for s in range(0, len(w), chunk):
             sl = slice(s, s + chunk)

@@ -419,6 +419,7 @@ class ChronosForecaster(Forecaster):
         best, best_state = float('inf'), None
         if has_val:
             best, rmse = self._val(val, np.arange(len(val)))
+            best_state = {k: x.detach().clone() for k, x in self.net.state_dict().items()}
             print(f'  zero-shot val pinball {best:.4f}  median rmse {rmse:.2f} mg/dL', flush=True)
         for ep in range(self.epochs):
             self.g.train()
