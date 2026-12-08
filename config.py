@@ -56,7 +56,7 @@ def set_input_layout(layout: str) -> None:
 # The env var reaches DataLoader workers, which import this module fresh.
 set_input_layout(_os.environ.get(INPUT_LAYOUT_ENV, INPUT_LAYOUT_DEFAULT))
 
-# Context 84-168 h; floor is far above the sim's 5.3 h ACF (T1DMSIM/diff/README.md §0.5).
+# Context 24-168 h; floor is far above the sim's 5.3 h ACF (T1DMSIM/diff/README.md §0.5).
 MAX_CONTEXT_PATCHES = 336  # patches, not hours: hours = / _PATCHES_PER_HOUR
 MIN_CONTEXT_PATCHES = 48
 

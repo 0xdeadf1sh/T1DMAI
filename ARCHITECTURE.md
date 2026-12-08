@@ -100,10 +100,10 @@ Derived, not settable:
 | `N_QUANTILES` | `len(QUANTILE_LEVELS)` — `SPEC/invariants.md` §6 fixes the levels and their ascending order for the whole suite |
 | `N_SPREADS` | 3 — spreads per side; the head emits `1 + 2·N_SPREADS` values per step |
 
-At the released defaults a patch is 30 minutes, the context runs 168–336 patches
-(84–168 h), and the horizon is 4 patches (2 h). The floor sits
+At the released defaults a patch is 30 minutes, the context runs 48–336 patches
+(24–168 h), and the horizon is 4 patches (2 h). The floor sits
 far above every autocorrelation length `T1DMSIM/diff/README.md` §0.5 measures,
-covers several full basal cycles, and leaves ample context for the 8-hour
+covers one full basal cycle, and leaves ample context for the 8-hour
 nocturnal roll.
 
 

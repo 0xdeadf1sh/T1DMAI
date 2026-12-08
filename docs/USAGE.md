@@ -89,14 +89,14 @@ reach the shared trunk, which pushes the same representations the glucose head
 reads to encode circadian phase.
 
 The model is patient-agnostic. There is no learned per-patient vector; identity
-is whatever the 84–168 hour context window implies.
+is whatever the 24–168 hour context window implies.
 
 Every dimension lives in `config.py`, and `resize_model.py` rewrites it.
 
 
 ## Forecast objective
 
-A window is a context of 84–168 hours followed by a two-hour horizon, the
+A window is a context of 24–168 hours followed by a two-hour horizon, the
 window's last `PREDICTION_PATCHES` patches. A horizon patch withholds its glucose
 and announces that it did, through a bit the model reads; the carbohydrate and
 insulin channels keep their announced values there as everywhere else. The head
@@ -325,7 +325,7 @@ suite-wide specification in
 [T1DMCOMMON](https://github.com/0xdeadf1sh/T1DMCOMMON), which is what a
 non-PyTorch runtime implements against.
 
-**Single pass.** Given 84–168 hours of context, forecast the next two hours as
+**Single pass.** Given 24–168 hours of context, forecast the next two hours as
 seven quantiles per 5-minute step. Upcoming carbohydrate and insulin
 can be announced to condition the forecast. A context patch flagged as withheld
 passes through as a CGM gap; the last context patch must be measured, since the

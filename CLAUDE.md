@@ -95,9 +95,9 @@ horizon patch.
 
 ## Architecture gotchas
 
-- **Capacity.** `D_MODEL = 32`, `N_LAYERS = 32`, `N_HEADS = 1`, `FFN_DIM = 1×D_MODEL`,
-  `BG_HEAD_HIDDEN = 1×D_MODEL` — 238,099 parameters and one buffer, `spread_tie_beta`.
-  `ARCH_VERSION = 'risk-v5'`. Don't bake those numbers into other code or comments: `resize_model.py`
+- **Capacity.** `D_MODEL = 16`, `N_LAYERS = 16`, `N_HEADS = 1`, `FFN_DIM = 1×D_MODEL`,
+  `BG_HEAD_HIDDEN = 1×D_MODEL` — 31,947 parameters under `events` and two buffers,
+  `spread_tie_beta` and `spread_growth`. `ARCH_VERSION = 'risk-v7'`. Don't bake those numbers into other code or comments: `resize_model.py`
   rewrites them, preserving `HEAD_DIM = D_MODEL // N_HEADS` and the symbolic `FFN_DIM = k·D_MODEL` /
   `BG_HEAD_HIDDEN = k·D_MODEL` relations.
 - **Patch = 6 timesteps = 30 min.** Patches are the attention/loss unit; the BG head emits
@@ -181,7 +181,7 @@ horizon patch.
   the model level and shared across layers. QK-norm is KEPT — per-head RMSNorm on Q and K
   (`q_norm`/`k_norm`), applied BEFORE RoPE so the normalized norms are not undone by the rotation.
   There is no additive per-head distance bias on the logits.
-- **Context window is variable 84–168 h** (`MIN_CONTEXT_PATCHES = 168`, `MAX_CONTEXT_PATCHES = 336` at 2 patches/hour, since `PATCH_SIZE = 6` makes one patch 30 min). Each training sample draws `n_ctx` uniformly in `[MIN, MAX]`; `collate_fn` left-pads to the batch maximum. The simulator's own ACF analysis in `T1DMSIM/diff/README.md` §0.5 measures pooled-CGM ACF₀.₂ at 5.3 h, so the `MIN` sits far above the autocorrelation rather than being derived from it. The floor spans several full basal dose cycles — both analogues are injected on a fixed 24 h interval with no jitter (they differ in *action* duration, glargine 26 h / degludec 42 h, not in dosing). At inference time the model accepts any `n_ctx ≥ MIN_CONTEXT_PATCHES`.
+- **Context window is variable 24–168 h** (`MIN_CONTEXT_PATCHES = 48`, `MAX_CONTEXT_PATCHES = 336` at 2 patches/hour, since `PATCH_SIZE = 6` makes one patch 30 min). Each training sample draws `n_ctx` uniformly in `[MIN, MAX]`; `collate_fn` left-pads to the batch maximum. The simulator's own ACF analysis in `T1DMSIM/diff/README.md` §0.5 measures pooled-CGM ACF₀.₂ at 5.3 h, so the `MIN` sits far above the autocorrelation rather than being derived from it. The floor spans one full basal dose cycle — both analogues are injected on a fixed 24 h interval with no jitter (they differ in *action* duration, glargine 26 h / degludec 42 h, not in dosing). At inference time the model accepts any `n_ctx ≥ MIN_CONTEXT_PATCHES`.
 - **No patient embedding.** The model is patient-agnostic — no learned patient identity vector and no `patient_seeds` argument to `model.forward()`. Patient identity is implicit in the context window. `compute_patient_seed` exists only as a deterministic key for picking simulator runs in `data.py`.
 - **Unified day + night training.** One model covers both. A window may end at any patch-aligned position in the trajectory — there is no day/night band restriction and no time-of-day input feature; day vs night dynamics are learned from the glucose/carb/insulin trajectory shape alone. `PREDICTION_PATCHES = PREDICTION_HORIZON_HOURS × _PATCHES_PER_HOUR` is derived in `config.py`; change the hours, not the patch count.
 - **No dynamics output channels.** There is no `N_OUTPUT_CHANNELS`, no per-channel head, no MDN, no IS/HGO/carb/insulin output, no `bg_delta` anywhere. The model emits a single BG quantile head.
