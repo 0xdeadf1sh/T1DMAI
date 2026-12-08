@@ -86,7 +86,7 @@ TIME_PROBE_DETACH = False  # True ⇒ read-only diagnostic, no trunk gradient
 TIME_PROBE_LOSS_WEIGHT = 1.0  # scales the probe CE + cross-window term, backward only
 TIME_PROBE_INIT_SCALE = 1e-2  # probe final-layer weight init std
 # Label-resolution choice, not derived from any horizon; tiles 24 h exactly.
-TIME_PROBE_N_BINS = max(1, round(24.0 / PREDICTION_HORIZON_HOURS))  # 12 bins, 2 h each
+TIME_PROBE_N_BINS = 12  # SPEC/invariants.md §6; the clock's bins, whatever the horizon
 TIME_PROBE_BIN_HOURS = 24.0 / TIME_PROBE_N_BINS  # exact tiling of 24 h
 TIME_PROBE_LABEL_SMOOTH_BINS = 0.75  # soft-label std; <=0 ⇒ one-hot
 # Teacher-forced penalty coupling consecutive windows; 0.0 skips the 2nd forward entirely.
