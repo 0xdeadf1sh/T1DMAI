@@ -112,10 +112,16 @@ def test_the_dataset_honours_the_flag_end_to_end():
     blind = T1DMDataset(**kw, blind=True)[0]
     fill = zero_dose_fill(stats)
 
+    from config import PREDICTION_PATCHES
     p, b = plain['patches'], blind['patches']
-    bit = b[:, BG_MASKED_FEAT::N_INPUT_FEATURES][:, 0] > 0.5
-    assert int(bit.sum()) > 0, "the dataset drew no masked patch at this index"
-    print(f"\n[DUMP] dataset index 0: {int(bit.sum())} masked patches of {b.shape[0]}")
+    masked = b[:, BG_MASKED_FEAT::N_INPUT_FEATURES][:, 0] > 0.5
+    bit = torch.zeros_like(masked)
+    bit[-PREDICTION_PATCHES:] = True
+    assert bool(masked[bit].all())
+    gap = masked & ~bit
+    print(f"\n[DUMP] dataset index 0: {int(gap.sum())} gap patches of {b.shape[0]}")
+    # A training gap keeps its logged doses under either policy; only the horizon is blinded.
+    assert torch.equal(p[gap], b[gap])
 
     for feat_idx in MASKABLE_FEATS:
         cells = b[bit, feat_idx::N_INPUT_FEATURES]

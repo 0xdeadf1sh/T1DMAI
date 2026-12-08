@@ -77,10 +77,17 @@ horizon patch.
   is the trailing slice of every batch row whatever its `n_ctx`.
 - **The anchor is one value per window:** the last step of the last context patch
   (`data.anchor_step`), raw mg/dL, reaching the model as `(B,)`. That patch is always visible.
-- **The `bg_masked` bit also marks a CGM gap in the context** (finetune windows, the app). A gap
-  patch withholds bg, keeps its logged doses, is blocked from visible rows by the attention mask,
-  and has no head row. The attention mask is built from the bit (`data._pad_and_mask`,
-  `inference._assert_mask_announced`), never from position.
+- **The `bg_masked` bit also marks a CGM gap in the context** (training windows, finetune
+  windows, the app). A gap patch withholds bg, keeps its logged doses under every policy, is
+  blocked from visible rows by the attention mask, and has no head row. The attention mask is
+  built from the bit (`data._pad_and_mask`, `inference._assert_mask_announced`), never from
+  position.
+- **Training windows carry synthetic gaps.** `data.sample_gap_patches` draws them per
+  `config.AUG_GAP_*` (30% of windows, 1–3 spans, log-uniform 1–72 patches, half ending within
+  `AUG_GAP_NEAR_ANCHOR_LEAD` patches of the anchor patch) on the `train` slab and in
+  `FinetuneTrainDataset`, each off its own substream; finetune's join the real ones. `val` and
+  `cal` stay gap-free; `validate.py --gap` scores one fixed `data.GAP_SCENARIOS` span instead.
+  The gap patches never include the anchor patch.
 - **`d` is the horizon patch number, `1..PREDICTION_PATCHES`** — `@30/@60/@90/@120` min. Every
   fan metric bins on it.
 - **Nothing pooled over `d` is a selection metric.** `metrics/scoring.py` stamps every pooled
@@ -339,9 +346,9 @@ Markdown drift is a bug. Prefer editing sections over appending. Delete stale pa
 
 - `config.py` — all hyperparameters as uppercase constants (single source of truth)
 - `model.py` — T1DMAI model class; `build_rope_cache`, `apply_rope`, `attention_weights` (the softmax SDPA forms internally and never returns, tapped by `TemporalSelfAttention.attn_sink`)
-- `data.py` — on-the-fly and cached sample generation; `mask_horizon`, `anchor_step`, `_pad_and_mask`, `BG_MASKED_FEAT`, `zero_dose_fill` / `blind_masked_doses`, and `stored_masked_channel_policy` / `checkpoint_masked_channel_policy` — the SINGLE reader of the stamp's absent-key convention, which every consumer goes through
+- `data.py` — on-the-fly and cached sample generation; `mask_horizon`, `anchor_step`, `sample_gap_patches` / `scenario_gap_patches` / `mask_context_gaps`, `_pad_and_mask`, `BG_MASKED_FEAT`, `zero_dose_fill` / `blind_masked_doses`, and `stored_masked_channel_policy` / `checkpoint_masked_channel_policy` — the SINGLE reader of the stamp's absent-key convention, which every consumer goes through
 - `train.py` — training loop entry point
-- `validate.py <checkpoint>` — `train.py`'s `_run_validation` and table, standalone, at the checkpoint's dims (`finetune._apply_checkpoint_dims`), policy (passed as `blind`) and stored normalization stats; without `--backup` the `val` patients `train.py` draws for that master seed, live or from `--cache-path`; with `--backup` the gap-free runs of the trailing `t1dmdroid_converter.TEST_DAYS`. `overfit_ratio` is simulator-only
+- `validate.py <checkpoint>` — `train.py`'s `_run_validation` and table, standalone, at the checkpoint's dims (`finetune._apply_checkpoint_dims`), policy (passed as `blind`) and stored normalization stats; without `--backup` the `val` patients `train.py` draws for that master seed, live or from `--cache-path`; with `--backup` the gap-free runs of the trailing `t1dmdroid_converter.TEST_DAYS`; `--gap` injects one `data.GAP_SCENARIOS` span into every window. `overfit_ratio` is simulator-only
 - `inference.py` — prediction functions (standard, what-if, rolling), each with an opt-in `return_time`, and `predict_rolling` with an opt-in `return_rolls` (per-roll `context` / `overrides` / sliding-window `offset`, so an attribution pass re-runs ONE roll instead of restating the slide); every one forecasts the trailing `PREDICTION_PATCHES`, and a context patch flagged `bg_masked` passes through as a CGM gap
 - `normalization.py` — channel statistics; `CHANNEL_NAMES`, `SPARSE_LOG1P_CHANNELS`, `RISK_SPACE_CHANNELS`, `load_normalization_stats` (validating)
 - `muon.py` — Muon optimizer implementation

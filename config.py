@@ -148,6 +148,12 @@ AUG_BG_GAIN_SD = 0.0  # log-space sd of a CGM gain on context and target
 AUG_BG_OFFSET_SD = 0.0  # mg/dL sd of a CGM offset on context and target
 AUG_CARB_SCALE_SD = 0.0  # log-space sd of a logged-carb scale
 AUG_CARB_SHIFT_MAX = 0  # steps; logged carb curve shifted uniformly in [-k, k]
+# Synthetic CGM gaps (data.sample_gap_patches): bg withheld, logged doses kept.
+AUG_GAP_PROB = 0.3  # share of training windows given any context gap
+AUG_GAP_MAX_SPANS = 3  # spans per gapped window, uniform in [1, k]
+AUG_GAP_MAX_PATCHES = 72  # span length log-uniform in [1, k] patches
+AUG_GAP_NEAR_ANCHOR_FRAC = 0.5  # share of spans ending just before the anchor patch
+AUG_GAP_NEAR_ANCHOR_LEAD = 12  # such a span ends 1..k patches left of the anchor patch
 # 'K=V,...' overrides of the AUG_* above; read at import so DataLoader workers bind them too.
 AUGMENT_ENV = "T1DMAI_AUG"
 for _kv in filter(None, _os.environ.get(AUGMENT_ENV, "").split(",")):

@@ -28,6 +28,8 @@ def parse_args() -> argparse.Namespace:
                    help="master seed; default the checkpoint's, else config.py's")
     p.add_argument('--no-ema', action='store_true', help='live weights, not the EMA shadow')
     p.add_argument('--device', default=None, help='default cuda, then mps, then cpu')
+    p.add_argument('--gap', default=None,
+                   help='a data.GAP_SCENARIOS key: one fixed CGM gap in every window')
     p.add_argument('--bg-hypo-threshold', type=float, default=config.BG_HYPO_THRESHOLD)
     p.add_argument('--bg-hyper-threshold', type=float, default=config.BG_HYPER_THRESHOLD)
     a = p.parse_args()
@@ -75,9 +77,11 @@ class BackupWindows(torch.utils.data.Dataset):
     ``default_rng([seed, i])``. Stretches too short for any window are dropped."""
 
     def __init__(self, stretches: list[dict[str, np.ndarray]], n_windows: int,
-                 stats: dict[str, dict[str, float]], seed: int, blind: bool) -> None:
-        from data import _build_sample
+                 stats: dict[str, dict[str, float]], seed: int, blind: bool,
+                 gap: str | None = None) -> None:
+        from data import _build_sample, scenario_gap_patches
         self.build = _build_sample
+        self.gaps = None if gap is None else (lambda n: scenario_gap_patches(gap, n))
         self.stats = stats
         self.seed = seed
         self.blind = blind
@@ -102,7 +106,8 @@ class BackupWindows(torch.utils.data.Dataset):
     def __getitem__(self, i: int) -> dict:
         rng = np.random.default_rng([self.seed, i])
         stretch = self.stretches[int(rng.choice(len(self.stretches), p=self.p))]
-        return self.build(stretch, 0.0, self.stats, rng, blind=self.blind)
+        return self.build(stretch, 0.0, self.stats, rng, blind=self.blind,
+                          context_gaps=self.gaps)
 
 
 def main() -> None:
@@ -117,8 +122,12 @@ def main() -> None:
     _apply_checkpoint_dims(ckpt)
 
     import train
-    from data import T1DMDataset, checkpoint_masked_channel_policy, masked_channel_policy
+    from data import (GAP_SCENARIOS, T1DMDataset, checkpoint_masked_channel_policy,
+                      masked_channel_policy)
     from model import T1DMAI
+
+    if a.gap is not None and a.gap not in GAP_SCENARIOS:
+        sys.exit(f'--gap {a.gap!r}: not one of {tuple(GAP_SCENARIOS)}')
     from risk_loss import KendallGalWeighting
 
     blind = checkpoint_masked_channel_policy(ckpt) == masked_channel_policy(blind=True)
@@ -160,12 +169,13 @@ def main() -> None:
             cache_path=a.cache_path,
             cache_partition='val',
             blind=blind,
+            gap_scenario=a.gap,
         )
     else:
         from t1dmdroid_converter import STEPS_PER_DAY, TEST_DAYS
         test_days = TEST_DAYS if a.test_days is None else a.test_days
         dataset = BackupWindows(backup_stretches(a.backup, test_days), a.n_windows, stats,
-                                master_seed, blind)
+                                master_seed, blind, a.gap)
         steps = sum(len(s['bg_observed']) for s in dataset.stretches)
         print(f'{a.backup}: {test_days} test days, {len(dataset.stretches)} stretches, '
               f'{24 * steps / STEPS_PER_DAY:.1f} h, {a.n_windows} windows',

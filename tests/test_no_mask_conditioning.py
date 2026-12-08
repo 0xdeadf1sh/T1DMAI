@@ -69,13 +69,16 @@ def test_build_sample_no_reveal_mask_and_patch_width():
     print(f"\n[DUMP] build_sample | keys={sorted(s.keys())}; patch last-dim={last_dim} ✓")
 
 
-def test_masked_patches_withhold_bg_and_announce_the_bit():
+def test_masked_patches_withhold_bg_and_announce_the_bit(monkeypatch):
     """The trap: no announce loop writes the bit, so left at its 0.0 init it announces
     a withheld patch as OBSERVED, at the right shapes and with a legal-looking z in
-    the bg slot. Assert it REPRODUCES the mask, not that it is somewhere non-zero."""
+    the bg slot. Assert it REPRODUCES the mask, not that it is somewhere non-zero.
+    Gap-free windows; test_context_gaps covers the gap write."""
+    import config
     from data import T1DMDataset, BG_MASKED_FEAT
     from config import PATCH_SIZE, N_INPUT_FEATURES, CHANNEL_TO_FEAT, PREDICTION_PATCHES
     from normalization import CHANNEL_NAMES, normalize
+    monkeypatch.setattr(config, 'AUG_GAP_PROB', 0.0)
 
     stats = _get_stats()
     dataset = T1DMDataset(master_seed=1234, total_steps=8, batch_size=1,
@@ -142,10 +145,12 @@ def test_masked_patches_withhold_bg_and_announce_the_bit():
           f"insulin feat{insulin_feat} conditioned ✓")
 
 
-def test_collate_no_reveal_mask():
+def test_collate_no_reveal_mask(monkeypatch):
     """The announcement bit survives the left-pad, rebased onto the padded axis."""
+    import config
     from data import T1DMDataset, collate_fn, BG_MASKED_FEAT
     from config import PATCH_DIM, N_INPUT_FEATURES, PATCH_SIZE, PREDICTION_PATCHES
+    monkeypatch.setattr(config, 'AUG_GAP_PROB', 0.0)
 
     stats = _get_stats()
     dataset = T1DMDataset(master_seed=42, total_steps=8, batch_size=4,

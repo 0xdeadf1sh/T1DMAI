@@ -10,7 +10,7 @@ import os
 import numpy as np
 import torch
 from torch.utils.data import Dataset
-from typing import Any
+from typing import Any, Callable
 
 from config import (
     PATCH_SIZE, N_INPUT_FEATURES, PATCH_DIM, INPUT_LAYOUT, INPUT_LAYOUTS,
@@ -384,6 +384,7 @@ class T1DMDataset(Dataset):
         cache_partition: str = 'train',
         blind: bool = False,
         max_bolus_only_u: float | None = None,
+        gap_scenario: str | None = None,
     ) -> None:
         self.master_seed = master_seed
         self.blind = blind
@@ -408,6 +409,13 @@ class T1DMDataset(Dataset):
                 f"max_bolus_only_u is a training-only cap; cache_partition="
                 f"{cache_partition!r} must be scored on uncapped windows."
             )
+        # Training draws its own gaps; a held-out slab is gap-free unless a scenario names one.
+        if gap_scenario is not None and gap_scenario not in GAP_SCENARIOS:
+            raise ValueError(f"gap_scenario={gap_scenario!r} must be one of "
+                             f"{tuple(GAP_SCENARIOS)}.")
+        if gap_scenario is not None and cache_partition == 'train':
+            raise ValueError("gap_scenario is for held-out slabs; training draws its own gaps.")
+        self.gap_scenario = gap_scenario
         # (slab_start, slab_size) for this partition; None in on-the-fly mode.
         self._cache_slab: tuple[int, int] | None = None
 
@@ -671,6 +679,14 @@ class T1DMDataset(Dataset):
         if self.cache_partition == 'train':
             traj = augment_trajectory(traj, np.random.default_rng(patient_seed ^ 0xA06_3E7))
         rng = np.random.default_rng(patient_seed ^ 0xDEADBEEF)
+        context_gaps: Callable[[int], np.ndarray] | None = None
+        if self.gap_scenario is not None:
+            scenario = self.gap_scenario
+            context_gaps = lambda n: scenario_gap_patches(scenario, n)  # noqa: E731
+        elif self.cache_partition == 'train':
+            # Own substream, so the gap draw cannot move the window or the arm.
+            gap_rng = np.random.default_rng(patient_seed ^ 0x6A9_5EED)
+            context_gaps = lambda n: sample_gap_patches(n, gap_rng)  # noqa: E731
         return _build_sample(
             data=traj,
             icr=icr,
@@ -681,6 +697,7 @@ class T1DMDataset(Dataset):
             arm=sample_arm,
             arm_bolus_u=doses[0],
             arm_carb_g=doses[1],
+            context_gaps=context_gaps,
         )
 
 
@@ -714,6 +731,60 @@ def anchor_step(n_ctx: int) -> int:
     return n_ctx * PATCH_SIZE - 1
 
 
+# (length, lead) in patches; the span's last patch sits `lead` patches left of the anchor patch.
+GAP_SCENARIOS: dict[str, tuple[int, int] | None] = {
+    'none': None,
+    'far6h': (12, 24),
+    'far24h': (48, 24),
+    'near24h': (48, 2),
+}
+
+
+def _gap_span(n_ctx: int, length: int, lead: int) -> np.ndarray:
+    end = n_ctx - 1 - lead
+    return np.arange(max(end - length + 1, 0), end + 1, dtype=np.int64)
+
+
+def scenario_gap_patches(name: str, n_ctx: int) -> np.ndarray:
+    """A fixed ``GAP_SCENARIOS`` span; clipped at the window's left edge when it overruns."""
+    spec = GAP_SCENARIOS[name]
+    if spec is None:
+        return np.empty(0, dtype=np.int64)
+    return _gap_span(n_ctx, *spec)
+
+
+def sample_gap_patches(n_ctx: int, rng: np.random.Generator) -> np.ndarray:
+    """Context patches to withhold as a CGM gap, sized by config.AUG_GAP_*; may be empty.
+
+    Never the anchor patch ``n_ctx - 1``."""
+    import config as _c
+    if not (_c.AUG_GAP_PROB > 0.0 and rng.random() < _c.AUG_GAP_PROB):
+        return np.empty(0, dtype=np.int64)
+    spans = []
+    for _ in range(int(rng.integers(1, _c.AUG_GAP_MAX_SPANS + 1))):
+        length = int(np.rint(np.exp(rng.uniform(0.0, np.log(_c.AUG_GAP_MAX_PATCHES)))))
+        length = min(max(length, 1), n_ctx - 1)
+        if rng.random() < _c.AUG_GAP_NEAR_ANCHOR_FRAC:
+            lead = int(rng.integers(1, _c.AUG_GAP_NEAR_ANCHOR_LEAD + 1))
+            spans.append(_gap_span(n_ctx, length, min(lead, n_ctx - 2)))
+        else:
+            start = int(rng.integers(0, n_ctx - length))
+            spans.append(np.arange(start, start + length, dtype=np.int64))
+    return np.unique(np.concatenate(spans))
+
+
+def mask_context_gaps(patches: torch.Tensor, n_ctx: int, gap_patches: np.ndarray) -> None:
+    """Withhold bg over ``gap_patches`` of ``patches`` (T, PATCH_DIM), in place; doses stay."""
+    if not len(gap_patches):
+        return
+    assert int(gap_patches.min()) >= 0 and int(gap_patches.max()) < n_ctx - 1, (
+        "a context gap must sit left of the anchor patch")
+    rows = torch.from_numpy(np.asarray(gap_patches, dtype=np.int64))
+    for feat_idx in NON_MASKABLE_FEATS:
+        patches[rows, feat_idx::N_INPUT_FEATURES] = 0.0
+    patches[rows, BG_MASKED_FEAT::N_INPUT_FEATURES] = 1.0
+
+
 def mask_horizon(patches: torch.Tensor, n_ctx: int,
                  blind_fill: dict[int, float] | None = None) -> None:
     """Withhold bg over the trailing PREDICTION_PATCHES of ``patches`` (T, PATCH_DIM), in place.
@@ -740,12 +811,13 @@ def _build_sample(
     arm: int = NO_TAIL_ARM,
     arm_bolus_u: float = 0.0,
     arm_carb_g: float = 0.0,
+    context_gaps: Callable[[int], np.ndarray] | None = None,
 ) -> dict[str, Any]:
     """One training sample from a raw simulator output dict.
 
     Keys out: ``patches``, ``targets``, ``n_context_patches``, ``bg_formula_data``, ``icr``.
     ``boundary`` pins the horizon to the trajectory's last PREDICTION_PATCHES.
-    """
+    ``context_gaps(n_ctx)`` names context patches to withhold as a CGM gap."""
     from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
     bg_raw = data['bg_observed'].astype(np.float32)
     hour_of_day = data['hour_of_day'].astype(np.float32)
@@ -840,6 +912,8 @@ def _build_sample(
     # The horizon withholds bg; under blind, its doses too, at zero-RAW fill rather than z=0.
     blind_fill = zero_dose_fill(stats) if blind else None
     mask_horizon(all_patches_t, n_ctx, blind_fill)
+    if context_gaps is not None:
+        mask_context_gaps(all_patches_t, n_ctx, context_gaps(n_ctx))
     assert all_patches_t.shape[-1] == PATCH_DIM, (
         f"patch row width {all_patches_t.shape[-1]} != PATCH_DIM {PATCH_DIM}"
     )

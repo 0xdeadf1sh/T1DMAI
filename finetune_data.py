@@ -30,7 +30,8 @@ from normalization import (
     CHANNEL_NAMES, RISK_SPACE_CHANNELS, SPARSE_LOG1P_CHANNELS,
     LOG_RATIO_REFS, LOG_RATIO_STATS, log_ratio,
 )
-from data import BG_MASKED_FEAT, _pad_and_mask, blind_masked_doses, zero_dose_fill
+from data import (BG_MASKED_FEAT, _pad_and_mask, blind_masked_doses, mask_context_gaps,
+                  sample_gap_patches, zero_dose_fill)
 from utils import kovatchev_f_np
 from T1DMSIM.simulator import (
     DT_MINUTES, BG_CLAMP_MIN, BG_CLAMP_MAX,
@@ -829,7 +830,12 @@ class FinetuneTrainDataset(torch.utils.data.Dataset):
 
     def __getitem__(self, idx: int) -> dict[str, Any]:
         rng = np.random.default_rng((self.seed, idx))
-        return self._draw_from(rng)
+        sample = self._draw_from(rng)
+        # Own substream: synthetic gaps join the real ones without moving the window draw.
+        n_ctx = sample['n_context_patches']
+        gaps = sample_gap_patches(n_ctx, np.random.default_rng((self.seed, idx, 0x6A9)))
+        mask_context_gaps(sample['patches'], n_ctx, gaps)
+        return sample
 
 
 def finetune_collate_fn(samples: list[dict[str, Any]]) -> dict[str, Any]:

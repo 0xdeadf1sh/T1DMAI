@@ -242,14 +242,16 @@ def test_horizon_bg_is_the_sampled_arms_tail(blosc2_cache: str) -> None:
                    for r in range(_TINY_POOL) for a in range(N_TAIL_ARMS)), i
 
 
-def test_tail_is_never_visible_model_input(blosc2_cache: str) -> None:
+def test_tail_is_never_visible_model_input(blosc2_cache: str, monkeypatch) -> None:
     """Every cached sample masks all PREDICTION_PATCHES tail patches and zeroes their bg.
 
     The tail is behaviour-off: visible, the model reads a counterfactual as observed
-    history and gets the forecast handed to it.
+    history and gets the forecast handed to it. Gap-free windows, so the context is all visible.
     """
+    import config
     from config import N_INPUT_FEATURES, PREDICTION_PATCHES
     from data import T1DMDataset, BG_MASKED_FEAT
+    monkeypatch.setattr(config, 'AUG_GAP_PROB', 0.0)
 
     stats = _model_stats(blosc2_cache)
     ds = T1DMDataset(master_seed=3, total_steps=12, batch_size=2,
