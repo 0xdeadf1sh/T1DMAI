@@ -424,6 +424,7 @@ class T1DMDataset(Dataset):
         self._cache_icr: np.ndarray | None = None
         self._cache_pool_size: int | None = None
         self._cache_n_timesteps: int | None = None
+        self._cache_tail_steps: int | None = None
         self._cache_meta: dict[str, Any] | None = None
         self._cache_tail_dose: bool = False
 
@@ -489,11 +490,11 @@ class T1DMDataset(Dataset):
                     f"and hold at least MIN_CONTEXT_PATCHES={MIN_CONTEXT_PATCHES} "
                     "patches. Rebuild the cache."
                 )
-            if int(meta['tail_steps']) != TAIL_STEPS:
+            if int(meta['tail_steps']) < TAIL_STEPS:
                 raise ValueError(
-                    f"Cache tail_steps={meta['tail_steps']} disagrees with "
-                    f"PREDICTION_PATCHES*PATCH_SIZE={TAIL_STEPS}; the horizon is the "
-                    "tail. Rebuild the cache with --tail-steps to match."
+                    f"Cache tail_steps={meta['tail_steps']} is shorter than "
+                    f"PREDICTION_PATCHES*PATCH_SIZE={TAIL_STEPS}; the horizon is a "
+                    "prefix of the tail. Rebuild the cache with a longer --tail-steps."
                 )
             if tuple(meta['tail_arms']) != TAIL_ARMS:
                 raise ValueError(
@@ -535,6 +536,7 @@ class T1DMDataset(Dataset):
 
             self._cache_pool_size = int(meta['pool_size'])
             self._cache_n_timesteps = int(meta['n_timesteps'])
+            self._cache_tail_steps = int(meta['tail_steps'])
             self._cache_meta = meta
             # Carved now pool_size is known, so a held-out seed never reprojects onto a train row.
             self._cache_slab = _cache_slab_geometry(
@@ -566,11 +568,12 @@ class T1DMDataset(Dataset):
             assert self._cache_pool_size is not None
             assert self._cache_n_timesteps is not None
             assert self._cache_meta is not None
+            assert self._cache_tail_steps is not None
             pool = self._cache_pool_size
             import blosc2
             arrays: dict[str, Any] = {}
             wanted = [(n, (pool, self._cache_n_timesteps)) for n in READ_CACHE_CHANNELS]
-            wanted += [(f'tail_{n}', (pool, N_TAIL_ARMS, TAIL_STEPS))
+            wanted += [(f'tail_{n}', (pool, N_TAIL_ARMS, self._cache_tail_steps))
                        for n in READ_TAIL_CHANNELS]
             if self._cache_tail_dose:
                 wanted += [(f'tail_dose_{n}', (pool, N_TAIL_ARMS))
@@ -660,7 +663,7 @@ class T1DMDataset(Dataset):
             }
             row |= {
                 f'tail_{name}': np.asarray(
-                    cache_arrays[f'tail_{name}'][cache_idx:cache_idx + 1])[0]
+                    cache_arrays[f'tail_{name}'][cache_idx:cache_idx + 1, :, :TAIL_STEPS])[0]
                 for name in READ_TAIL_CHANNELS
             }
             icr = float(cache_icr[cache_idx])

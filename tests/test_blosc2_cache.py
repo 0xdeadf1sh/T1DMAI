@@ -26,6 +26,7 @@ from T1DMSIM.cache_simulator import (
     CACHE_FORMAT_VERSION,
     CHANNEL_NAMES,
     DEFAULT_ROWS_PER_CHUNK,
+    DEFAULT_TAIL_STEPS,
     N_TAIL_ARMS,
     MODALITY_FILE, SKILLS_FILE,
     TAIL_ARMS,
@@ -41,6 +42,7 @@ _TINY_POOL = 4
 _TINY_UNIFORM_PROB = 0.0
 _CONTEXT_STEPS = MAX_CONTEXT_PATCHES * PATCH_SIZE
 _TAIL_STEPS = PREDICTION_PATCHES * PATCH_SIZE
+_CACHE_TAIL_STEPS = DEFAULT_TAIL_STEPS
 
 # the top-level meta.json keys the T1DMDataset loader hard-checks
 _REQUIRED_META_KEYS = (
@@ -111,7 +113,7 @@ def test_cache_layout(blosc2_cache: str) -> None:
     assert meta['cache_format'] == CACHE_FORMAT_VERSION
     assert meta['pool_size'] == _TINY_POOL
     assert meta['n_timesteps'] == _CONTEXT_STEPS == meta['context_steps']
-    assert meta['tail_steps'] == _TAIL_STEPS
+    assert meta['tail_steps'] == _CACHE_TAIL_STEPS
     assert tuple(meta['tail_arms']) == TAIL_ARMS
     assert abs(meta['simulator_warmup_hours'] - _TINY_WARMUP_HOURS) < 1e-6
     assert meta['patient_uniform_sample_prob'] == _TINY_UNIFORM_PROB
@@ -140,7 +142,7 @@ def test_tail_arrays_have_the_contract_shape(blosc2_cache: str) -> None:
     for name in tail_channel_names(False):
         arr = blosc2.open(os.path.join(blosc2_cache, f'tail_{name}.b2nd'), mode='r')
         assert isinstance(arr, blosc2.NDArray)
-        assert tuple(arr.shape) == (_TINY_POOL, N_TAIL_ARMS, _TAIL_STEPS), name
+        assert tuple(arr.shape) == (_TINY_POOL, N_TAIL_ARMS, _CACHE_TAIL_STEPS), name
 
     carb = np.asarray(blosc2.open(
         os.path.join(blosc2_cache, 'tail_total_carb.b2nd'), mode='r')[:])
@@ -149,7 +151,7 @@ def test_tail_arrays_have_the_contract_shape(blosc2_cache: str) -> None:
     # arms 2/3 carry the boundary carbohydrate, arms 1/3 the boundary bolus
     assert (carb[:, 2, 0] > carb[:, 0, 0]).all()
     assert (bolus[:, 1, 0] > bolus[:, 0, 0]).all()
-    print(f"\n[DUMP] tails | arms={TAIL_ARMS} steps={_TAIL_STEPS}")
+    print(f"\n[DUMP] tails | arms={TAIL_ARMS} steps={_CACHE_TAIL_STEPS}")
 
 
 def test_cache_compression_shrinks_disk(blosc2_cache: str) -> None:
@@ -236,8 +238,9 @@ def test_horizon_bg_is_the_sampled_arms_tail(blosc2_cache: str) -> None:
     for i in range(4):
         s = ds[i]
         true_bg = np.asarray(s['bg_formula_data']['true_bg_trajectory'])
-        # one of the four arms, clamped to the physical range by _build_sample
-        arms = np.clip(tail_bg[:, :, :], BG_CLAMP_MIN, BG_CLAMP_MAX)
+        # the horizon-long prefix of one of the four arms, clamped by _build_sample
+        assert _CACHE_TAIL_STEPS > _TAIL_STEPS
+        arms = np.clip(tail_bg[:, :, :_TAIL_STEPS], BG_CLAMP_MIN, BG_CLAMP_MAX)
         assert any(np.allclose(true_bg, arms[r, a], atol=1e-4)
                    for r in range(_TINY_POOL) for a in range(N_TAIL_ARMS)), i
 
@@ -373,14 +376,14 @@ def test_unsupported_cache_format_is_rejected(
 def test_wrong_tail_geometry_is_rejected(
     blosc2_cache: str, tmp_path: pathlib.Path
 ) -> None:
-    """The horizon IS the tail: a tail of another length cannot be consumed."""
+    """The horizon is a prefix of the tail: a shorter tail cannot be consumed."""
     from data import T1DMDataset
 
     bad_dir = str(tmp_path / 'cache_bad_tail')
     shutil.copytree(blosc2_cache, bad_dir)
     with open(os.path.join(bad_dir, 'meta.json')) as f:
         meta = json.load(f)
-    meta['tail_steps'] = _TAIL_STEPS + 6
+    meta['tail_steps'] = _TAIL_STEPS - 6
     with open(os.path.join(bad_dir, 'meta.json'), 'w') as f:
         json.dump(meta, f)
 
