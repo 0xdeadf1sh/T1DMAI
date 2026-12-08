@@ -70,7 +70,7 @@ The whole pipeline lives in exactly three spaces, crossed by exactly two bridge 
 `PREDICTION_PATCHES` horizon patches. The horizon withholds bg (feat 0) and carries the
 `bg_masked` bit; carb and insulin keep their true (training) or announced (inference) values
 there, or `zero_dose_fill` under the blind policy. The head emits a quantile fan for every
-horizon patch. There is no infill, no backcast, no span sampler and no padded head slot.
+horizon patch.
 
 - **The horizon is the window's last `PREDICTION_PATCHES` patches, always.** `data.mask_horizon`
   writes it (bg zeroed, bit set, doses blinded on request); the collate left-pads, so the horizon
