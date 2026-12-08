@@ -385,11 +385,10 @@ accumulation, which flattens the fan into one wide band after the first seam.
 ### Time-of-day probe
 
 A 2-layer SiLU MLP that classifies each horizon patch's absolute hour into
-`TIME_PROBE_N_BINS = round(24 / PREDICTION_HORIZON_HOURS)` circular bins — twelve
-two-hour bins at the released defaults. It runs on every horizon patch, with no
-pooling. There is no clock input, so the hour has to be inferred from the
-trajectory. The bin count is a label-resolution choice: the expression tiles
-24 h exactly, with the horizon entering as the reference length.
+`TIME_PROBE_N_BINS = 12` circular two-hour bins, whatever the forecast horizon:
+the clock's twelve bins are fixed by `T1DMCOMMON/SPEC/invariants.md` §6. It runs
+on every horizon patch, with no pooling. There is no clock input, so the hour has
+to be inferred from the trajectory.
 
 The target is a wrapped-Gaussian soft label over neighbouring bins, of width
 `TIME_PROBE_LABEL_SMOOTH_BINS`, and the loss is cross-entropy against it. Row
@@ -646,7 +645,10 @@ whether or not the band holds its stated level.
 **One forward per batch.** The training objective is the forecast, so
 `val_loss_total`, checkpoint selection and the whole horizon-keyed clinical suite
 are read off the same forward, on the sample as the dataset built it — the dose
-policy included. Because the model is always conditioned, there is one value per
+policy included. That forward is scored twice when the horizon passes 2 h: over
+its first 2 h, under the plain column names, and over the whole horizon, each
+pooled figure again under a `_<H>h` suffix. Per-minute figures appear once.
+Checkpoint selection reads the whole-horizon `val_loss_total`. Because the model is always conditioned, there is one value per
 metric — no second unconditional pass, and no `uncond_*` columns.
 
 ### The forecast protocol

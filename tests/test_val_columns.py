@@ -597,3 +597,34 @@ def test_every_bg_horizon_is_inside_one_forward_and_is_scored(val_metrics):
             f"bg_rmse_{h} is inside the single forward and must still be scored")
         assert val_metrics[f'bg_rmse_{h}_n'] > 0.0
     print(f"[DUMP] bg horizons | {list(train.BG_HORIZONS_MIN)} all scored ✓")
+
+
+def test_slices_merge_into_one_record():
+    """The first 2 h keep their names; the whole horizon's pooled figures take LONG_SUFFIX; a
+    per-minute figure comes from the shortest slice reaching it, never from both."""
+    sfx = train.LONG_SUFFIX
+    short = {'val_loss_total': 1.5, 'clarke_A_pct': 70.0, 'bg_rmse_120': 60.0,
+             'bg_rmse_480': None, 'coverage90@120': 0.8, 'arm_none_coverage90@120': 0.7}
+    whole = {'val_loss_total': 23.0, 'clarke_A_pct': 40.0, 'bg_rmse_120': 61.0,
+             'bg_rmse_480': 92.0, 'coverage90@120': 0.9, 'arm_none_coverage90@120': 0.6}
+    got = train.merge_validation_views([short, whole])
+    assert got == {
+        'val_loss_total': 1.5, f'val_loss_total{sfx}': 23.0,
+        'clarke_A_pct': 70.0, f'clarke_A_pct{sfx}': 40.0,
+        'bg_rmse_120': 60.0, 'bg_rmse_480': 92.0, 'coverage90@120': 0.8,
+        'arm_none_coverage90@120': 0.7, f'arm_none_coverage90@120{sfx}': 0.6,
+    }
+    assert train.merge_validation_views([short]) == {
+        k: v for k, v in short.items() if k != 'bg_rmse_480'}
+
+
+def test_a_pooled_row_prints_a_pair_and_a_per_minute_row_does_not():
+    """A 2 h model has no whole-horizon half: its pooled rows print ``x / —``."""
+    page = train._strip_ansi(train._render_validation_table(
+        1, {'val_loss_total': 1.25, 'bg_rmse_30': 14.0}, None))
+    loss = next(ln for ln in page.splitlines() if 'val_loss_total' in ln)
+    rmse = next(ln for ln in page.splitlines() if 'bg_rmse @30m' in ln)
+    assert ('+1.2500 / ' + ('—' if not train.LONG_VALIDATION else '')) in loss, loss
+    assert ' / ' not in rmse.split('│')[2], rmse
+    assert train.is_paired_key('clarke_A_pct') and not train.is_paired_key('crps@30')
+    assert not train.is_paired_key('tod_mae_h') and not train.is_paired_key('bg_rmse_30_n')
