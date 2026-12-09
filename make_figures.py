@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -72,6 +73,12 @@ def _read_csv(path: Path) -> dict[str, np.ndarray]:
     return {k: np.asarray(v, dtype=float) for k, v in cols.items()}
 
 
+def selection_loss_key(columns) -> str:
+    """The validation-loss column checkpoint selection used: the whole horizon's when logged."""
+    return next((c for c in columns if re.fullmatch(r"val_loss_total_\d+h", c)),
+                "val_loss_total")
+
+
 def _ema(x: np.ndarray, alpha: float = 0.05) -> np.ndarray:
     out = np.empty_like(x)
     out[0] = x[0]
@@ -109,7 +116,7 @@ def fig_loss(train, val, outdir: Path) -> None:
     ax.plot(s_train, l_train, color="#9bb6d6", linewidth=0.7, alpha=0.65, label="train loss (per-100-step)")
     ax.plot(s_train, l_ema, color="#1f4e8c", linewidth=1.4, label="train loss (EMA-smoothed)")
     s_val = val["step"]
-    v_total = val["val_loss_total"]
+    v_total = val[selection_loss_key(val)]
     ax.plot(s_val, v_total, color="#c5343c", linewidth=1.7, label="validation loss")
     _annotate_best(ax, s_val, v_total, "best val {val:.4f} @ step {step}", color="#c5343c")
     ax.set_xlabel("training step")
@@ -324,7 +331,8 @@ def fig_summary(train, val, outdir: Path) -> None:
     ax = fig.add_subplot(gs[0, :])
     ax.plot(s_t, l_t, color="#9bb6d6", linewidth=0.5, alpha=0.6)
     ax.plot(s_t, _ema(l_t, 0.04), color="#1f4e8c", linewidth=1.4, label="train (EMA)")
-    ax.plot(s_v, val["val_loss_total"], color="#c5343c", linewidth=1.6, label="validation")
+    ax.plot(s_v, val[selection_loss_key(val)], color="#c5343c", linewidth=1.6,
+            label="validation")
     ax.set_title("Loss"); ax.set_xlabel("step"); ax.set_ylabel("total loss")
     ax.legend(loc="upper right")
 
@@ -724,8 +732,8 @@ def run() -> None:
         "final_step": int(train["step"][-1]),
         "figures": figures,
         "best": {
-            "val_loss_total": _best("val_loss_total", higher=False),
-            "val_loss_step": _best_step("val_loss_total", higher=False),
+            "val_loss_total": _best(selection_loss_key(val), higher=False),
+            "val_loss_step": _best_step(selection_loss_key(val), higher=False),
             "mard_30m": _best("evalfix_mard@30", higher=False),
             "clarke_A_30m": _best("evalfix_clarke_A@30", higher=True),
             "hypo_recall": _best("hypo_recall", higher=True),

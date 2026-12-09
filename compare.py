@@ -22,6 +22,7 @@ MODEL_ROOT = os.path.join(ROOT, 'models')
 
 sys.path.insert(0, os.path.join(ROOT, 'metrics'))
 import figstyle as fs                                     # type: ignore[import]  # noqa: E402
+from make_figures import selection_loss_key                              # noqa: E402
 
 import matplotlib.pyplot as plt                                          # noqa: E402
 from matplotlib.lines import Line2D                                      # noqa: E402
@@ -365,9 +366,10 @@ def fig_pretrain(M: dict) -> None:
         drew = False
         for s in SIZES:
             cols = M['size'][s][src]
-            if xk not in cols or yk not in cols:
+            yk_s = selection_loss_key(cols) if yk == 'val_loss_total' else yk
+            if xk not in cols or yk_s not in cols:
                 continue
-            x, y = cols[xk], cols[yk]
+            x, y = cols[xk], cols[yk_s]
             ok = np.isfinite(x) & np.isfinite(y)
             if not ok.any():
                 continue

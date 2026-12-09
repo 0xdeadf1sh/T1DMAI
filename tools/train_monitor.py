@@ -205,10 +205,10 @@ def status(run: str, mon: Monitor, total_steps: int | None, stale_s: float) -> T
     if "gpu_memory_mb" in last:
         t.add_row("gpu mem", f"{last['gpu_memory_mb']:,.0f} MB", "")
     if run == "train":
-        if "val_loss_total" in val:
-            t.add_row("last val", f"{val['val_loss_total']:.4f}   (step {int(val['step']):,})",
-                      "val_loss_total")
-        if b := best(mon.series("val_loss_total"), lower=True):
+        sel = next((k for k in val if re.fullmatch(r"val_loss_total_\d+h", k)), "val_loss_total")
+        if sel in val:
+            t.add_row("last val", f"{val[sel]:.4f}   (step {int(val['step']):,})", sel)
+        if b := best(mon.series(sel), lower=True):
             t.add_row("best val", f"{b[1]:.4f}   (step {int(b[0]):,})",
                       "checkpoint selection metric")
     elif "mean_dts_a" in val:

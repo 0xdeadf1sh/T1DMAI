@@ -239,7 +239,7 @@ def test_horizon_bg_is_the_sampled_arms_tail(blosc2_cache: str) -> None:
         s = ds[i]
         true_bg = np.asarray(s['bg_formula_data']['true_bg_trajectory'])
         # the horizon-long prefix of one of the four arms, clamped by _build_sample
-        assert _CACHE_TAIL_STEPS > _TAIL_STEPS
+        assert _CACHE_TAIL_STEPS >= _TAIL_STEPS
         arms = np.clip(tail_bg[:, :, :_TAIL_STEPS], BG_CLAMP_MIN, BG_CLAMP_MAX)
         assert any(np.allclose(true_bg, arms[r, a], atol=1e-4)
                    for r in range(_TINY_POOL) for a in range(N_TAIL_ARMS)), i

@@ -1635,7 +1635,7 @@ def _write_training_summary(
         latest_val = val_history[-1]
         overfit_summary = {
             'latest_step': latest_val.get('step'),
-            'val_loss': latest_val.get('val_loss_total'),
+            'val_loss': latest_val.get(full_horizon_key('val_loss_total')),
             'train_loss_at_val': latest_val.get('train_loss_ema'),
             'overfit_ratio': latest_val.get('overfit_ratio'),
             'best_val_loss': best_val_loss,
@@ -1986,6 +1986,7 @@ def _forecast_fan_columns(
     group: np.ndarray,
     observed_days: "float | None",
     n_patches: int = PREDICTION_PATCHES,
+    per_d_observed_days: "float | None" = None,
 ) -> dict[str, Any]:
     """Forecast protocol scoring-rule columns, per d, over the first ``n_patches``.
     q (N,PATCH_SIZE,N_QUANTILES) and true (N,PATCH_SIZE) mg/dL, already out of risk space. Patch p
@@ -2029,7 +2030,11 @@ def _forecast_fan_columns(
         out[f'_fan_joint_width@{h}'] = _absent_if_nan(jt.mean_width if jt else None)
         out[f'_fan_joint_n@{h}'] = float(jt.n if jt else 0)
 
-    def _alarm_columns(curve: "AlarmCurve | None", suffix: str) -> None:
+    # Per-d false alarms/day share one exposure across slices, so 2 h and 8 h rows compare.
+    fa_scale = (observed_days / per_d_observed_days
+                if observed_days and per_d_observed_days else 1.0)
+
+    def _alarm_columns(curve: "AlarmCurve | None", suffix: str, scale: float = 1.0) -> None:
         """One curve's three figures at every swept τ. Detection rate, false alarms per day and
         median lead travel together: a rate bought at a two-minute lead is not a usable alarm
         and the rate alone cannot show it."""
@@ -2048,6 +2053,7 @@ def _forecast_fan_columns(
                 else:
                     det = _absent_if_nan(point.detection_rate)
                     fa = _absent_if_nan(point.false_alarms_per_day)
+                    fa = None if fa is None else fa * scale
                     lead = _absent_if_nan(point.median_lead_min)
             out[f'alarm_hypo_det@{tag}{suffix}'] = det
             out[f'alarm_hypo_fa_day@{tag}{suffix}'] = fa
@@ -2063,7 +2069,7 @@ def _forecast_fan_columns(
         curve = alarm.by_d.get(dd)
         out[f'alarm_hypo_n_events@{h}'] = (
             None if curve is None else float(curve.deployed.n_events))
-        _alarm_columns(curve, f'@{h}')
+        _alarm_columns(curve, f'@{h}', fa_scale)
     return out
 
 
@@ -2778,6 +2784,7 @@ def _finalize_validation_view(st: dict[str, Any], n_p: int) -> dict[str, Any]:
 
         # its whole zone, so exposure is n_win zones; an ISSUANCE rate at 5-min cadence issues more.
         observed_days = n_win * (P * S * STEP_MINUTES / 60.0) / 24.0
+        per_d_days = n_win * (min(P, _SHORT_PATCHES) * S * STEP_MINUTES / 60.0) / 24.0
         result.update(_forecast_fan_columns(
             q_fan.reshape(n_win * P, S, K),
             t_fan.reshape(n_win * P, S),
@@ -2785,6 +2792,7 @@ def _finalize_validation_view(st: dict[str, Any], n_p: int) -> dict[str, Any]:
             np.repeat(np.arange(n_win, dtype=np.int64), P),
             observed_days,
             n_patches=P,
+            per_d_observed_days=per_d_days,
         ))
 
     def _curve_corr(prefix: str) -> float | None:
@@ -3646,7 +3654,7 @@ def train(
             # Keeps native ints where CSV rounds; extended BY HAND alongside every CSV addition.
             val_record = {
                 'step': step,
-                'val_loss_total': round(val_total, 6),
+                'val_loss_total': round(val_metrics['val_loss_total'], 6),
                 'val_loss_Q': round(val_metrics['val_loss_Q'], 6),
                 'val_loss_D': round(val_metrics['val_loss_D'], 6),
                 'val_loss_M': round(val_metrics['val_loss_M'], 6),
@@ -3775,8 +3783,9 @@ def train(
                 val_record[f'alarm_hypo_n_events@{h}'] = val_metrics.get(
                     f'alarm_hypo_n_events@{h}')
             if LONG_VALIDATION:
+                _dec = dict(_val_log_columns())
                 val_record.update({
-                    k: (_r(v, 6) if k.startswith('val_loss_') else _r(v))
+                    k: _r(v, _dec.get(k, 4))
                     for k, v in val_metrics.items()
                     if k.endswith(LONG_SUFFIX) and not k.startswith('_')})
             val_history.append(val_record)

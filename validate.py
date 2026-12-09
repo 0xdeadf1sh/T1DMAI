@@ -188,7 +188,8 @@ def main() -> None:
     # The ratio compares against the simulator training stream; a phone record is another domain.
     if a.backup is None and ckpt.get('loss_ema') is not None:
         metrics['train_loss_ema'] = ckpt['loss_ema']
-        metrics['overfit_ratio'] = train._overfit_ratio(metrics['val_loss_total'], ckpt['loss_ema'])
+        metrics['overfit_ratio'] = train._overfit_ratio(
+            metrics[train.full_horizon_key('val_loss_total')], ckpt['loss_ema'])
     print(train._render_validation_table(int(ckpt.get('step') or 0), metrics))
 
 

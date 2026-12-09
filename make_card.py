@@ -13,7 +13,7 @@ from pathlib import Path
 # config: fallback for consts absent from the checkpoint (DILATE_ALPHA/GAMMA, QUANTILE_LEVELS)
 import config
 # CGEGA_COLUMNS_TRUSTWORTHY gates the validation log's cgega_* columns; see its own comment
-from make_figures import CGEGA_COLUMNS_TRUSTWORTHY
+from make_figures import CGEGA_COLUMNS_TRUSTWORTHY, selection_loss_key
 
 import numpy as np
 import matplotlib as mpl
@@ -998,7 +998,7 @@ def card_metrics_card(cfg: dict, val: dict[str, np.ndarray]) -> None:
 
     sections = [
         ("Loss & overall accuracy", NAVY,
-         [("val_loss_total",  False, "total loss (lower better)",  "{:.4f}", "{:.4f}"),
+         [(selection_loss_key(val), False, "total loss (lower better)", "{:.4f}", "{:.4f}"),
           ("evalfix_mard@30",     False, "MARD @30m %",             "{:.2f}", "{:.2f}"),
           ("evalfix_mard@60",     False, "MARD @60m %",             "{:.2f}", "{:.2f}"),
           ("evalfix_mard@120",    False, "MARD @120m %",            "{:.2f}", "{:.2f}"),
