@@ -27,7 +27,7 @@ RUNS = {
         "files": ("training_log.csv", "validation_log.csv"),
         "charts": [
             ("Loss  (lower is better)",
-             [r"loss_total", r"loss_ema", r"val_loss_total"], WAIT_LOG, None),
+             [r"loss_total", r"loss_ema", r"val_loss_total(_\d+h)?"], WAIT_LOG, None),
             ("Loss terms", [r"loss_Q", r"loss_D", r"loss_tod"], WAIT_LOG, None),
             ("BG RMSE, held-out  (mg/dL)", [r"bg_rmse_\d+"], WAIT_VAL, None),
             ("90% band coverage, held-out  (target 0.90)", [r"coverage90@\d+"], WAIT_VAL, 0.9),
@@ -117,8 +117,12 @@ class Monitor:
 
     def keys(self, pattern: str) -> list[str]:
         rx = re.compile(pattern)
-        return [k for log in self.logs for k in (log.header or ())
-                if k != "step" and rx.fullmatch(k)]
+        ks = [k for log in self.logs for k in (log.header or ())
+              if k != "step" and rx.fullmatch(k)]
+        # A long-horizon run plots the selected whole-horizon loss, not its 2 h slice.
+        if any(re.fullmatch(r"val_loss_total_\d+h", k) for k in ks):
+            ks = [k for k in ks if k != "val_loss_total"]
+        return ks
 
     def series(self, key: str):
         for log in self.logs:

@@ -88,13 +88,16 @@ def _cf_median(v: "list[float]") -> "float | None":
 
 
 def load_reference(path: str = REFERENCE_FILE) -> "dict[str, Any] | None":
-    """The measured reference, or None when the file is absent or not this schema."""
+    """The measured reference, or None when the file is absent, not this schema, or measured
+    over another horizon than the model's."""
     try:
         with open(path) as fh:
             doc = json.load(fh)
     except (OSError, ValueError):
         return None
     if not isinstance(doc, dict) or doc.get('schema') != SCHEMA:
+        return None
+    if doc.get('tail_steps') != PREDICTION_PATCHES * PATCH_SIZE:
         return None
     return doc
 
