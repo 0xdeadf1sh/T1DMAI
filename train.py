@@ -996,9 +996,8 @@ def _render_validation_table(
                      prev_key=_key, direction='lower')
         elif LONG_VALIDATION:
             # The reference is measured over the whole horizon, so it cannot tier the 2 h half.
-            info_row(_label, val_metrics.get(_key), fmt='{:.6f}',
-                     target=f'<{_rough_ref:.6f} ({LONG_SUFFIX[1:]})',
-                     prev_key=_key, direction='lower')
+            info_row(f'{_label} (ref <{_rough_ref:.6f} @{LONG_SUFFIX[1:]})',
+                     val_metrics.get(_key), fmt='{:.6f}', prev_key=_key, direction='lower')
         else:
             lower_row(_label, val_metrics.get(_key), _rough_ref, fmt='{:.6f}',
                       warn_mult=2.0, prev_key=_key)

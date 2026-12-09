@@ -60,6 +60,18 @@ def test_an_8h_config_writes_every_declared_column_and_selects_on_8h():
     assert ' / ' in loss and '—' not in loss.split('│')[2], loss
 
 
+def test_a_long_run_shows_the_roughness_reference_in_the_label(monkeypatch):
+    doc = {'figures': {'median_roughness': {'value': 0.008001},
+                       'median_roughness_far': {'value': 0.005175}}}
+    monkeypatch.setattr(train, 'LONG_VALIDATION', True)
+    monkeypatch.setattr(train, 'LONG_SUFFIX', '_8h')
+    monkeypatch.setattr(train.sim_dose_reference, 'load_reference', lambda *a, **k: doc)
+    page = train._strip_ansi(train._render_validation_table(
+        1, {'median_roughness': 1e-5, 'median_roughness_far': 2e-5}, None))
+    assert 'median_roughness (ref <0.008001 @8h)' in page, page
+    assert 'far (last patch) (ref <0.005175 @8h)' in page, page
+
+
 def test_per_d_false_alarms_use_the_per_d_exposure():
     rng = np.random.default_rng(0)
     n_win, p, s = 40, 4, train.PATCH_SIZE
