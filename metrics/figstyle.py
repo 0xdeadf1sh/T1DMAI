@@ -1,7 +1,6 @@
 """Shared figure chrome for the top-level ``metrics/`` probes: one palette, one look.
-COHORT = identity, never reassigned; DOSE_CARB/DOSE_INS = ordinal, light→dark; PAIR =
-before→after, one hue two shades. Palette passes the dataviz validator's CVD/contrast
-gates (trio worst CVD ΔE 9.2; Aqua 2.74:1 needs direct value labels)."""
+COHORT = identity, never reassigned; DOSE_CARB/DOSE_INS = ordinal, light→dark; PAIR = before→after.
+Passes the dataviz CVD/contrast gates (trio worst ΔE 9.2); Aqua 2.74:1 needs direct value labels."""
 from __future__ import annotations
 
 import os
@@ -95,10 +94,7 @@ def zeroline(ax) -> None:
 
 
 def bar_labels(ax, bars, fmt: str = '{:.2f}', dy: float = 2.0, tops=None) -> None:
-    """Value at the cap of every column.
-
-    ``tops`` overrides the label anchor, so a column with an error bar labels above the whisker.
-    """
+    """Value at the cap of every column; ``tops`` moves the anchor above an error bar."""
     for k, b in enumerate(bars):
         h = b.get_height()
         if h is None or h != h:
@@ -154,9 +150,7 @@ def cohort_legend(fig, dss, y: float = 0.975):
 
 def dumbbell_rows(ax, labels: list[str], before: list[float], after: list[float],
                   fmt: str = '{:.2f}') -> None:
-    """Before→after rows: one hue in two shades, joined, values direct-labelled.
-
-    A row whose two ends nearly coincide gets ONE combined ``a → b`` label past the outer end."""
+    """Before→after rows: one hue in two shades, joined, values direct-labelled."""
     vals = [v for v in list(before) + list(after) if v is not None]
     span = (max(vals) - min(vals)) or 1.0
     for y, (a, b) in enumerate(zip(before, after)):

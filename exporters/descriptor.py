@@ -44,8 +44,7 @@ def build_descriptor(
 ) -> dict[str, Any]:
     """Assemble the descriptor dict. Pure data, no I/O.
     seq_len is the graph's fixed T. head is write_head_weights's block; absent, no adapter seam.
-    model_card is display-only, outside the Rust contract — parse_descriptor ignores it.
-    """
+    model_card is display-only, outside the Rust contract — parse_descriptor ignores it."""
     risk_lo = _KOVATCHEV_SCALE * (math.log(_BG_CLAMP_MIN) ** _KOVATCHEV_POWER - _KOVATCHEV_OFFSET)
     risk_hi = _KOVATCHEV_SCALE * (math.log(_BG_CLAMP_MAX) ** _KOVATCHEV_POWER - _KOVATCHEV_OFFSET)
 
@@ -263,9 +262,7 @@ def _sim_reference_metrics(checkpoint: dict[str, Any]) -> dict[str, Any]:
 
 def build_model_card(model, checkpoint: dict[str, Any]) -> dict[str, Any]:
     """The display-only model_card: param count plus held-out reference metrics.
-
-    Simulator validation the run selected on: a reference, never on-device realized accuracy.
-    """
+    Simulator validation the run selected on: a reference, never on-device realized accuracy."""
     return {
         "param_count": int(sum(p.numel() for p in model.parameters())),
         "val_step": int(

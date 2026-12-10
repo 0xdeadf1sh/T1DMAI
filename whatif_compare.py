@@ -1,8 +1,6 @@
 """Compare two checkpoints' counterfactual dose response on identical windows; prints one table.
-
-whatif.py's probe, on fresh simulator test patients and on the patient's own record from a backup,
-with the insulin ladder injected twice: the simulator's gamma and the phone's logged bolus shape.
-Every figure is a response against that model's own no-dose baseline."""
+whatif.py's probe on simulator patients and a backup's record. Every figure is a response against
+that model's own no-dose baseline."""
 from __future__ import annotations
 
 import argparse

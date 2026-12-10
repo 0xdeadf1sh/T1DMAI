@@ -1,8 +1,6 @@
 """Convert a T1DMDROID ``.t1dmbak`` backup into a finetune cache, last N days held out as test.
-
-Pool ``phone`` in ``finetune_data``'s format. BG: measured, NORMAL-flagged grid samples. Carb and
-insulin: logged events per ``SPEC/invariants.md`` §5, as curves and as point events; ``exg``
-grams are read past. Each sensor's NORMAL readings: one more subject, cut at the test boundary."""
+BG: measured, NORMAL-flagged grid samples, one subject per sensor, cut at the test boundary.
+Carb/insulin: logged events per SPEC/invariants.md §5, curves and point events; ``exg`` skipped."""
 
 import argparse
 import base64

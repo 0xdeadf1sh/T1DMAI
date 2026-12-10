@@ -115,10 +115,7 @@ class _Series:
 
 
 class _Cell:
-    """One (protocol, d) cell: the composed series, and every layer's own.
-
-    rollout's 0.5A+0.5I residual puts 0.5**N_LAYERS of mass on the query by construction,
-    making mass_own_span incomparable across capacities. final_layer is the depth-free series."""
+    """One (protocol, d) cell: the composed series, and every layer's own."""
 
     def __init__(self) -> None:
         self.rollout = _Series()
@@ -218,10 +215,7 @@ def _plot_profile(ax, x, cell: dict, which: str, color: str, label: str,
 
 
 def fig_profile(res: dict) -> str:
-    """Offset profile, faceted by d.
-
-    The raw final layer rather than the composed row: the composition's residual
-    term is depth-dependent."""
+    """Offset profile, faceted by d."""
     x = _hours(res)
     ds = sorted({d for p in _protocols(res) for d, _ in _cells(res, p)})[:4]
     fig, axes = plt.subplots(2, 2, figsize=(12.5, 8.4), sharex=True)
@@ -391,10 +385,7 @@ CASE_VIEW_PATCHES = 96                     # 48 h of context either side of the 
 
 
 def _pick_window(seg, stride: int) -> int | None:
-    """The eligible window carrying the most announced carbohydrate and insulin.
-
-    Each channel is scored on its own scale before summing, since a gram and a unit are not
-    comparable quantities."""
+    """The eligible window carrying the most announced carbohydrate and insulin."""
     n = (len(seg) // PATCH_SIZE) * PATCH_SIZE
     if n < CTX + PRED:
         return None
@@ -549,9 +540,7 @@ def fig_case(a, cgm: np.ndarray, span: tuple[int, int], n_ctx: int, proto: str,
 
 def cases(model, stats: dict, device, segs: list, stride: int, seed: int,
           res: dict) -> list[str]:
-    """One case figure per protocol for each of the first ``N_CASES`` patients.
-
-    Explains the whole span, not one slot of it. Returns the repo-relative paths written."""
+    """One case figure per protocol per patient (first ``N_CASES``); returns relative paths."""
     del seed
     paths: list[str] = []
     for k, seg in enumerate(segs[:N_CASES]):

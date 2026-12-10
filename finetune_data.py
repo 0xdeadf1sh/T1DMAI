@@ -1,8 +1,5 @@
 """MetaboNet + DiaData merge into a finetuning cache; gap-aware datasets over it.
-
-``python finetune_data.py build`` writes bg/carb/insulin channels via the
-event-to-curve rules of ``T1DMCOMMON/SPEC/invariants.md`` §5; a gap patch is
-flagged bg_masked. ``_normalize_features`` mirrors ``data._build_sample``'s transform."""
+``_normalize_features`` mirrors ``data._build_sample``'s transform."""
 
 import argparse
 import io
@@ -150,11 +147,8 @@ def _events_to_curves(
     bolus_type: str | None,
     basal_type: str | None,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]]:
-    """(carb_curve, insulin_curve, events), each array (n,) float32.
-
-    Curves are amount/step; ``events`` holds EVENT_CHANNELS, the same doses at their onset slot.
-    ``is_mdi`` is PER ROW: ShanghaiT1DM mixes MDI injections with pump slots in one
-    record; a 20 U injection through the rapid kernel would peak 10x too high."""
+    """(carb_curve, insulin_curve, events), each (n,) float32; curves are amount/step.
+    ``is_mdi`` is PER ROW: ShanghaiT1DM mixes MDI injections with pump slots in one record."""
     carb_out = np.zeros(n, dtype=np.float64)
     ins_out = np.zeros(n, dtype=np.float64)
     carb_pts = _SlotDoses(n, 'gi')
@@ -318,9 +312,7 @@ def _collect_parquet(path: str, keep: dict[tuple[str, str], dict] | None,
                      on_source_end, limit_subjects: int | None,
                      is_test: bool) -> None:
     """Stream a MetaboNet parquet grouped by contiguous source blocks.
-
-    ``keep``: accumulate every subject (test pass, in RAM). ``on_source_end(source,
-    subjects)``: called per finished source (train pass). ``is_test`` stamps each row."""
+    ``keep``: all subjects in RAM (test pass); ``on_source_end``: per source (train pass)."""
     import pyarrow.parquet as pq
     pf = pq.ParquetFile(path)
     cur_source: str | None = None
@@ -565,11 +557,8 @@ STATS_SPARSE_Z_MAX = 12.0
 
 def compute_cache_stats(cache: 'FinetuneCache',
                         layout: str = INPUT_LAYOUT) -> dict[str, dict[str, float]]:
-    """Per-channel mean/std of ``layout`` fit over SAMPLER-DRAWN training windows.
-
-    Raw-step fit overweighs DiaData (43% of steps vs ~20% sampler draw), so this
-    replays the training draw law (STATS_FIT_WINDOWS windows) and pools steps in
-    ``_normalize_features`` space; test-period steps never enter."""
+    """Per-channel mean/std of ``layout`` over SAMPLER-DRAWN training windows, never test steps.
+    A raw-step fit overweighs DiaData (43% of steps vs ~20% of sampler draws)."""
     ds = FinetuneTrainDataset(cache, stats=None, seed=STATS_FIT_SEED,
                               total_steps=1, batch_size=1)
     rng = np.random.default_rng(STATS_FIT_SEED)
@@ -622,7 +611,6 @@ def _normalize_features(bg: np.ndarray, ch: dict[str, np.ndarray],
                         stats: dict[str, dict[str, float]],
                         no_carbs: bool = False) -> np.ndarray:
     """(N, N_INPUT_FEATURES) z-space stack of the bound layout; NaN bg must be pre-filled.
-
     ``ch`` is a cache slice; its own ``bg`` is ignored in favour of the filled ``bg``."""
     feats = np.zeros((len(bg), N_INPUT_FEATURES), dtype=np.float32)
     for c, name in enumerate(CHANNEL_NAMES):
@@ -659,11 +647,7 @@ _BG_GAP_FILL_MGDL = 120.0  # written only into masked patches, whose bg input is
 def _assemble_sample(feats: np.ndarray, bg: np.ndarray,
                      gap_patches: np.ndarray, seq_len: int, n_ctx: int,
                      blind_fill: dict[int, float] | None = None) -> dict[str, Any]:
-    """Shared tail of the train/eval sample builders. ``bg`` raw mg/dL with NaN context gaps.
-
-    The horizon and every context gap patch are withheld and flagged bg_masked; under
-    ``blind_fill`` the horizon withholds its doses too, a gap keeps what was logged. The anchor
-    is the last measured context step."""
+    """Shared tail of the train/eval sample builders; ``bg`` is raw mg/dL with NaN context gaps."""
     assert seq_len == n_ctx + PREDICTION_PATCHES, (seq_len, n_ctx)
     assert not len(gap_patches) or int(gap_patches.max()) < n_ctx, (
         "a gap patch sits in the horizon")
@@ -700,11 +684,8 @@ def _assemble_sample(feats: np.ndarray, bg: np.ndarray,
 
 
 class FinetuneTrainDataset(torch.utils.data.Dataset):
-    """Tempered-source sampling over the cache's train-period steps.
-
-    Draw per index: pool (diadata w.p. ``diadata_frac``, else metabonet or phone), source ``p ∝
-    n_subjects^source_alpha``, subject uniform, window rejection-sampled under the
-    gap budget, retried WITHIN the drawn (pool, source). Deterministic in ``(seed, idx)``."""
+    """Tempered-source sampling over the train-period steps; deterministic in ``(seed, idx)``.
+    Windows are rejection-sampled under the gap budget, retried WITHIN the drawn (pool, source)."""
 
     def __init__(self, cache: FinetuneCache, stats: dict[str, dict[str, float]] | None,
                  seed: int, total_steps: int, batch_size: int,
@@ -840,7 +821,6 @@ class FinetuneTrainDataset(torch.utils.data.Dataset):
 
 def finetune_collate_fn(samples: list[dict[str, Any]]) -> dict[str, Any]:
     """Left-padded batch; the attention mask is read off the bit, so context gaps are withheld.
-
     Keys: patches (B,T,PATCH_DIM), targets (B,P,S) mg/dL, attn_mask (B,T,T), last_bg (B,)."""
     B = len(samples)
     seq_lens = [s['n_context_patches'] + PREDICTION_PATCHES for s in samples]
@@ -869,10 +849,7 @@ def finetune_collate_fn(samples: list[dict[str, Any]]) -> dict[str, Any]:
 def build_eval_windows(cache: FinetuneCache, n_windows: int,
                        seed: int) -> list[tuple[int, int]]:
     """(subject_index, origin_step) pairs over the test-period steps.
-
-    Origin must: be ``is_test``-flagged, have >= MIN_CONTEXT_PATCHES history with
-    its anchor patch fully measured, truth at >= 1 of the four horizon steps, and
-    clear EVAL_GAP_BUDGET over trailing context. Stricter than the leaderboard template."""
+    Stricter than the leaderboard template (anchor measured, truth in horizon, EVAL_GAP_BUDGET)."""
     assert n_windows > 0, 'n_windows must be positive (0 would score millions)'
     cands_subj: list[np.ndarray] = []
     cands_step: list[np.ndarray] = []

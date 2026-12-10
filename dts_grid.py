@@ -1,7 +1,6 @@
 """DTS Error Grid (Klonoff et al. 2024, J Diabetes Sci Technol 18(6):1346-1361; public domain).
-Risk function (not the vertex table) is authoritative; tests/test_dts_grid.py pins it to all 16
-Table A1 vertices within 1.11 mg/dL. The 50 mg/dL per-argument clamp is a RECONSTRUCTION from
-prose. Fed true-vs-predicted BG at one horizon, not simultaneous monitor readings."""
+The risk function, not the vertex table, is authoritative. The 50 mg/dL per-argument clamp is a
+RECONSTRUCTION from prose. Fed true-vs-predicted BG at one horizon, not simultaneous readings."""
 from __future__ import annotations
 
 import numpy as np

@@ -1,6 +1,5 @@
 """ExecuTorch Vulkan (GPU) exporter: the XNNPACK exporter's graph under VulkanPartitioner.
-Barely delegating is a STOP: fragmented GPU subgraphs lose to XNNPACK CPU, the authority.
-"""
+Barely delegating is a STOP: fragmented GPU subgraphs lose to XNNPACK CPU, the authority."""
 
 from __future__ import annotations
 
@@ -29,10 +28,8 @@ def executorch_version() -> str:
 
 def install_vulkan_preprocess_fake_mode_fix() -> None:
     """Cure the ExecuTorch-1.3.1 Vulkan-preprocess FakeTensorMode mismatch. Safe to call twice.
-    A lifted-constant placeholder unwrapped to its real .constant yields zero fake inputs, so
-    call spawns a fresh FakeTensorMode and re-trace hits a fake-mode mismatch AssertionError.
-    Returning the FAKE val instead keeps every pass on the graph's own mode; numerically exact.
-    """
+    An unwrapped lifted-constant placeholder yields zero fake inputs, so the re-trace spawns a fresh
+    FakeTensorMode and asserts; returning the FAKE val keeps every pass on the graph's own mode."""
     from executorch.exir import pass_base as _pb
 
     if getattr(_pb._ExportPassBase, "_t1dm_fake_mode_fix", False):
@@ -91,8 +88,7 @@ def _target_name_node(n) -> str:
 def serialize_vulkan_pte(wrapper, patches, struct, out_path: str, force_fp16: bool = False) -> dict:
     """to_edge_transform_and_lower(Vulkan) -> to_executorch -> out_path, plus a program census.
     Needs install_vulkan_preprocess_fake_mode_fix() first. force_fp16 maps GPU tensors to fp16
-    storage/compute, constants clamped to fp16 range; I/O staging buffers stay fp32.
-    """
+    storage/compute, constants clamped to fp16 range; I/O staging buffers stay fp32."""
     from executorch.exir import to_edge_transform_and_lower
     from executorch.backends.vulkan.partitioner.vulkan_partitioner import VulkanPartitioner
 
@@ -142,8 +138,7 @@ def serialize_vulkan_pte(wrapper, patches, struct, out_path: str, force_fp16: bo
 def cpu_faithful_deltas(wrapper, patches, struct) -> dict:
     """Host check: SAME graph on PORTABLE CPU runtime, head_raw and time_logits vs eager forward.
     pip ExecuTorch carries no VulkanBackend (Android-only, vendored AAR), so GPU numerics is a
-    DEVICE measurement vs fp32 XNNPACK; this only proves the exported graph is faithful.
-    """
+    DEVICE measurement vs fp32 XNNPACK; this only proves the exported graph is faithful."""
     import config as _cfg
     from executorch.exir import to_edge_transform_and_lower
     from exporters.executorch_xnnpack import run_pte_outputs
@@ -226,8 +221,7 @@ class _SkipCapture(logging.Handler):
 def partition_report(wrapper, patches, struct) -> dict:
     """torch.export -> to_edge -> VulkanPartitioner().partition(), read off the delegation tags.
     Called DIRECTLY, not via to_edge_transform_and_lower, to skip the SPIR-V preprocess step,
-    which trips a torch-2.12 / ExecuTorch-1.3.1 fake-mode bug in a shared pass.
-    """
+    which trips a torch-2.12 / ExecuTorch-1.3.1 fake-mode bug in a shared pass."""
     from executorch.exir import to_edge
     from executorch.backends.vulkan.partitioner.vulkan_partitioner import VulkanPartitioner
 

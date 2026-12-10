@@ -1,8 +1,6 @@
 """Finetune a pretrained checkpoint on the merged MetaboNet + DiaData cache.
-
 Selection: highest mean DTS zone-A share over 30/60/90/120 min. Built at the
-CHECKPOINT's architecture, not ``config.py``'s — dims come from state-dict shapes.
-"""
+CHECKPOINT's architecture, not ``config.py``'s — dims come from state-dict shapes."""
 
 import argparse
 import csv
@@ -120,10 +118,8 @@ def _wall_clock_group(rec: dict) -> tuple:
 
 def _hold_out_validation(cache: object, eval_cache: object, hold: int) -> None:
     """Give each long-enough record's last ``hold`` train steps to validation, in place.
-
-    A phone archive is stored once per sensor over one span, so the cut is made in absolute
-    time per group, at its latest hold-out: no record trains at or after it, none validates before.
-    """
+    A phone archive is stored once per sensor over one span, so the cut is made in absolute time per
+    group, at its latest hold-out: no record trains at or after it, none validates before."""
     from finetune_data import STEP_S
 
     cut: dict[tuple, int] = {}

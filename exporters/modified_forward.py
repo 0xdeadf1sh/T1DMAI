@@ -16,8 +16,7 @@ NEG_FILL: float = -30000.0
 class HeadRawForward(nn.Module):
     """Head-raw forward over a loaded ``T1DMAI``: ``forward(patches, struct)``.
     Outputs: 0 ``head_raw`` (B, P, PATCH_SIZE, 1 + 2*N_SPREADS) risk space; 1 ``time_logits``
-    (B, P, TIME_PROBE_N_BINS) raw, softmax in Rust; 2 ``hidden`` (B, T, D_MODEL), the LoRA seam.
-    """
+    (B, P, TIME_PROBE_N_BINS) raw, softmax in Rust; 2 ``hidden`` (B, T, D_MODEL), the LoRA seam."""
 
     def __init__(self, model: T1DMAI) -> None:
         super().__init__()
@@ -31,8 +30,7 @@ class HeadRawForward(nn.Module):
         self, patches: torch.Tensor, struct: torch.Tensor,
     ) -> "tuple[torch.Tensor, torch.Tensor, torch.Tensor]":
         """patches (B,T,PATCH_DIM) normalized, step-major, horizon at the right edge; struct
-        (T,T) additive, 0.0 attend / NEG_FILL block.
-        """
+        (T,T) additive, 0.0 attend / NEG_FILL block."""
         m = self.model
         T = patches.shape[1]
 
@@ -58,9 +56,7 @@ def build_struct_mask_from_visible(
     dtype: torch.dtype = torch.float32,
 ) -> torch.Tensor:
     """Additive form of create_attention_mask_from_visible -> (T,T), 0.0 attend / neg_fill.
-    visible is True where BG is observed. Only the representation changes here — a second
-    transcription of the rule is the duplicate that drifts.
-    """
+    visible is True where BG is observed; only the representation changes, not the rule."""
     assert visible.ndim == 1 and visible.dtype == torch.bool, (
         f"visible must be (T,) bool, got {tuple(visible.shape)} {visible.dtype}"
     )
@@ -78,10 +74,8 @@ def window_labels(
     p: int = PREDICTION_PATCHES,
 ) -> "tuple[torch.Tensor, torch.Tensor]":
     """Label a left-padded fixed-T window -> (visible, is_pad).
-    Layout: [0,pad0) padding, [pad0,T-p) the n_ctx real context right-aligned, [T-p,T) the
-    horizon, always withheld. gaps names context patches with no CGM, by padded position; the
-    last context patch carries the anchor and may not be one.
-    """
+    Layout: [0,pad0) padding, [pad0,T-p) the n_ctx context, [T-p,T) the horizon, always withheld.
+    ``gaps``: context patches with no CGM, by padded position; never the last context patch."""
     c = T - p
     assert 1 <= n_ctx <= c, f"n_ctx must be in [1, {c}], got {n_ctx}"
     pad0 = c - n_ctx
@@ -107,9 +101,7 @@ def build_struct_mask(
 
 
 def load_model(ckpt_path: str) -> "tuple[T1DMAI, dict]":
-    """A checkpoint's EMA weights into a fresh T1DMAI, eval and frozen -> (model, checkpoint_dict).
-    EMA shadow merges over live weights (INFERENCE.md §2.2): every metric was under EMA.
-    """
+    """EMA weights of a checkpoint in a fresh, frozen, eval T1DMAI -> (model, checkpoint_dict)."""
     ck = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     sd = ck["model_state_dict"]
     ema = ck.get("model_ema_state_dict")

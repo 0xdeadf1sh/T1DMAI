@@ -237,9 +237,7 @@ def crps_steps(q: np.ndarray, true: np.ndarray,
                levels: Sequence[float] = QUANTILE_LEVELS,
                rule: str = CRPS_PWL) -> np.ndarray:
     """Per-(unit, step) CRPS from the discrete fan -> ``(N, S)`` mg/dL; non-finite ``true`` -> NaN.
-    CRPS(F,y) = 2∫₀¹ ρ_τ(y−F⁻¹(τ))dτ.
-    ``CRPS_PWL`` (default): F⁻¹ linear between nodes, quadrature error ZERO.
-    ``CRPS_TRAPEZOID`` overstates near the crossing, worst case ≤ D/24 mg/dL per gap D."""
+    ``CRPS_PWL`` (default) is exact; ``CRPS_TRAPEZOID`` overstates by ≤ D/24 mg/dL per gap D."""
     assert rule in (CRPS_PWL, CRPS_TRAPEZOID), f"unknown CRPS rule {rule!r}"
     q = np.asarray(q, dtype=np.float64)
     y = np.asarray(true, dtype=np.float64)
@@ -306,9 +304,7 @@ def crps_by_d(q: np.ndarray, true: np.ndarray, d: np.ndarray,
 
 def winkler_steps(q: np.ndarray, true: np.ndarray, lo_idx: int, hi_idx: int,
                   alpha: float) -> np.ndarray:
-    """Per-(unit, step) Winkler interval score for one central interval, mg/dL, smaller better.
-        W = (u − l) + (2/α)·(l − y)·1{y < l} + (2/α)·(y − u)·1{y > u}
-    for ``[l, u]`` at nominal ``1 − α``."""
+    """Per-(unit, step) Winkler score of ``[l, u]`` at nominal ``1−α``, mg/dL, smaller better."""
     lo, hi = q[..., lo_idx], q[..., hi_idx]
     w = hi - lo
     w = w + (2.0 / alpha) * np.where(true < lo, lo - true, 0.0)
@@ -374,9 +370,7 @@ def _joint(kind: str, nominal: float, inside: np.ndarray, width: np.ndarray,
            ok: np.ndarray, gidx: np.ndarray, n_groups: int,
            unit_sel: np.ndarray) -> CoverageSharpness:
     """Fraction of groups with EVERY selected step inside, plus that scope's width.
-
-    A group counts only if it carries one selected finite step; a non-finite step is excluded,
-    never read as an escape."""
+    A group needs a selected finite step; a non-finite step is excluded, not read as an escape."""
     step_sel = ok & unit_sel[:, None]
     if not step_sel.any():
         return CoverageSharpness(kind=kind, nominal=nominal, coverage=math.nan,
@@ -398,8 +392,7 @@ def joint_coverage_by_d(q: np.ndarray, true: np.ndarray, d: np.ndarray,
                         levels: Sequence[float] = QUANTILE_LEVELS
                         ) -> dict[float, JointCoverage]:
     """Simultaneous horizon coverage, apart from the per-step marginal figure; widths mg/dL.
-    ``group`` labels the forecast origin each masked patch belongs to. Joint coverage <= the
-    smallest marginal in its scope: reporting one as the other overstates calibration."""
+    ``group`` labels the forecast origin each masked patch belongs to."""
     q, true, d, lv = _check_fan(q, true, d, levels)
     group = _check_group(group, d.size)
     _, gidx = np.unique(group, return_inverse=True)
@@ -430,9 +423,7 @@ def joint_coverage_by_d(q: np.ndarray, true: np.ndarray, d: np.ndarray,
 def predictive_cdf(q: np.ndarray, x: float,
                    levels: Sequence[float] = QUANTILE_LEVELS) -> np.ndarray:
     """``P(Y <= x)`` under the PWL-quantile law ``CRPS_PWL`` scores; ``q``, ``x`` mg/dL.
-
-    F⁻¹ linear between nodes, flat outside: mass below the lowest node is an atom, exactly 0 below
-    ``q₁``, 1 at/above ``q_K``."""
+    F⁻¹ linear between nodes, flat outside: exactly 0 below ``q₁``, 1 at/above ``q_K``."""
     q = np.asarray(q, dtype=np.float64)
     lv = np.asarray(levels, dtype=np.float64)
     assert q.shape[-1] == lv.size
@@ -447,9 +438,7 @@ def predictive_cdf(q: np.ndarray, x: float,
 
 
 def forecast_lead_minutes(d: np.ndarray, n_steps: int = PATCH_SIZE) -> np.ndarray:
-    """``(N, S)`` minutes from the forecast origin to each step — RIGHT-EDGE forecast protocol ONLY.
-    Patch at distance ``d`` is the ``d``-th after origin, patch-end convention of
-    ``metrics.core.horizons``."""
+    """``(N, S)`` minutes from origin to each step; RIGHT-EDGE forecast protocol ONLY."""
     d = np.asarray(d)
     assert np.issubdtype(d.dtype, np.integer) and (d >= 1).all()
     s = np.arange(n_steps)[None, :]
@@ -481,10 +470,7 @@ def _alarm_curve_for(d_label: int | None, sel_units: np.ndarray, score_unit: np.
                      edge_unit: np.ndarray, true: np.ndarray, lead_min: np.ndarray,
                      gidx: np.ndarray, n_groups: int, threshold: float,
                      observed_days: float | None, max_points: int) -> AlarmCurve:
-    """One operating curve over the groups ``sel_units`` touches; untouched groups are dropped.
-
-    Per group: score = max over scanned steps, deployed band edge = min, event onset = earliest
-    scanned step with ``true < threshold``."""
+    """One operating curve over the groups ``sel_units`` touches; untouched groups are dropped."""
     big = np.finfo(np.float64).max
     rows = np.nonzero(sel_units)[0]
     gr = gidx[rows]
@@ -527,9 +513,8 @@ def alarm_operating_curve(q: np.ndarray, true: np.ndarray, d: np.ndarray,
                           threshold: float = BG_HYPO_THRESHOLD,
                           max_points: int = 101) -> AlarmCurves:
     """Hypo detection rate against false alarms per day, with the median lead time.
-    ``q``, ``true``, ``threshold`` mg/dL; ``lead_min`` minutes; one decision per ``group`` over its
-    scanned steps. SCORE = max ``P(BG<=threshold)``. FALSE ALARMS/DAY = firing groups w/o event /
-    ``observed_days`` (None -> count only)."""
+    ``q``, ``true``, ``threshold`` mg/dL; ``lead_min`` minutes; one decision per ``group``.
+    ``observed_days=None`` reports false-alarm counts only."""
     q, true, d, lv = _check_fan(q, true, d, levels)
     group = _check_group(group, d.size)
     lead_min = np.asarray(lead_min, dtype=np.float64)
@@ -566,9 +551,7 @@ def score_fan(q: np.ndarray, true: np.ndarray, d: np.ndarray, group: np.ndarray,
               levels: Sequence[float] = QUANTILE_LEVELS,
               crps_rule: str = CRPS_PWL) -> FanScores:
     """All five rules over one protocol's scored masked patches; mg/dL throughout.
-
-    ``lead_min=None`` skips the alarm curve: a detection rate without a lead time is not an
-    operating point."""
+    ``lead_min=None`` skips the alarm curve; a rate without a lead time is no operating point."""
     return FanScores(
         crps=crps_by_d(q, true, d, levels, crps_rule),
         winkler=winkler_by_d(q, true, d, levels),

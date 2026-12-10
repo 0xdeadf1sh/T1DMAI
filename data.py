@@ -1,7 +1,4 @@
-"""T1DMAI data pipeline: on-the-fly and cached sample generation from T1DMSIM.
-
-The sample dict contract lives on ``T1DMDataset.__getitem__``; space rules are in CLAUDE.md.
-"""
+"""T1DMAI data pipeline: on-the-fly and cached sample generation from T1DMSIM."""
 
 import contextlib
 import json
@@ -44,10 +41,7 @@ def masked_channel_policy(blind: bool) -> str:
 
 
 def stored_masked_channel_policy(training_config: dict[str, Any] | None) -> str:
-    """The masked-channel policy a checkpoint's ``training_config`` records.
-
-    Sole reader of the absent-key convention: absent means ``announced``, never "unknown".
-    """
+    """Checkpoint's masked-channel policy from ``training_config``; absent means ``announced``."""
     tc = training_config or {}
     return str(tc.get('masked_channel_policy', masked_channel_policy(blind=False)))
 
@@ -67,9 +61,7 @@ def require_curves_layout(what: str) -> None:
 
 def check_eval_checkpoint(ckpt: dict[str, Any], path: str, announces: bool = True) -> None:
     """Exit unless ``ckpt`` was trained at the bound layout and context range.
-
-    ``announces``: the caller feeds true horizon doses, so a blind checkpoint is refused too.
-    """
+    ``announces``: the caller feeds true horizon doses, so a blind checkpoint is refused too."""
     layout = ckpt.get('input_layout', 'curves')
     if layout != INPUT_LAYOUT:
         raise SystemExit(
@@ -88,10 +80,7 @@ def check_eval_checkpoint(ckpt: dict[str, Any], path: str, announces: bool = Tru
 
 
 def zero_dose_fill(stats: dict[str, dict[str, float]]) -> dict[int, float]:
-    """``{feat_idx: z}`` over ``MASKABLE_FEATS`` — per-feat ``normalize(0)``, z-space.
-
-    NOT ``z=0``: log1p channels invert z=0 to ``expm1(mean)``, a phantom dose, not an absence.
-    """
+    """``{feat_idx: z}`` per ``MASKABLE_FEATS``: ``normalize(0)`` in z-space, NOT ``z=0``."""
     zero_raw = normalize(
         np.zeros((1, len(CHANNEL_NAMES)), dtype=np.float32), stats,
     )[0]                                              # (n_channels,) z-space
@@ -104,9 +93,7 @@ def blind_masked_doses(
     fill: dict[int, float],
 ) -> None:
     """Withhold the dose channels of every masked patch, IN PLACE.
-
-    ``patches`` (..., T, PATCH_DIM) step-major, ``masked`` (..., T) bool. bg and bit untouched.
-    """
+    ``patches`` (..., T, PATCH_DIM) step-major, ``masked`` (..., T) bool."""
     assert patches.shape[-1] == PATCH_DIM, (
         f"patch row width {patches.shape[-1]} != PATCH_DIM {PATCH_DIM}")
     assert masked.shape == patches.shape[:-1], (
@@ -128,10 +115,7 @@ CACHE_CAL_SLAB_ROWS: int = 100_000
 
 
 def _cache_slab_geometry(pool_size: int, partition: str) -> tuple[int, int]:
-    """``(slab_start, slab_size)`` cache-row band of a partition, half-open, ``slab_size >= 1``.
-
-    Order: train head, then cal, then val tail. Reserves clamped to a third of the pool, min 1 row.
-    """
+    """``(slab_start, slab_size)`` cache-row band of a partition, half-open, ``slab_size >= 1``."""
     assert partition in CACHE_PARTITIONS, partition
     assert pool_size >= 3, f"cache pool_size={pool_size} too small to partition"
     third = pool_size // 3
@@ -148,10 +132,7 @@ def _cache_slab_geometry(pool_size: int, partition: str) -> tuple[int, int]:
 
 
 class _UniformSkillRngProxy:
-    """A numpy ``Generator`` proxy overriding only ``multivariate_normal``.
-
-    Short-circuits skill sampling to land post-sigmoid skills UNIFORMLY, oversampling tails.
-    """
+    """Generator proxy that overrides only ``multivariate_normal`` to draw skills UNIFORMLY."""
 
     def __init__(self, rng: np.random.Generator, skill_min: float, skill_max: float) -> None:
         self._rng = rng
@@ -178,10 +159,7 @@ class _UniformSkillRngProxy:
 
 @contextlib.contextmanager
 def _uniform_skill_patient(uniform_skills: bool, sim_cls):
-    """``sim_cls`` construction inside this block draws uniform skills.
-
-    The sole skill-override site: ``generate_patient`` is swapped for the block and restored.
-    """
+    """``sim_cls`` construction inside this block draws uniform skills."""
     if not uniform_skills:
         yield
         return
@@ -202,19 +180,14 @@ def _uniform_skill_patient(uniform_skills: bool, sim_cls):
 
 def _make_simulator(patient_seed: int, uniform_skills: bool):
     """A fresh ``T1DMSimulator``, optionally with uniform-skill sampling.
-
-    Never cached: stateful, a reused seed's instance is past warmup.
-    """
+    Never cached: it is stateful, so a reused seed's instance is past warmup."""
     from T1DMSIM.simulator import T1DMSimulator
     with _uniform_skill_patient(uniform_skills, T1DMSimulator):
         return T1DMSimulator(seed=patient_seed)
 
 
 def simulate_discard_warmup(sim, hours: float, warmup_hours: float = SIMULATOR_WARMUP_HOURS) -> dict:
-    """``sim.generate_hours(hours + warmup_hours)`` less the first ``warmup_hours``.
-
-    Discards the cold-start day (no prior IOB/COB). Every non-test caller routes through here.
-    """
+    """Generate ``hours`` after discarding the first ``warmup_hours`` (no prior IOB/COB)."""
     from T1DMSIM.simulator import DT_MINUTES
     raw = sim.generate_hours(hours + warmup_hours)
     n_warmup = int(warmup_hours * 60 / DT_MINUTES)
@@ -297,10 +270,7 @@ def _row_config(warmup_hours: float = SIMULATOR_WARMUP_HOURS):
 
 
 def uniform_skill_draw(patient_seed: int, prob: float) -> bool:
-    """Whether this seed's patient is drawn from the uniform-skill pool.
-
-    One definition for the stat fit and the dataset, so the two pools match at any ``prob``.
-    """
+    """Whether this seed's patient is uniform-skill; shared by the stat fit and the dataset."""
     if prob <= 0.0:
         return False
     return bool(np.random.default_rng(int(patient_seed) ^ 0x5A17_5EEDD).random() < prob)
@@ -311,10 +281,7 @@ def simulate_row(
     warmup_hours: float = SIMULATOR_WARMUP_HOURS,
     uniform_skills: bool = False,
 ) -> tuple[dict[str, np.ndarray], float]:
-    """One un-cached row through T1DMSIM's own builder: arrays and ICR.
-
-    The cache is the same builder run ahead of time, so the two paths cannot drift.
-    """
+    """One un-cached row through T1DMSIM's own builder: arrays and ICR."""
     from T1DMSIM.cache_simulator import simulate_row as _sim_row, T1DMSimulator
     with _uniform_skill_patient(uniform_skills, T1DMSimulator):
         arrays, stats = _sim_row(int(patient_seed), _row_config(warmup_hours))
@@ -324,9 +291,7 @@ def simulate_row(
 def augment_trajectory(traj: dict[str, np.ndarray],
                        rng: np.random.Generator) -> dict[str, np.ndarray]:
     """Training-only per-window corruption, sized by config.AUG_*; all zero returns ``traj``.
-
-    CGM gain/offset hit context and target alike (a sensor's calibration); carb scale and
-    shift hit only the logged carb channel, never the glucose it produced."""
+    CGM gain/offset hit context and target alike; carb scale/shift only the logged carb channel."""
     import config as _c
     gain_sd, off_sd = _c.AUG_BG_GAIN_SD, _c.AUG_BG_OFFSET_SD
     scale_sd, shift = _c.AUG_CARB_SCALE_SD, _c.AUG_CARB_SHIFT_MAX
@@ -365,10 +330,7 @@ def row_trajectory(row: dict[str, Any], arm: int) -> dict[str, np.ndarray]:
 
 
 class T1DMDataset(Dataset):
-    """T1DM training dataset; length ``total_steps * batch_size``.
-
-    ``seed_offset``/``cache_partition`` pick the seed band and slab; ``blind`` withholds doses too.
-    """
+    """T1DM training dataset; length ``total_steps * batch_size``."""
 
     def __init__(
         self,
@@ -557,10 +519,7 @@ class T1DMDataset(Dataset):
         return self.total_steps * self.batch_size
 
     def _load_cache(self) -> tuple[dict[str, Any], np.ndarray]:
-        """Open the cache arrays on first use in this process.
-
-        Per-channel array dict — context plus ``tail_`` arms — with the ICR table.
-        """
+        """Open the cache arrays and ICR table on first use in this process."""
         if self._cache_arrays is None:
             assert self.cache_path is not None
             assert self._cache_pool_size is not None
@@ -606,16 +565,11 @@ class T1DMDataset(Dataset):
 
     def __getitem__(self, idx: int) -> dict[str, Any]:
         """One sample for ``idx``; keys are ``_build_sample``'s.
-
-        The same ``idx`` always resolves to the same patient seed, whichever worker handles it.
-        """
+        The same ``idx`` always resolves to the same patient seed, whichever worker handles it."""
         return self._sample(idx)
 
     def sample_for_arm(self, idx: int, arm: int) -> dict[str, Any]:
-        """``__getitem__(idx)`` on one named tail arm, for paired-arm readings.
-
-        Every other draw is ``idx``'s own, so two arms of a row share context, width and mask.
-        """
+        """``__getitem__(idx)`` on one named tail arm, for paired-arm readings."""
         assert 0 <= arm < N_TAIL_ARMS, f"arm {arm} outside {TAIL_ARMS}"
         return self._sample(idx, arm_override=int(arm))
 
@@ -709,11 +663,7 @@ def make_calibration_dataset(
     cache_path: str | None = None,
     blind: bool = False,
 ) -> T1DMDataset:
-    """The conformal-calibration dataset over the reserved seed band.
-
-    Seeds are ``master_seed + CALIBRATION_SEED_OFFSET + i``, disjoint from train.
-    ``blind`` must match the checkpoint's policy.
-    """
+    """Calibration dataset on the reserved seed band; ``blind`` must match the checkpoint."""
     return T1DMDataset(
         master_seed=master_seed,
         total_steps=n_patients,
@@ -754,9 +704,7 @@ def scenario_gap_patches(name: str, n_ctx: int) -> np.ndarray:
 
 
 def sample_gap_patches(n_ctx: int, rng: np.random.Generator) -> np.ndarray:
-    """Context patches to withhold as a CGM gap, sized by config.AUG_GAP_*; may be empty.
-
-    Never the anchor patch ``n_ctx - 1``."""
+    """Context patches to withhold as a CGM gap (config.AUG_GAP_*); never the anchor patch."""
     import config as _c
     if not (_c.AUG_GAP_PROB > 0.0 and rng.random() < _c.AUG_GAP_PROB):
         return np.empty(0, dtype=np.int64)
@@ -787,10 +735,7 @@ def mask_context_gaps(patches: torch.Tensor, n_ctx: int, gap_patches: np.ndarray
 
 def mask_horizon(patches: torch.Tensor, n_ctx: int,
                  blind_fill: dict[int, float] | None = None) -> None:
-    """Withhold bg over the trailing PREDICTION_PATCHES of ``patches`` (T, PATCH_DIM), in place.
-
-    Sets the bg_masked bit there; under ``blind_fill`` the doses are withheld too.
-    """
+    """Withhold bg over the trailing PREDICTION_PATCHES of ``patches`` (T, PATCH_DIM), in place."""
     rows = torch.arange(n_ctx, n_ctx + PREDICTION_PATCHES)
     for feat_idx in NON_MASKABLE_FEATS:
         patches[rows, feat_idx::N_INPUT_FEATURES] = 0.0
@@ -814,10 +759,7 @@ def _build_sample(
     context_gaps: Callable[[int], np.ndarray] | None = None,
 ) -> dict[str, Any]:
     """One training sample from a raw simulator output dict.
-
-    Keys out: ``patches``, ``targets``, ``n_context_patches``, ``bg_formula_data``, ``icr``.
-    ``boundary`` pins the horizon to the trajectory's last PREDICTION_PATCHES.
-    ``context_gaps(n_ctx)`` names context patches to withhold as a CGM gap."""
+    Keys out: ``patches``, ``targets``, ``n_context_patches``, ``bg_formula_data``, ``icr``."""
     from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
     bg_raw = data['bg_observed'].astype(np.float32)
     hour_of_day = data['hour_of_day'].astype(np.float32)
@@ -1005,10 +947,7 @@ def _pad_and_mask(
     rows: list[torch.Tensor], n_pads: list[int], max_T: int, is_pad: torch.Tensor,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Left-pad per-sample (T_i, PATCH_DIM) rows to (B, max_T, PATCH_DIM) and build the mask.
-
-    The withheld set is read off the bg_masked bit, so a CGM gap in the context and the
-    horizon are blocked alike. Returns (patches, attn_mask (B, max_T, max_T) bool).
-    """
+    Returns (patches, attn_mask (B, max_T, max_T) bool); the withheld set is the bg_masked bit."""
     patches = torch.zeros(len(rows), max_T, PATCH_DIM, dtype=torch.float32)
     for i, row in enumerate(rows):
         patches[i, n_pads[i]:, :] = row
@@ -1031,11 +970,7 @@ def _pad_and_mask(
 
 
 def collate_fn(samples: list[dict[str, Any]]) -> dict[str, Any]:
-    """Collate variable-length samples into a padded batch.
-
-    Left-pads to ``max_T = max(seq_lens)``, the BATCH max, never ``MAX_SEQ_LEN``, so every
-    row's horizon is its last PREDICTION_PATCHES.
-    """
+    """Collate variable-length samples, left-padded to the BATCH max (never ``MAX_SEQ_LEN``)."""
     B = len(samples)
     n_contexts = [s['n_context_patches'] for s in samples]
     seq_lens = [n + PREDICTION_PATCHES for n in n_contexts]

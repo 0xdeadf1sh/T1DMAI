@@ -1,6 +1,4 @@
-"""Risk-space BG loss: pinball + (DILATE mixed with MSE), Kendall-Gal weighted.
-
-The supervised set is the window's trailing ``PREDICTION_PATCHES``."""
+"""Risk-space BG loss: pinball + (DILATE mixed with MSE), Kendall-Gal weighted."""
 
 import math
 from typing import Dict, Optional, Tuple
@@ -16,10 +14,7 @@ from utils import _KOVATCHEV_OFFSET, _KOVATCHEV_POWER, _KOVATCHEV_SCALE, kovatch
 
 
 class KendallGalWeighting(nn.Module):
-    """The two 0-d Kendall-Gal log-σ (Kendall, Gal & Cipolla, CVPR 2018).
-
-    Off ``model``, so ModelEMA never sees them; own AdamW group, weight_decay 0, never Muon.
-    """
+    """The two 0-d Kendall-Gal log-σ (Kendall, Gal & Cipolla, CVPR 2018)."""
 
     _CLAMP_LO: float = -7.0
     _CLAMP_HI: float = 7.0
@@ -45,7 +40,6 @@ def pinball_loss(
     levels: Tuple[float, ...],
 ) -> torch.Tensor:
     """``ρ_τ(a,b) = (a-b)·(τ - 1[a<b])``, risk space, mean over (patch, step, τ).
-
     q_tau ``(B,P,S,Q)`` ascending τ; y_risk ``(B,P,S)``."""
     assert q_tau.dim() == 4, f"q_tau must be (B,P,S,Q), got {tuple(q_tau.shape)}"
     assert y_risk.dim() == 3, f"y_risk must be (B,P,S), got {tuple(y_risk.shape)}"
@@ -85,9 +79,7 @@ def _log_bg(r: torch.Tensor) -> torch.Tensor:
 
 
 def dts_loss(median: torch.Tensor, y_risk: torch.Tensor) -> torch.Tensor:
-    """Mean of ``|DTS risk| + Σ_k sigmoid((|DTS risk| - edge_k)/DTS_ZONE_TEMP)``, risk-space in.
-
-    The staircase prices each zone crossing at ~1; |risk| keeps a gradient inside a zone."""
+    """Mean of ``|DTS risk| + Σ_k sigmoid((|DTS risk| - edge_k)/DTS_ZONE_TEMP)``, risk-space in."""
     assert median.shape == y_risk.shape, (
         f"median {tuple(median.shape)} and y_risk {tuple(y_risk.shape)} must match"
     )
@@ -108,9 +100,7 @@ _PATCH_MAJOR_PROBE_VERIFIED: set = set()
 
 def _to_patch_major(x: torch.Tensor) -> torch.Tensor:
     """(N, P, S) -> (N, P*S) patch-major: patch ``p`` step ``s`` lands at ``p*S + s``.
-
-    DILATE's alignment needs time monotone along axis 1; a P/S transpose scrambles time with
-    no shape error."""
+    DILATE needs time monotone along axis 1; a P/S transpose scrambles time with no shape error."""
     assert x.dim() == 3, f"expected (N,P,S), got {tuple(x.shape)}"
     b, p, s = x.shape
     flat = x.reshape(b, p * s)
@@ -153,10 +143,8 @@ def risk_total_loss(
     step: Optional[int] = None,
 ) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
     """Pinball + DILATE/MSE on the forecast, Kendall-Gal weighted; target f-transformed once.
-
-    q_tau (B,P,S,Q) and median (B,P,S) in risk space; true_bg_mgdl (B,P,S) in mg/dL. DILATE
-    runs on the MEDIAN, patch-major. ``L_C`` (mean squared second difference) is added OUTSIDE
-    the fusion. ``step`` schedules MSE_ALPHA (``mse_alpha_at``)."""
+    q_tau (B,P,S,Q) and median (B,P,S) in risk space; true_bg_mgdl (B,P,S) in mg/dL.
+    ``step`` schedules MSE_ALPHA (``mse_alpha_at``)."""
     assert q_tau.dim() == 4, f"q_tau must be (B,P,S,Q), got {tuple(q_tau.shape)}"
     assert median.dim() == 3, f"median must be (B,P,S), got {tuple(median.shape)}"
     assert true_bg_mgdl.shape == median.shape, (

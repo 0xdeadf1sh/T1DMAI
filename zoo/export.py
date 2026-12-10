@@ -1,7 +1,4 @@
-"""Export a zoo run to ExecuTorch XNNPACK: .pte, zoo descriptor, and an importable zip.
-
-Runs under .venv-export.
-"""
+"""Export a zoo run to ExecuTorch XNNPACK: .pte, zoo descriptor, and an importable zip."""
 from __future__ import annotations
 
 import argparse

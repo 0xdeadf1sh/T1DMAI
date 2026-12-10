@@ -1,7 +1,4 @@
-"""The simulator's own dose response and noise-free tail roughness, measured.
-
-Owns the counterfactual probe's dose definitions, so probe and reference cannot drift.
-Regenerate after any T1DMSIM change."""
+"""The simulator's own dose response and noise-free tail roughness, measured."""
 
 import argparse
 import concurrent.futures as _futures

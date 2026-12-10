@@ -1,6 +1,5 @@
 """Muon: Nesterov momentum orthogonalized by Newton-Schulz.
-ndim >= 2 only — 1D parameters (norms, biases, embeddings) go to AdamW.
-``config.MUON_NS_ITERATIONS`` sets the iteration count."""
+ndim >= 2 only — 1D parameters (norms, biases, embeddings) go to AdamW."""
 
 import torch
 

@@ -1,7 +1,5 @@
 """Chronos-2, TimesFM 2.5 and Timestral (also fine-tuned, ``_ft``) via upstream. Registers where
-its package imports (``.venv-zoo``, and ``.venv-zoo-export`` for export). Blind: Chronos-2 and
-Timestral read past doses only, TimesFM glucose only. Given: zone doses are known-future covariates.
-"""
+its package imports (``.venv-zoo``, and ``.venv-zoo-export`` for export)."""
 from __future__ import annotations
 
 import importlib.util
@@ -265,10 +263,7 @@ class _TimesFMGraph(nn.Module):
 
 class Timestral(Forecaster):
     """Mistral AI 2026; 21-quantile head, upstream two-pass symmetric average.
-
-    ``finetune`` trains every weight on that average's pinball loss in mg/dL, as Chronos-Bolt is
-    trained; the best epoch on the validation windows is kept, zero-shot if none beats it.
-    """
+    ``finetune``: all weights on the mg/dL pinball loss; best val epoch kept, else zero-shot."""
     ctx = CTX
     size = ''
     finetune = False

@@ -1,8 +1,4 @@
-"""Pygame front end: context window, checkpoint forward, per-tau BG band, announced doses.
-
-    python gui.py --checkpoint checkpoints/t1dmai_best.pt --seed 42
-    python gui.py --no-model    # UI testing with random weights
-"""
+"""Pygame front end: context window, checkpoint forward, per-tau BG band, announced doses."""
 
 import os
 import sys
@@ -211,11 +207,8 @@ def _features_from_raw(
     raw: dict,
     norm_stats: dict,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """A simulator raw-dict chunk as the normalized feature stack, plus the GUI's raw arrays.
-
-    Returns ``(features_norm[N, N_INPUT_FEATURES], bg_raw[N], context_raw[N, 4])``, N trimmed to
-    a multiple of PATCH_SIZE; ``context_raw`` is the chart's data, not the model's input.
-    """
+    """Raw chunk -> ``(features_norm[N, N_INPUT_FEATURES], bg_raw[N], context_raw[N, 4])``.
+    N is a multiple of PATCH_SIZE; ``context_raw`` is the chart's data, not the model's input."""
     from config import PATCH_SIZE, N_INPUT_FEATURES
     from data import BG_MASKED_FEAT
     from normalization import CHANNEL_NAMES, normalize
@@ -253,10 +246,7 @@ def _features_from_raw(
 
 def default_context_hours() -> float:
     """Post-warmup simulator hours that fill the context window to ``MAX_CONTEXT_PATCHES``.
-
-    Bootstrapping below ``MIN_CONTEXT_PATCHES`` raises nothing — the fan is simply drawn from a
-    window the weights never saw, which is the one failure the GUI cannot show.
-    """
+    Under ``MIN_CONTEXT_PATCHES`` nothing raises: the weights never saw such a window."""
     from config import MAX_CONTEXT_PATCHES, PATCH_SIZE
     return MAX_CONTEXT_PATCHES * PATCH_SIZE * 5.0 / 60.0
 
@@ -296,10 +286,7 @@ def _advance_sim_hours(
     norm_stats: dict,
 ) -> tuple[int, int]:
     """Step ``state.sim`` by ``hours`` and append the new truth to the state buffers.
-
-    Returns ``(appended, net)`` patches; ``net`` is appended minus dropped off the left, 0 once
-    the window is sliding at ``MAX_CONTEXT_PATCHES`` rather than growing.
-    """
+    Returns ``(appended, net)`` patches; ``net`` is appended minus dropped off the left."""
     from config import PATCH_SIZE, N_INPUT_FEATURES
 
     sim = state.sim
@@ -485,10 +472,7 @@ def _pencil_strokes_to_raw_values(
     patch_size: int,
 ) -> np.ndarray:
     """``disp_channel``'s pencil strokes onto the ``(n_pred_patches, patch_size)`` grid, smoothed.
-
-    Overlapping strokes on one channel are max-combined, so a redraw replaces rather than adds.
-    Returns raw units, g/5min or U/5min.
-    """
+    Overlapping strokes max-combine; returns raw units, g/5min or U/5min."""
     from config import GUI_PENCIL_SMOOTH_STEPS
 
     grid = n_ctx + np.arange(n_pred_patches * patch_size, dtype=np.float32) / patch_size
@@ -577,11 +561,8 @@ def _compile_overrides_from_edits(
     basal_duration_h: float,
     pencil_strokes: list | None = None,
 ) -> tuple[dict[int, np.ndarray], dict[int, np.ndarray]]:
-    """The painted curve / pencil / basal edits as announced dose overrides for the pred zone.
-
-    Built from a ZERO baseline plus what the user painted; bells and pencil strokes SUM.
-    Returns ``(overrides_norm, overrides_raw)`` over {0: carb, 1: insulin}.
-    """
+    """Painted curve / pencil / basal edits as dose overrides for the pred zone, on a ZERO baseline.
+    Returns ``(overrides_norm, overrides_raw)`` over {0: carb, 1: insulin}."""
     from config import PATCH_SIZE, CHANNEL_TO_FEAT
 
     pencil_strokes = pencil_strokes or []
@@ -654,11 +635,8 @@ def _decode_tod(
     device: torch.device,
     overrides: dict[int, torch.Tensor] | None = None,
 ) -> tuple[float | None, float | None, np.ndarray | None]:
-    """Decode the diagnostic time-of-day probe for ``context``; all None when the probe is off.
-
-    ``overrides`` should mirror the displayed forecast's. Returns ``(pred_hour [0, 24), confidence
-    R [0, 1] of the FIRST masked patch, bin_probs (masked patches, TIME_PROBE_N_BINS))``.
-    """
+    """Decode the time-of-day probe for ``context``; all None when the probe is off.
+    Returns (pred_hour [0, 24), R [0, 1] of the FIRST masked patch, bin_probs (masked, n_bins))."""
     from inference import predict
     from utils import time_of_day_decode_bins
     from config import TIME_PROBE_N_BINS
@@ -677,10 +655,7 @@ def _decode_tod(
 
 
 def _painted_rolls_for_state(state, min_rolls: int, max_rolls: int) -> int:
-    """Rolls needed to cover the furthest painted dose, clamped to ``[min_rolls, max_rolls]``.
-
-    Positions are absolute patches; one roll covers ``PREDICTION_PATCHES``.
-    """
+    """Rolls needed to cover the furthest painted dose, clamped to ``[min_rolls, max_rolls]``."""
     from config import PREDICTION_PATCHES
     n_ctx = state.context.shape[0] if state.context is not None else 0
     furthest = float(n_ctx)
@@ -698,10 +673,7 @@ def _painted_rolls_for_state(state, min_rolls: int, max_rolls: int) -> int:
 
 
 def _preview_horizon_patches_for_state(state) -> int:
-    """Patches past ``n_ctx`` to draw the announced-dose preview over.
-
-    A DRAWING extent, not a masked set — the model's is built per forward, one roll at a time.
-    """
+    """Patches past ``n_ctx`` to draw the announced-dose preview over."""
     from config import PREDICTION_PATCHES, PREDICTION_HORIZON_HOURS, GUI_MAX_PREDICTION_HOURS
     max_rolls = max(1, round(GUI_MAX_PREDICTION_HOURS / PREDICTION_HORIZON_HOURS))
     n = _painted_rolls_for_state(state, 1, max_rolls) * PREDICTION_PATCHES
@@ -828,10 +800,7 @@ def _run_prediction(
 
 
 def _selected_roll(state) -> dict | None:
-    """The recorded forward the strips explain, None when there is none.
-
-    A single pass records one roll, a rolling forecast one per roll, and ``index`` picks which.
-    """
+    """The recorded forward the strips explain, None when there is none."""
     forward = state.last_forward
     if not forward or not forward.get('rolls'):
         return None
@@ -914,10 +883,7 @@ def _scale_to_chart_y(
 def _adaptive_time_intervals(
     span_patches: float,
 ) -> tuple[float, float, str]:
-    """(major, minor, label_format) for the visible span; one patch = 30 min.
-
-    ``label_format``: 'h' whole hours, 'hm' HH:MM, 'hms' HH:MM:SS. Targets 6–10 major labels.
-    """
+    """(major, minor, label_format) for the visible span; intervals in patches (30 min each)."""
     s = float(span_patches)
     if s >= 192:    return 48.0,  12.0,  'h'    # 24h major, 6h minor
     if s >= 96:     return 24.0,  4.0,   'h'    # 12h, 2h
@@ -932,11 +898,7 @@ def _adaptive_time_intervals(
 
 
 def _smooth_1d(x: np.ndarray, window: int) -> np.ndarray:
-    """Gaussian smoothing, edge-replicated so the length is unchanged; ``window=1`` is a no-op.
-
-    Even windows bump to the next odd so the kernel stays centred; σ = window/3 puts ±3σ at the
-    kernel edges, softer than a boxcar of the same width.
-    """
+    """Gaussian smoothing, edge-replicated so the length is unchanged; ``window=1`` is a no-op."""
     if window <= 1 or x.size < 2:
         return x
     w = min(int(window), x.size)
@@ -1198,10 +1160,7 @@ class T1DMAIGui:
 
     def _run_attribution_async(self) -> bool:
         """Fill the strips off the forward already on screen; True when a worker started.
-
-        No re-prediction: the maps have to describe the forward that produced the bands on
-        screen, and only the recorded one is guaranteed to be it.
-        """
+        No re-prediction: the maps must describe the forward that produced the bands shown."""
         if (self.model is None or self.state.is_computing
                 or self.state.last_forward is None
                 or self.state.norm_stats is None):
@@ -1236,11 +1195,7 @@ class T1DMAIGui:
         return f'L{layer}' if layer >= 0 else 'all'
 
     def _cycle_attn_roll(self, delta: int) -> None:
-        """Step which recorded forward the strips explain.
-
-        Only roll 0 reads evidence that is entirely observed; every later one attends to a
-        context partly built from the model's own output.
-        """
+        """Step which recorded forward the strips explain."""
         forward = self.state.last_forward
         rolls = forward.get('rolls') if forward else None
         if not rolls:
@@ -1291,11 +1246,7 @@ class T1DMAIGui:
         return int(inference.PREDICTION_PATCHES)
 
     def _dose_painting_blocked(self) -> str:
-        """Why a painted dose cannot reach this model, or ``''``.
-
-        Blind training pinned masked-patch doses at ``data.zero_dose_fill``, so an override there
-        moves nothing.
-        """
+        """Why a painted dose cannot reach this model (blind policy), or ``''``."""
         from gui_state import dose_painting_enabled
         if dose_painting_enabled(self.state.masked_channel_policy):
             return ''
@@ -1375,11 +1326,7 @@ class T1DMAIGui:
         self._run_rolling_async()
 
     def _do_sim_forward(self, hours: float = 2.0) -> None:
-        """Advance the simulator ``hours`` and append the new truth to the context buffers.
-
-        Distinct from ``_do_roll_forward``, which extends the predicted horizon and leaves the
-        simulator where it stands.
-        """
+        """Advance the simulator ``hours`` and append the new truth to the context buffers."""
         if self.state.is_computing or self.state.sim is None:
             return
         if self.state.norm_stats is None:
@@ -1407,11 +1354,7 @@ class T1DMAIGui:
         )
 
     def _do_eval_against_sim(self) -> None:
-        """Score the shown forecast against the simulator, into ``state.last_eval``.
-
-        Advances the simulator by the horizon so the window carries real BG; consumes the
-        prediction zone (it becomes context), clearing the forecast with it.
-        """
+        """Score the shown forecast against the simulator, into ``state.last_eval``."""
         from config import PATCH_SIZE
         from gui_state import EvalResult
         if self.state.is_computing or self.state.sim is None:
@@ -1708,11 +1651,7 @@ class T1DMAIGui:
 
 
     def _pencil_sample(self, mx: int, my: int) -> tuple[float, float] | None:
-        """A screen click as an ``(abs_patch, raw_value)`` sample, or None outside the region.
-
-        x is clamped to ``[n_ctx, n_ctx + max horizon]`` so a stroke never lands in the context;
-        y maps from the selected channel's raw range, floored at 0.
-        """
+        """A screen click as an ``(abs_patch, raw_value)`` sample, or None outside the region."""
         if self.state.context is None:
             return None
         disp_ch = self.state.selected_edit_channel
@@ -1772,11 +1711,7 @@ class T1DMAIGui:
 
 
     def _compile_curve_overrides(self) -> None:
-        """Recompile the painted announcement for the canvas preview.
-
-        Refreshes ``state.overrides`` / ``prediction.overrides_raw`` and the mode label only;
-        the BG forecast moves only on a Predict / What-If, which re-runs the model.
-        """
+        """Recompile the painted announcement for the canvas preview; does not re-run the model."""
         if self.state.context is None or self.state.norm_stats is None:
             return
         from config import PREDICTION_PATCHES
@@ -3067,10 +3002,7 @@ class T1DMAIGui:
     @staticmethod
     def _display_scale(values: np.ndarray, lo: int, hi: int) -> float:
         """The magnitude that maps to full ink, over the VISIBLE patches.
-
-        Floored at a fraction of the window's peak, so an empty region does not brighten to
-        look busy while the true peak sits off-screen.
-        """
+        Floored at a fraction of the window's peak so an empty region does not look busy."""
         window_peak = float(np.abs(values).max()) if values.size else 0.0
         visible = values[max(0, lo):max(0, hi)]
         view_peak = float(np.abs(visible).max()) if visible.size else 0.0
@@ -3078,10 +3010,7 @@ class T1DMAIGui:
 
     def _attn_row_data(self, lo: int, hi: int) -> list[tuple] | None:
         """``[(values, up_color, down_color, note), ...]``, one per ``ATTN_ROW_LABELS`` row.
-
-        ``[lo, hi)`` are visible patches in the EXPLAINED window's own coordinates; ``values``
-        are in [-1, 1] over that window's patch axis. None when no map has been computed.
-        """
+        ``[lo, hi)`` is in the EXPLAINED window's own patch coordinates; ``values`` in [-1, 1]."""
         from attribution import share_ramp, signed_ramp
         attrib = self.state.prediction.attribution
         mass = self._attn_mass()
@@ -3291,11 +3220,7 @@ class T1DMAIGui:
         surface.blit(tip_surf, (tip_x, tip_y))
 
     def _draw_clock_face_overlay(self, surface: 'pygame.Surface', mx: int, my: int) -> None:
-        """The time-of-day probe's clock face, rotated to the cursor. Diagnostic only.
-
-        One row per MASKED patch, count is ``probs.shape[0]``, never ``PREDICTION_PATCHES``.
-        Rotated on the dial by ``2*pi*t/24`` — angles only, no re-binning.
-        """
+        """Clock face rotated to the cursor, one row per MASKED patch (``probs.shape[0]``)."""
         import utils
         import gui_renderer
         from config import PREDICTION_HORIZON_HOURS, PREDICTION_PATCHES, TIME_PROBE_BIN_HOURS
@@ -3656,10 +3581,7 @@ MODEL_DIR = 'models'
 
 
 def _discover_checkpoint() -> str | None:
-    """The best checkpoint of the capacity the live ``config.py`` describes.
-
-    Matches ``D_MODEL`` / ``N_LAYERS`` / ``N_HEADS`` in ``training_config`` without loading it.
-    """
+    """The best checkpoint of the capacity the live ``config.py`` describes."""
     from config import D_MODEL, N_LAYERS, N_HEADS
     for capacity in sorted(os.listdir(MODEL_DIR)) if os.path.isdir(MODEL_DIR) else []:
         path = os.path.join(MODEL_DIR, capacity, 'checkpoints', 't1dmai_best.pt')
@@ -3681,10 +3603,7 @@ def _load_checkpoint_into_model(
     path: str, device: torch.device, use_ema: bool
 ) -> tuple[object, int, dict, str]:
     """``(model, prediction_patches, normalization_stats, masked_channel_policy)``.
-
-    Policy is returned because no parameter shape records it, or a blind checkpoint would be
-    driven as a conditioned one.
-    """
+    Policy is returned since no weight shape records it; a blind model would run as conditioned."""
     from model import T1DMAI
     ckpt = torch.load(path, map_location=device, weights_only=True)
     layout = ckpt.get('input_layout', 'curves')

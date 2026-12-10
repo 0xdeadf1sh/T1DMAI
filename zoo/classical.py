@@ -1,7 +1,5 @@
 """Classical forecasters: persistence, linear extrapolation, and direct multi-horizon ridge AR/ARX.
-
-Every model maps a ``Windows`` batch to an (N, ZONE) mg/dL forecast and fits population-wide.
-"""
+Every model maps a ``Windows`` batch to an (N, ZONE) mg/dL forecast and fits population-wide."""
 from __future__ import annotations
 
 import numpy as np

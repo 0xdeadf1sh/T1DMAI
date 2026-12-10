@@ -1,8 +1,5 @@
 """Recurrent and dilated-convolution forecasters: Martinsson 2019 LSTM and Li 2020 GluNet.
-
-Both are reimplemented from the papers' descriptions with a direct ``ZONE``-step regression head;
-announced zone doses enter through a small MLP joined to the encoder's summary.
-"""
+Both are reimplemented from the papers' descriptions with a direct ``ZONE``-step regression head."""
 from __future__ import annotations
 
 import torch

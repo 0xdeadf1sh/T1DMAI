@@ -1,7 +1,4 @@
-"""train.py's validation table for one checkpoint: simulator patients, or a backup's test days.
-
-Built at the CHECKPOINT's architecture and masked-channel policy, under its own normalization stats.
-Without ``--backup`` the patients are the ones train.py validates on for that master seed."""
+"""train.py's validation table for one checkpoint: simulator patients, or a backup's test days."""
 
 import argparse
 import sys
@@ -46,10 +43,7 @@ def parse_args() -> argparse.Namespace:
 
 def backup_stretches(path: str, test_days: int) -> list[dict[str, np.ndarray]]:
     """The test days' gap-free runs, keyed as ``data._build_sample`` reads a simulator run.
-
-    Hour and day are local, per step from its own sample's ``tz`` (SPEC/invariants.md §2); every
-    step of a run holds a measured sample, so every step has one.
-    """
+    Hour and day are local, per step from its own sample's ``tz`` (SPEC/invariants.md §2)."""
     from t1dmdroid_converter import STEP_MS, held_out_start, read_archive, record_channels
     kinds = read_archive(path)
     r = record_channels(kinds)

@@ -83,9 +83,7 @@ def sim_day_curves(model, stats, d, ds, pid, sig2=None, sig8=None):
 
 def _attach_tod_probe(model, stats, feats, d, ds, spec):
     """Per-2 h-tile time-of-day probe arrays into ``spec``, aligned with ``spec['tile2_h']``.
-
-    Per-patch ``(P, TIME_PROBE_N_BINS)`` softmax belief; origin hour decodes FIRST MASKED patch row.
-    """
+    Per-patch ``(P, TIME_PROBE_N_BINS)`` softmax belief; origin hour from the FIRST MASKED patch."""
     if not TIME_PROBE_ENABLED:
         return
     hsteps = CV.PREDICTION_PATCHES * CV.PATCH_SIZE

@@ -331,7 +331,6 @@ class ModalWindow:
 
     def handle_event(self, event: Any) -> bool:
         """Swallows mouse buttons, the wheel and Esc while visible; motion and keys pass through.
-
         Motion has to reach the host for cursor tracking, and pass-through keys keep M / B / H
         able to toggle the modal back off."""
         if not self.visible or not PYGAME_AVAILABLE:

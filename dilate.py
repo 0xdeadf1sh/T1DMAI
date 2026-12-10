@@ -1,8 +1,4 @@
-"""DILATE — shape + time distortion loss (Le Guen & Thome, NeurIPS 2019), risk space.
-
-shape is soft-DTW DIVERGENCE; tdi is ``<A, Ω>`` as a directional derivative, never materialised.
-Non-finite median/cost propagates to train.py's guard instead of being asserted away.
-"""
+"""DILATE — shape + time distortion loss (Le Guen & Thome, NeurIPS 2019), risk space."""
 
 import torch
 
@@ -36,10 +32,7 @@ def _pairwise_sq_cost(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
 
 def _softmin(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor, gamma: float) -> torch.Tensor:
     """``-γ·logsumexp(-{a,b,c}/γ)`` elementwise over three ``(B, K)`` predecessors.
-
-    Max-subtraction keeps the exponentials in fp32 range at the risk-space cost peak 239.25,
-    down to ``gamma = 1e-3``.
-    """
+    Max-subtraction keeps fp32 in range at the risk-space cost peak 239.25, down to gamma = 1e-3."""
     stacked = torch.stack((a, b, c), dim=0) / -gamma
     z, _ = stacked.max(dim=0, keepdim=True)
     out = -gamma * (z.squeeze(0) + (stacked - z).exp().sum(dim=0).log())
@@ -56,10 +49,7 @@ if _HAVE_TRITON:
     @triton.jit
     def _softdtw_forward_kernel(cost_ptr, r_ptr, gamma, H, BLOCK: tl.constexpr):
         """One program per batch row; one warp holds the whole anti-diagonal.
-
-        ``R`` goes through L2 (``.cg``), not L1; ``tl.debug_barrier`` orders accesses across
-        iterations.
-        """
+        ``R`` bypasses L1 (``.cg``); ``tl.debug_barrier`` orders accesses across iterations."""
         b = tl.program_id(0)
         HR = H + 1
         cost_base = b * H * H
@@ -88,10 +78,7 @@ if _HAVE_TRITON:
     @triton.jit
     def _softdtw_backward_kernel(cost_ptr, r_ptr, e_ptr, gamma, H, BLOCK: tl.constexpr):
         """Reverse sweep for the alignment soft-assignment ``E``.
-
-        Masked loads read -inf for off-grid ``Rp`` and 0 for off-grid ``D``, matching the
-        reference's padding rings, so only ``E`` is allocated.
-        """
+        Off-grid loads read -inf (``Rp``) and 0 (``D``), matching the reference's padding rings."""
         b = tl.program_id(0)
         HR = H + 1
         HE = H + 2
@@ -134,11 +121,7 @@ if _HAVE_TRITON:
 
 
 class SoftDTWBatch(torch.autograd.Function):
-    """Batched soft-DTW value and gradient by vectorised anti-diagonal DP.
-
-    ``R[i,j] = C[i,j] + softmin_γ(R[i-1,j], R[i-1,j-1], R[i,j-1])``; the value is ``R[H,H]``.
-    Backward runs the dual recursion ``E``: ``∂loss/∂C = grad·E``, no autograd graph.
-    """
+    """Batched soft-DTW by anti-diagonal DP; backward is the dual recursion ``E``, not autograd."""
 
     @staticmethod
     def forward(  # type: ignore[override]
@@ -249,11 +232,7 @@ def dilate_loss(
     gamma: float = DILATE_GAMMA,
     tdi_fd_eps: float = DILATE_TDI_FD_EPS,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """``L = α·shape + (1-α)·tdi`` in risk space. m, y_risk ``(B, H)``; returns three scalars.
-
-    Shape and TDI are divided by ``H``, so ``L`` is per step like MSE and ``alpha`` weights
-    one mixture at any horizon.
-    """
+    """``L = α·shape + (1-α)·tdi`` in risk space. m, y_risk ``(B, H)``; returns three scalars."""
     assert m.dim() == 2 and y_risk.dim() == 2, "m and y_risk must be (B, H)"
     assert m.shape == y_risk.shape, "m and y_risk must share shape (B, H)"
     # (0, H) means NaN with no exception; NaN < best_val_loss is False, so no checkpoint ever saves.

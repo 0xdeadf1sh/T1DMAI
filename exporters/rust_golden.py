@@ -26,8 +26,7 @@ from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
 
 def raw_history(n_steps: int) -> dict[str, np.ndarray]:
     """A deterministic, physiologically-shaped history in the bound layout, fp64 throughout.
-    The Rust normalizes in fp64 and rounds once at the end; fp32 would disagree in the last bit.
-    """
+    The Rust normalizes in fp64 and rounds once at the end; fp32 would disagree in the last bit."""
     t = np.arange(n_steps, dtype=np.float64)
     bg = 120.0 + 28.0 * np.sin(2.0 * np.pi * t / 288.0) + 12.0 * np.sin(2.0 * np.pi * t / 47.0)
     for center, amp, width in ((0.22, 52.0, 20.0), (0.55, 44.0, 16.0), (0.81, 36.0, 13.0)):
@@ -57,8 +56,7 @@ def raw_history(n_steps: int) -> dict[str, np.ndarray]:
 def build_case(name: str, model, stats, n_ctx: int, gaps=None,
                synthetic_head: bool = False, blind: bool = False) -> dict:
     """One golden forecast case: the raw inputs, the built graph input, and the decoded fan.
-    ``gaps`` names context patches with no CGM, in unpadded coordinates.
-    """
+    ``gaps`` names context patches with no CGM, in unpadded coordinates."""
     n_steps = n_ctx * cfg.PATCH_SIZE
     raw = raw_history(n_steps)
     stacked = np.stack([raw[k] for k in CHANNEL_NAMES], axis=-1)          # (N, C) fp64
@@ -170,9 +168,7 @@ def build_case(name: str, model, stats, n_ctx: int, gaps=None,
 
 
 def dose_events_fixture() -> dict:
-    """App-shaped dose rows -> the converter's point descriptors and per-step event channels.
-    Covers each descriptor rule, a same-step collision, rounding onto the grid and window edges.
-    """
+    """App-shaped dose rows -> the converter's point descriptors and per-step event channels."""
     import finetune_data as fd
     import t1dmdroid_converter as conv
     step = conv.STEP_MS

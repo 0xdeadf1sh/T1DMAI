@@ -1,8 +1,6 @@
 """Shared trainer for neural zoo models: one input layout, one masked loss, one schedule.
-
 ``build()`` takes bg ``(B, ctx)`` as the scaled delta from the last reading and log1p doses
-``(B, ctx + ZONE)``; returns the ``(B, ZONE)`` delta / ``DELTA_SCALE``, export-traceable.
-"""
+``(B, ctx + ZONE)``; returns the ``(B, ZONE)`` delta / ``DELTA_SCALE``, export-traceable."""
 from __future__ import annotations
 
 import io

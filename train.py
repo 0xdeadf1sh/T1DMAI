@@ -109,11 +109,8 @@ class _OffsetSampler(Sampler):
 
 
 def setup_determinism(seed: int) -> None:
-    """Pin every RNG and disable nondeterministic kernels. Gated on config.DETERMINISTIC.
-
-    SDPA's flash/memory-efficient BACKWARD has no deterministic CUDA kernel, so GPU training
-    is reproducible only to numerical noise; the data stream itself is fully reproducible.
-    """
+    """Pin every RNG and disable nondeterministic kernels (config.DETERMINISTIC).
+    Flash SDPA backward has no deterministic CUDA kernel, so GPU runs differ by numerical noise."""
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -218,11 +215,8 @@ assert tuple(NON_MASKABLE_FEATS) == (_BG_FEAT,), (
 
 def _assert_mask_is_this_window(patches: torch.Tensor, attn_mask: torch.Tensor,
                                 where: str) -> None:
-    """The mask a forward runs under must be the one THAT input's bg_masked feat announces.
-
-    attn_mask (B,T,T) bool blocks a masked column from every visible row. Paired windows
-    share n_ctx and mask SHAPE, so a swapped mask raises nothing, only reads withheld evidence.
-    """
+    """attn_mask (B,T,T) bool must be the one THIS input's bg_masked feat announces.
+    Paired windows share mask shape: a swapped mask raises nothing and reads withheld bg."""
     masked = patches[..., BG_MASKED_FEAT::N_INPUT_FEATURES][..., 0] > 0.5
     assert not bool((attn_mask & masked.unsqueeze(1) & ~masked.unsqueeze(2)).any()), (
         f"{where}: a visible row attends a masked column — the attention mask is "
@@ -237,25 +231,18 @@ EXC_AMP_UNDERSHOOT_RATIO = 0.75
 
 
 def _excursion_bucket_horizons(active_patches: int) -> list[int]:
-    """Disjoint per-patch bucket END-horizons in minutes; patch ``p`` is labelled ``(p+1)·30``.
-
-    Shared by the metric emitter and the finalizer so the ``@{h}`` count keys line up."""
+    """Per-patch bucket end-horizons in minutes; patch ``p`` is labelled ``(p+1)·30``."""
     return [(p + 1) * PATCH_SIZE * 5 for p in range(active_patches)]
 
 
 def _excursion_target(spec: tuple[float, float, float], horizon_min: int) -> float:
-    """DISPLAY target in percent: ``max(floor, base - slope * (horizon_min/30 - 1))``.
-
-    From a ``(base@30min, slope_per_30min, floor)`` spec; colours rows, never loss or selection."""
+    """Display-only target in percent from a ``(base@30min, slope_per_30min, floor)`` spec."""
     base, slope, floor = spec
     return max(floor, base - slope * (horizon_min / 30.0 - 1.0))
 
 
 def _median_to_mgdl(median_risk: torch.Tensor) -> torch.Tensor:
-    """RISK-space median ``(B, P, S)`` -> mg/dL ``(B, P*S)``.
-
-    The SOLE risk->mg/dL crossing for the headline forecast, and the SOLE ``pred_bg`` every BG
-    metric reads."""
+    """RISK-space median ``(B, P, S)`` -> mg/dL ``(B, P*S)``; the sole crossing for pred_bg."""
     B, P, S = median_risk.shape
     pred_bg = kovatchev_f_inv(median_risk.reshape(B, P * S))
     assert bool(((pred_bg >= BG_CLAMP_MIN - 1e-3) & (pred_bg <= BG_CLAMP_MAX + 1e-3)).all()), (
@@ -274,11 +261,8 @@ def compute_learning_metrics(
     hyper_threshold: float = BG_HYPER_THRESHOLD,
     step_mask: torch.Tensor | None = None,  # (B, P*S) bool; None scores every step
 ) -> dict[str, float]:
-    """Diagnostic BG metrics in mg/dL, sums+counts for batch aggregation, off pred_bg=f_inv(median).
-
-    q_mgdl (B,P*S) mg/dL: lo/hi the central 90% band, inner_lo/hi (.25/.75), hypo_lo/hyper_hi
-    the clinical band edges; {} skips coverage. bg_formula_data carries true_bg_trajectory/last_bg.
-    """
+    """Diagnostic BG metrics in mg/dL (sums + counts for batch aggregation) off pred_bg.
+    q_mgdl keys: lo/hi the 90% band, inner_lo/hi .25/.75, hypo_lo/hyper_hi the clinical edges."""
     assert pred_bg.ndim == 2, f"pred_bg must be (B, P*S), got {tuple(pred_bg.shape)}"
     B = pred_bg.shape[0]
     P = active_patches
@@ -617,11 +601,7 @@ def _render_validation_table(
     val_metrics: dict[str, Any],
     prev_metrics: dict[str, Any] | None = None,
 ) -> str:
-    """Render the validation table with ANSI colours: Metric | Value | Prev.
-
-    A READING surface, not the record: validation_log.csv carries every metric unchanged;
-    rows are dropped here where console cost outweighs the 1000-step cadence's value.
-    """
+    """Render the validation table with ANSI colours: Metric | Value | Prev."""
 
     def _fmt(fmt: str, val: float, suffix: str = '') -> str:
         return f"{fmt.format(val)}{suffix}"
@@ -823,11 +803,8 @@ def _render_validation_table(
                       target: str | None = None,
                       trend: str = 'band',
                       pair_keys: "tuple[str, str] | None" = None) -> None:
-        """Coverage AND its width, always together; renders absent on both halves, never 0.
-
-        trend: MARGINAL nominal is INSIDE ('band'); JOINT bounded above, use 'higher' there.
-        pair_keys: the whole-horizon (coverage, width) keys, for a pooled row.
-        """
+        """Coverage AND its width together; absent on both halves, never 0.
+        trend: 'band' for MARGINAL nominal (inside), 'higher' for JOINT (bounded above)."""
         label = f"{metric}({int(n)}{n_unit})" if n is not None else metric
         tgt = target if target is not None else f"{lo:.0f}–{hi:.0f}% + width"
         prev_cell = _prev_cell(prev_key, 100.0, '{:.2f}', '%')
@@ -1387,11 +1364,7 @@ _ARM_TABLE_FORMATS: "tuple[tuple[str, str, float], ...]" = (
 
 
 def _render_arm_table(val_metrics: dict[str, Any], suffix: str = '') -> str:
-    """One slice's by-tail-arm breakdown (``suffix`` '' or LONG_SUFFIX), or ``''`` if empty.
-
-    Model and truth roughness sit side by side because the target is noisy CGM: the
-    model's figure is only readable against the floor its own target carries.
-    """
+    """One slice's by-tail-arm breakdown (``suffix`` '' or LONG_SUFFIX), or ``''`` if empty."""
     assert len(_ARM_TABLE_FORMATS) == len(ARM_GROUP_COLUMNS), (
         f"{len(_ARM_TABLE_FORMATS)} table columns against "
         f"{len(ARM_GROUP_COLUMNS)} declared group columns")
@@ -1465,11 +1438,7 @@ def _build_optimizers(
     muon_momentum: float,
     adam_weight_decay: float = ADAM_WEIGHT_DECAY,
 ) -> tuple[Muon, torch.optim.AdamW]:
-    """Split params: Muon owns >=2D matrices, AdamW owns 1D/biases/norms.
-    Normalized group gets AdamC's gamma_t/gamma_max decay correction; output group
-    (bg_head[-1]/time_head[-1]) keeps constant decay. Kendall-Gal log-sigma own an AdamW
-    group at wd=0, off model so the EMA never touches them.
-    """
+    """Muon owns the >=2D matrices except the step map; AdamW owns the rest, log-sigma included."""
     # No norm follows output projections, so AdamC excludes them (sec 6); other 2D are normalized.
     output_weight_ids = {id(model.bg_head[-1].weight)}
     if getattr(model, "time_head", None) is not None:
@@ -1533,11 +1502,7 @@ def _update_lr(
     lr_min_ratio: float,
     wd_correction: bool = WEIGHT_DECAY_SCHEDULE_CORRECTION,
 ) -> None:
-    """Warmup + cosine LR schedule for both optimizers.
-    With wd_correction, wd_corrected Muon groups get weight_decay=base_weight_decay*ratio
-    (ratio=gamma_t/gamma_max, same as LR), realizing Algorithm 1 gamma_t^2/gamma_max via the
-    optimizer's p*(1-lr*wd) step; output group and AdamW keep constant decay.
-    """
+    """Warmup + cosine LR for both optimizers; wd_correction scales Muon weight decay (AdamC)."""
     if step < warmup_steps:
         ratio = step / max(warmup_steps, 1)
     else:
@@ -1650,11 +1615,8 @@ def _reconstruct_context_from_patch(
     n_ctx: int,
     min_patches: int = MIN_CONTEXT_PATCHES,
 ) -> "torch.Tensor | None":
-    """VISIBLE rolling/counterfactual context, (C, PATCH_SIZE, N_INPUT_FEATURES).
-    A withheld patch (a CGM gap) decodes to an ordinary reading, not a sentinel, so a positional
-    prefix would fabricate one; returns the longest VISIBLE run ending at n_ctx-1 instead.
-    None if that run is shorter than min_patches; caller must report the skip.
-    """
+    """Longest VISIBLE run of patches ending at n_ctx-1, (C, PATCH_SIZE, N_INPUT_FEATURES), or None.
+    A withheld patch decodes to an ordinary reading, so a positional prefix would fabricate one."""
     feat_cols = PATCH_SIZE * N_INPUT_FEATURES
     assert patches.shape[1] == feat_cols, (
         f"patches must be (T, {feat_cols}), got {tuple(patches.shape)}"
@@ -1680,11 +1642,7 @@ def _run_counterfactual_probe(
     device: torch.device,
     samples: list[dict] | None = None,
 ) -> dict[str, Any]:
-    """Counterfactual dose-response probe over up to VALIDATION_PROBE_N_PATIENTS samples.
-    Arms on one context: baseline, carb and insulin at _CF_LADDER multiples of the CF_*
-    dose (each rung its own curve, SPEC/invariants.md §5), the carb dose with its ICR-matched
-    bolus. Terminal Δ; gains are mg/dL per logged gram. No rescue: see _run_paired_rescue_probe.
-    """
+    """Counterfactual dose-response probe over up to VALIDATION_PROBE_N_PATIENTS samples."""
     from inference import predict
 
     _ps = PREDICTION_PATCHES * PATCH_SIZE
@@ -1852,11 +1810,8 @@ _CONF_HYPO_IDX = QUANTILE_LEVELS.index(0.10)
 
 
 def _conformal_val_probe(bands: np.ndarray, true: np.ndarray, last: np.ndarray) -> dict:
-    """Raw-vs-calibrated band-coverage probe on a held-out split of the val windows.
-    Fits split-conformal on a deterministic 60% of collected windows, scores EXCURSION-PEAK
-    coverage on the disjoint 40% (region-binned, mondrian.fit_mondrian); ~100 windows, directional.
-    bands (M,H,K) mg/dL, true (M,H) mg/dL, last (M,); widths mg/dL, empty if too few excursions.
-    """
+    """Raw-vs-calibrated EXCURSION-PEAK band coverage on a held-out 40% of windows (fit on 60%).
+    bands (M,H,K), true (M,H), last (M,) in mg/dL; ~100 windows, so directional only."""
     import mondrian
     M = bands.shape[0]
     if M < 50:
@@ -1910,9 +1865,7 @@ def _absent_if_nan(x: "float | None") -> "float | None":
 
 
 def _nominal_for(lo_idx: int) -> float:
-    """The nominal central level whose LOWER edge is fan node ``lo_idx``;
-    ``metrics.scoring.central_levels`` derives the fan's own τ pairs, keeping ``1 - 2τ`` in one
-    place."""
+    """The nominal central level whose LOWER edge is fan node ``lo_idx``."""
     # metrics.scoring, not metrics: metrics' lazy __getattr__ recurses on import scoring.
     from metrics.scoring import central_levels
     for nominal, lo, _hi in central_levels():
@@ -1922,11 +1875,8 @@ def _nominal_for(lo_idx: int) -> float:
 
 
 def _alarm_point_at_tau(curve, tau: float):
-    """The swept operating point whose firing set IS the τ band-edge alarm.
-    Alarm fires when fan lower edge at τ dips below hypo threshold: q(τ) < thr exactly when
-    P(BG <= thr) > τ under scoring.predictive_cdf. Sweep cuts at REALISED score >= c; smallest
-    cut above τ selects the score-over-τ set. None when no group clears τ (never fires).
-    """
+    """The swept point whose firing set is the τ band-edge alarm (q(τ) < thr iff P(BG <= thr) > τ).
+    The smallest realised-score cut above τ selects it; None when no group clears τ."""
     above = [p for p in curve.points
              if p.score_threshold is not None and p.score_threshold > tau]
     return min(above, key=lambda p: p.score_threshold) if above else None
@@ -1941,11 +1891,8 @@ def _forecast_fan_columns(
     n_patches: int = PREDICTION_PATCHES,
     per_d_observed_days: "float | None" = None,
 ) -> dict[str, Any]:
-    """Forecast protocol scoring-rule columns, per d, over the first ``n_patches``.
-    q (N,PATCH_SIZE,N_QUANTILES) and true (N,PATCH_SIZE) mg/dL, already out of risk space. Patch p
-    sits at d=p+1, so @30/60/90/120 IS d=1..4; nothing pooled over d is emitted.
-    joint_cov90@h is SIMULTANEOUS path coverage, never interchangeable with coverage90@h.
-    """
+    """Forecast-protocol scoring-rule columns per d over the first ``n_patches``.
+    q (N,PATCH_SIZE,N_QUANTILES) and true (N,PATCH_SIZE) are mg/dL, already out of risk space."""
     from metrics.protocols import FORECAST, reachable_d
     from metrics.scoring import (
         AlarmCurve, alarm_operating_curve, coverage_sharpness_by_d, crps_by_d,
@@ -1988,9 +1935,7 @@ def _forecast_fan_columns(
                 if observed_days and per_d_observed_days else 1.0)
 
     def _alarm_columns(curve: "AlarmCurve | None", suffix: str, scale: float = 1.0) -> None:
-        """One curve's three figures at every swept τ. Detection rate, false alarms per day and
-        median lead travel together: a rate bought at a two-minute lead is not a usable alarm
-        and the rate alone cannot show it."""
+        """One curve's detection rate, false alarms per day and median lead at every swept τ."""
         for tau in _alarm_curve_taus():
             tag = _tau_tag(tau)
             # A ``d`` no scored patch reached has no curve: nothing was measured there.
@@ -2030,11 +1975,8 @@ def _slot_cross_window_loss(
     advance_hours: torch.Tensor,
     valid: torch.Tensor,
 ) -> torch.Tensor:
-    """Paired-window phase-advance penalty at a PER-SAMPLE advance.
-    Same form as utils.time_cross_window_consistency_loss, but advance is a (B,) tensor: a
-    boundary row pairs with the window one horizon EARLIER, so its advance is negative; the
-    gap comes from the shipped per-patch true hours. Exactly 0 when no row is valid.
-    """
+    """Cross-window phase penalty with a per-sample (B,) advance, negative on a boundary row.
+    Same form as utils.time_cross_window_consistency_loss; exactly 0 when no row is valid."""
     pk = torch.softmax(logits_k[:, 0, :], dim=-1)
     pn = torch.softmax(logits_next[:, 0, :], dim=-1)
     rk = time_of_day_resultant(pk, TIME_PROBE_N_BINS)
@@ -2111,11 +2053,7 @@ def _arm_bin_mask(x: np.ndarray, bins: "tuple[tuple[float, float], ...]",
 
 
 def arm_group_masks(arm: Any, bolus_u: Any, carb_g: Any) -> "dict[str, np.ndarray]":
-    """Window membership of every breakdown group, ``{group id: (N,) bool}``.
-
-    A window joins its own arm, and the bin its boundary dose falls in; ``NO_TAIL_ARM``
-    joins none, which is what keeps a non-cache sample out of the breakdown.
-    """
+    """Window membership per breakdown group, ``{id: (N,) bool}``; ``NO_TAIL_ARM`` joins none."""
     arm_a = np.asarray(arm).reshape(-1)
     bolus_a = np.asarray(bolus_u, dtype=np.float64).reshape(-1)
     carb_a = np.asarray(carb_g, dtype=np.float64).reshape(-1)
@@ -2145,10 +2083,7 @@ def _arm_window_stats(
     n_patches: int = PREDICTION_PATCHES,
 ) -> "tuple[np.ndarray, np.ndarray]":
     """Per-window sums for the breakdown, ``(W (B, K), C (K,))`` over ``ARM_GROUP_COLUMNS[1:]``.
-
-    Roughness is the headline statistic — risk-space mean ``|second difference|``, same
-    slicing — run on the model median and on the truth, raw and 3-point-averaged.
-    """
+    Roughness: risk-space mean ``|second difference|``, on the model median and on the truth."""
     B = pred_bg.shape[0]
     S = PATCH_SIZE
     n_steps = n_patches * S
@@ -2221,11 +2156,7 @@ def _run_paired_rescue_probe(
     hypo_threshold: float = BG_HYPO_THRESHOLD,
     hyper_threshold: float = BG_HYPER_THRESHOLD,
 ) -> dict[str, Any]:
-    """The two paired-arm rescue readings, probe-independent: ``none`` against its dosed twin.
-
-    Of the rows whose ``none`` tail crosses the threshold past the lag, the share whose dosed
-    tail does not — truth, then model medians; a blind dataset withholds the doses itself.
-    """
+    """Paired-arm rescue readings: ``none`` against its dosed twin, independent of the cf probe."""
     out: dict[str, Any] = {k: None for k in ARM_RESCUE_COLUMNS}
     for side, _arm, _label in ARM_RESCUE_SIDES:
         out[f'arm_rescue_{side}_true_n'] = 0.0
@@ -2414,10 +2345,7 @@ def _run_validation(
     bg_hyper_threshold: float = BG_HYPER_THRESHOLD,
     blind: bool = BLIND,
 ) -> dict[str, Any]:
-    """Validation on a fixed patient set, in batches: ONE forward per batch, the forecast, which
-    the loss and every horizon-keyed metric read. ``blind`` must match the checkpoint's
-    masked-channel policy; the dataset applies it.
-    """
+    """Validation on a fixed patient set; ``blind`` must match the checkpoint's policy."""
     model.eval()
     states = [_new_view_state() for _ in _VALIDATION_VIEWS]
     n_samples = 0
@@ -2857,9 +2785,7 @@ _RESUME_ARCH_KNOBS = (
 
 
 def _check_resume_architecture(ckpt: dict, path: str, blind: bool = BLIND) -> None:
-    """Refuse to resume a checkpoint whose arch, arch_version, masked-channel policy, mse_alpha
-    or normalization stats differ from what this process trains under. config.py is the single
-    source; a mismatch names the resize_model.py command that aligns it."""
+    """Refuse a checkpoint whose arch, policy, mse_alpha or stats differ from this run's config."""
     import config as _cfg
     tc = ckpt.get('training_config', {})
     if ckpt.get('arch_version') != ARCH_VERSION:
@@ -2908,9 +2834,7 @@ def _restore_weights(
     norm_stats: dict,
     blind: bool = BLIND,
 ) -> dict:
-    """Load a checkpoint's live model weights and Kendall-Gal log-σ. Returns the checkpoint
-    dict so the caller can load the EMA shadow once the EMA exists. Optimizer state, step,
-    histories and best_val_loss are NOT restored: a resumed run starts its own schedule."""
+    """Load a checkpoint's model weights and log-σ; return its dict for the EMA shadow."""
     ckpt = torch.load(path, map_location='cpu', weights_only=False)
     _check_resume_architecture(ckpt, path, blind)
     if ckpt.get('normalization_stats') != norm_stats:
@@ -2924,10 +2848,7 @@ def _restore_weights(
 
 
 def _alarm_curve_taus() -> "list[float]":
-    """The hypo alarm curve's operating points: the lower-half τ plus the median. The alarm
-    fires off a band edge, so sweeping τ IS the operating curve — a lower τ buys detection with
-    false alarms. The ladder comes from ``QUANTILE_LEVELS``, so it cannot name a τ the head does
-    not emit."""
+    """The hypo alarm curve's operating points: the lower-half τ levels plus the median."""
     return [t for t in QUANTILE_LEVELS if t <= 0.5]
 
 
@@ -2951,9 +2872,7 @@ def _train_log_columns() -> "list[tuple[str, int]]":
 
 
 def _val_log_columns() -> "list[tuple[str, int]]":
-    """logs/validation_log.csv columns as (name, decimals).
-    eh IS the d axis (the horizon is PREDICTION_PATCHES, patch p is p+1 away); pinball IS loss_Q.
-    """
+    """logs/validation_log.csv columns as (name, decimals)."""
     from metrics.protocols import FORECAST, reachable_d
 
     eh = _excursion_bucket_horizons(PREDICTION_PATCHES)
@@ -3051,9 +2970,7 @@ def _val_log_columns() -> "list[tuple[str, int]]":
 
 
 def _csv_row(columns: "list[tuple[str, int]]", values: dict[str, Any]) -> list:
-    """One CSV row from a column spec and a ``{name: value}`` map. A missing or non-numeric
-    value writes an empty cell; bools are checked before ints because ``bool`` subclasses
-    ``int``."""
+    """One CSV row from a column spec and ``{name: value}``; non-numeric values are empty cells."""
     row: list = []
     for name, decimals in columns:
         v = values.get(name)
@@ -3101,11 +3018,8 @@ def train(
     run_dir: str = '.',
     blind: bool = BLIND,
 ) -> list[float]:
-    """Run the T1DMAI training loop. Returns the per-step total-loss history.
-    ``checkpoint``: restore that file's model weights, Kendall-Gal log-σ and EMA shadow, then
-    train from step 0 with fresh optimizers, schedule, histories and best_val_loss.
-    ``run_dir`` holds this run's own ``checkpoints/`` and ``logs/``, so two runs stay apart.
-    ``blind``: a masked patch withholds its doses as well as bg, in training and validation."""
+    """Run the training loop; returns the per-step total-loss history.
+    ``checkpoint`` restores model, log-σ and EMA only; optimizers and schedule start fresh."""
     # Must run before model/optimizer/dataloader construction, so every RNG draw is reproducible.
     if DETERMINISTIC:
         setup_determinism(master_seed)
@@ -3367,10 +3281,7 @@ def train(
             return False
 
         def _skip_nonfinite_step(reason: str) -> None:
-            """Skip backward + optimizer for a non-finite forward/loss/backward and decay the
-            optimizer moments by ½, never poisoning state. A non-finite median/cost PROPAGATES
-            to the loss rather than tripping a deep assert, so a NaN here is expected and must
-            route through this guard."""
+            """Skip the update on a non-finite step; halve the optimizer moments."""
             nonlocal consecutive_nan, loss_ema
             consecutive_nan += 1
             print(f"  [WARNING] {reason} at step {step} (consecutive: {consecutive_nan}) — skipping backward+optimizer step")

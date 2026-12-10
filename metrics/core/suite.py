@@ -1,6 +1,4 @@
-"""Comparison metric suite over (n_windows, PRED_STEPS) mg/dL arrays; matches train.py exactly.
-Headline metrics are BAND-SCORED: pred_eff = clip(true, q_lo, q_hi); degenerate band = median line.
-"""
+"""Comparison metric suite over (n_windows, PRED_STEPS) mg/dL arrays; matches train.py exactly."""
 from __future__ import annotations
 
 import numpy as np
@@ -101,11 +99,9 @@ def _point_block(pred_k: np.ndarray, true_k: np.ndarray, err_winmean: np.ndarray
 
 def compute_suite(pred: np.ndarray, true: np.ndarray, last_bg: np.ndarray,
                   patients: list[str], bands: np.ndarray | None = None) -> dict:
-    """Per-horizon suite from (n_windows, PRED_STEPS) mg/dL arrays -> {h: {...}} | {'cgega': {...}}.
-    pred is the median line, true the CGM truth, last_bg (n_windows,) the persistence anchor, bands
-    the optional fan (n_windows, PRED_STEPS, N_QUANTILES). With bands: headline and CG-EGA score the
-    band-projected forecast, median-line block nests under out[h]['median_line'], band_cov50 (target
-    0.50) and band_width (mg/dL) are added. Without bands: every metric comes off the median."""
+    """Per-horizon suite -> {h: {...}} | {'cgega': {...}} over (n_windows, PRED_STEPS) mg/dL arrays.
+    pred: median; true: CGM truth; last_bg (n_windows,): persistence anchor; bands: optional fan
+    (n_windows, PRED_STEPS, N_QUANTILES); with it, headline and CG-EGA score the band projection."""
     assert pred.ndim == 2 and pred.shape == true.shape, \
         f"compute_suite shape mismatch: pred {pred.shape}, true {true.shape}"
     assert last_bg.shape == (pred.shape[0],), \

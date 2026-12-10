@@ -1,8 +1,6 @@
 """Score a leaderboard predictions.parquet against MetaboNet's test.parquet.
-
 DTS zone-A share, RMSE and MARD of ``pred_30/60/90/120`` on every row whose truth — the CGM
-reading that many minutes after the row's ``date`` — was measured. Median line, mg/dL.
-"""
+reading that many minutes after the row's ``date`` — was measured. Median line, mg/dL."""
 
 import argparse
 

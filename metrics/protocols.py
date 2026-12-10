@@ -1,6 +1,4 @@
-"""The fixed forecast protocol and the d axis every horizon figure is reported on.
-
-d = patches from the last observed patch, 1..PREDICTION_PATCHES; never pool over d."""
+"""The fixed forecast protocol and the d axis every horizon figure is reported on."""
 from __future__ import annotations
 
 import os

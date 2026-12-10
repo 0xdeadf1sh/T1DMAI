@@ -1,6 +1,4 @@
-"""Window collection and excursion-decision calibration on the model-input bridge.
-
-Decision calibration works on plain (pred_bg, true_bg) mg/dL arrays."""
+"""Window collection and excursion-decision calibration on the model-input bridge."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -33,7 +31,6 @@ _BAND_HI_IDX = QUANTILE_LEVELS.index(METRIC_BAND_TAU_HI)
 def threshold_curve(pred: np.ndarray, true: np.ndarray, thr: float, side: str,
                     offsets=_OFFSET_GRID) -> list[dict]:
     """Recall–precision curve over a decision-offset sweep at ONE horizon point.
-
     ``pred``/``true`` (N,) mg/dL; recall and precision are None on a zero denominator."""
     pred = np.asarray(pred, dtype=np.float64)
     true = np.asarray(true, dtype=np.float64)
@@ -54,10 +51,8 @@ def calibrate_threshold(pred: np.ndarray, true: np.ndarray,
                         offsets=_OFFSET_GRID,
                         bands: np.ndarray | None = None) -> dict:
     """Per-horizon hypo/hyper recall-precision curves -> {'hypo': {h: curve}, 'hyper': {h: curve}}.
-
-    Fit on the CALIBRATION split. ``pred``/``true`` (N, PRED_STEPS) mg/dL; ``bands`` optional
-    (N, PRED_STEPS, N_QUANTILES) mg/dL ascending τ — with it the sweep reads the
-    τ=METRIC_BAND_TAU_LO/HI edges, else the median line."""
+    ``pred``/``true`` (N, PRED_STEPS) mg/dL; ``bands`` optional (N, PRED_STEPS, N_QUANTILES) mg/dL,
+    ascending τ: with it the sweep reads the METRIC_BAND_TAU_LO/HI edges, else the median line."""
     pred = np.asarray(pred, dtype=np.float64)
     true = np.asarray(true, dtype=np.float64)
     assert pred.ndim == 2 and pred.shape == true.shape, \
@@ -79,7 +74,6 @@ def calibrate_threshold(pred: np.ndarray, true: np.ndarray,
 def select_offset(curve: list[dict], min_precision: float | None = None,
                   target_recall: float | None = None) -> tuple[float, float | None, float | None]:
     """One operating point from a ``threshold_curve`` -> ``(offset, recall, precision)``.
-
     ``min_precision``: highest-recall δ clearing the floor. ``target_recall``: smallest δ reaching
     it. Neither: the strict δ≈0 point."""
     pts = [p for p in curve if p['recall'] is not None]
@@ -124,9 +118,7 @@ def collect_windows(model, stats, segments: list[Segment], device,
                     seed: int = 0, conditional: bool = True,
                     announce: tuple[int, ...] = (0, 1)) -> list[Window]:
     """Slide prediction windows across each segment and capture the BG forecast.
-
-    ALWAYS conditioned: each window's true future ``announce`` channels reach the model, the
-    deployment regime. ``announce``: carb 0, insulin 1 — BG is never conditionable."""
+    The ``announce`` channels always carry their true future; ``conditional`` is unused."""
     by_patient: dict[str, list[Window]] = {}
     for seg in segments:
         n = (len(seg) // PATCH_SIZE) * PATCH_SIZE

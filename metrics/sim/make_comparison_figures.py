@@ -1,5 +1,4 @@
 """In-domain T1DMSIM figures: simulated CGM vs predicted BG, given announced doses.
-
 Run:  CUDA_VISIBLE_DEVICES="" python metrics/sim/make_comparison_figures.py"""
 from __future__ import annotations
 

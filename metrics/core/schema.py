@@ -16,9 +16,7 @@ MIN_SEGMENT_STEPS: int = 60
 @dataclass
 class Segment:
     """A contiguous 5-minute-grid stretch of one patient's record.
-
-    carb_curve/insulin_curve, when supplied, are preferred over the kernel default.
-    """
+    carb_curve/insulin_curve, when supplied, are preferred over the kernel default."""
     dataset: str
     patient: str
     t0: datetime
@@ -69,9 +67,7 @@ def segment_grid(
     insulin_curve: np.ndarray | None = None,
 ) -> list[Segment]:
     """Split a full uniform grid into gap-free Segments, each ≥ ``MIN_SEGMENT_STEPS`` long.
-
-    ``cgm`` (M,) mg/dL, NaN where missing: gaps ≤ ``MAX_INTERP_GAP_MIN`` interpolate, else split.
-    """
+    ``cgm`` (M,) mg/dL, NaN where missing: gaps ≤ ``MAX_INTERP_GAP_MIN`` interpolate, else split."""
     m = len(cgm)
     assert all(len(a) == m for a in (carb_grams, bolus_units, basal_rate))
     assert (carb_curve is None) == (insulin_curve is None), (

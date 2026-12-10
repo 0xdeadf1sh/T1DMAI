@@ -187,11 +187,7 @@ def _gp_kernel(a: torch.Tensor, b: torch.Tensor, ell: torch.Tensor, lin: torch.T
 
 
 class GP(_ArxDelta):
-    """Subset-of-regressors GP, RBF + linear kernel, inducing points by k-means++.
-
-    Kernel shape (length scale, linear weight) shared; signal and noise variance per zone step,
-    all by exact marginal likelihood on a subset via one eigendecomposition per shape.
-    """
+    """Subset-of-regressors GP, RBF + linear kernel, inducing points by k-means++."""
     name = 'gp'
 
     def __init__(self, seed: int = 0) -> None:
@@ -271,9 +267,7 @@ class GP(_ArxDelta):
 
 class Kalman(Forecaster):
     """Damped local-linear-trend Kalman filter over the context, trend propagated over the zone.
-
-    Measurement variance fixed at 1; Q/R ratios and damping by grid search on 30-min RMSE.
-    """
+    Measurement variance fixed at 1; Q/R ratios and damping by grid search on 30-min RMSE."""
     name = 'kalman'
     ctx = KALMAN_CTX
     reads_doses = False

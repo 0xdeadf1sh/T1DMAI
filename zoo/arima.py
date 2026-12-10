@@ -1,8 +1,6 @@
 """ARIMA and regression-with-ARIMA-errors (SARIMAX), one parameter set fitted on pooled windows.
-
 With parameters fixed and a gap-free context the Kalman forecast is affine in the window, so fit
-stores that map and predict is three matmuls. Fit needs statsmodels.
-"""
+stores that map and predict is three matmuls. Fit needs statsmodels."""
 from __future__ import annotations
 
 import numpy as np

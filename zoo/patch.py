@@ -1,8 +1,5 @@
 """Patch and hierarchical-MLP forecasters: PatchTST (Nie et al. 2023), N-HiTS (Challu et al. 2023).
-
-Both read the ``TorchForecaster`` layout and stay export-traceable: fixed shapes, matmul gathers,
-no data-dependent control flow.
-"""
+Both read the ``TorchForecaster`` layout and stay export-traceable: fixed shapes, matmul gathers."""
 from __future__ import annotations
 
 import numpy as np

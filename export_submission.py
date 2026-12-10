@@ -1,7 +1,4 @@
-"""Render a leaderboard predictions.parquet from a finetuned checkpoint.
-
-Keys, row order and dtypes are the template's; a horizon short of full coverage
-is written all-null. Built at the CHECKPOINT's architecture, not config.py's."""
+"""Render a leaderboard predictions.parquet from a finetuned checkpoint."""
 
 import argparse
 import os

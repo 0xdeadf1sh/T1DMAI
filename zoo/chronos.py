@@ -1,8 +1,6 @@
 """Chronos-Bolt (amazon/chronos-bolt-{tiny,mini}) in plain torch, zero-shot and fine-tuned.
-
 Ported from chronos-forecasting ``chronos_bolt.py`` and transformers ``modeling_t5.py``
-(Amazon.com, Inc.; The HuggingFace Team; Apache-2.0). Weights (Apache-2.0) via ``urllib``.
-"""
+(Amazon.com, Inc.; The HuggingFace Team; Apache-2.0). Weights (Apache-2.0) via ``urllib``."""
 from __future__ import annotations
 
 import io
@@ -232,9 +230,7 @@ class Stack(nn.Module):
 
 class ChronosBolt(nn.Module):
     """Context (B, L), NaN where missing -> quantiles (B, Q, H) on the input scale.
-
-    ``scaled=True`` also returns the pre-inverse quantiles and the instance ``(loc, scale)``.
-    """
+    ``scaled=True`` also returns the pre-inverse quantiles and the instance ``(loc, scale)``."""
 
     def __init__(self, cfg: dict) -> None:
         super().__init__()

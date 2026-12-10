@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""Benchmark every zoo model and T1DMAI checkpoint on MetaboNet, blind and given future inputs.
-
-Blind zeroes insulin and carbohydrate after the origin; given passes them as logged."""
+"""Benchmark every zoo model and T1DMAI checkpoint on MetaboNet, blind and given future inputs."""
 from __future__ import annotations
 
 import argparse

@@ -1,5 +1,4 @@
 """Finetune a checkpoint on the patient's own phone record, as cached by t1dmdroid_converter.py.
-
 finetune.py's loop and flags with other defaults; any flag given wins. The run lands in
 models/<capacity>_omar/checkpoints, so deploy_model.sh names the export after it."""
 

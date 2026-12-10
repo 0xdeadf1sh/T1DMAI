@@ -75,7 +75,6 @@ def point_metrics(true: np.ndarray, pred: np.ndarray, origin: np.ndarray, horizo
 def time_gain(ts: np.ndarray, pred: np.ndarray, truth_ts: np.ndarray, truth: np.ndarray,
               horizon_min: int) -> float | None:
     """Horizon minus the lag (5-min steps, 0..horizon) of peak forecast-CGM correlation.
-
     ``ts`` origin epoch s of each forecast; ``truth_ts``/``truth`` the measured CGM."""
     target = ts + horizon_min * 60
     order = np.argsort(truth_ts)
@@ -97,10 +96,7 @@ def time_gain(ts: np.ndarray, pred: np.ndarray, truth_ts: np.ndarray, truth: np.
 def wilcoxon_abs_error(true: np.ndarray, a: np.ndarray, b: np.ndarray,
                        cluster: np.ndarray | None = None) -> tuple[float, float]:
     """Two-sided Wilcoxon signed-rank on paired |error|: (mean |a| - |b| mg/dL, p).
-
-    With ``cluster`` (N,) the test runs on each cluster's mean difference, one value per cluster,
-    and the returned mean is over clusters; without it every row is its own unit.
-    """
+    With ``cluster`` (N,) the test and mean run on per-cluster means; else every row is a unit."""
     from scipy.stats import wilcoxon
     ok = np.isfinite(true) & np.isfinite(a) & np.isfinite(b)
     d = np.abs(a[ok] - true[ok]) - np.abs(b[ok] - true[ok])

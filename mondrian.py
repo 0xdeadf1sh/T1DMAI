@@ -1,6 +1,4 @@
-"""Region-binned (Mondrian) split-conformal recalibration of the BG quantile fan.
-Bins on where the forecast is HEADING (median line's last-patch mean), not last observed BG.
-Below MIN_N_OWN_FIT a bin takes the MARGINAL delta; only FORECAST ships."""
+"""Region-binned (Mondrian) split-conformal recalibration of the BG quantile fan."""
 from __future__ import annotations
 
 import numpy as np
@@ -160,8 +158,7 @@ def bin_report(arms: dict, true: np.ndarray, bin_idx: np.ndarray,
                lo_idx: int, hi_idx: int, patients=None,
                step_groups: dict | None = None) -> list[dict]:
     """Per-bin coverage WITH its n, distinct-patient count and mean width, per arm.
-    ``arms`` {name: (N,S,K) fan}, all scored on the same windows. ``step_groups`` adds a per-``d``
-    ``by_d`` block: pooling over ``d`` mixes difficulties and isn't a selection metric."""
+    ``arms`` {name: (N,S,K) fan}, all scored on the same windows; ``step_groups`` adds ``by_d``."""
     bin_idx = np.asarray(bin_idx, dtype=np.int64)
     rows_out: list[dict] = []
     for b in range(N_REGION_BINS):

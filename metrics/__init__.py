@@ -1,7 +1,4 @@
-"""Offline report builders; ``metrics.scoring`` is a pure scoring-rule library — no model, no I/O.
-
-``scoring`` is exposed lazily so importing a sibling costs nothing extra.
-"""
+"""Offline report builders; ``metrics.scoring`` is a scoring-rule library — no model, no I/O."""
 from __future__ import annotations
 
 __all__ = ['scoring']

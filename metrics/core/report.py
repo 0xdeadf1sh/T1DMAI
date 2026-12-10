@@ -133,9 +133,7 @@ def _selected_offset_section(res: dict) -> str:
 
 
 def _night_onset_section(res: dict) -> str:
-    """Per-night excursion recall/precision, bedtime → night end, on the conditioned forecast.
-
-    "" when the metric is absent."""
+    """Per-night excursion recall/precision, bedtime → night end; "" when the metric is absent."""
     no = res.get('night_onset')
     if not no or not no.get('n_nights'):
         return ""
@@ -181,7 +179,6 @@ def _baseline_table(res: dict) -> str:
 
 def _conformal_cqr_table(res: dict) -> str | None:
     """Raw-vs-calibrated central-90% band coverage and τ=0.10 hypo-edge escape rate, per horizon.
-
     Observed numbers only — no remediation prose: this ships."""
     cq = res.get('conformal_cqr')
     if not cq:

@@ -1,7 +1,4 @@
-"""T1DMAI — encoder-only transformer for risk-space BG forecasting, fp32-native.
-
-A masked patch withholds feat 0 (CGM, risk space); the trailing bg_masked feat announces it.
-"""
+"""T1DMAI — encoder-only transformer for risk-space BG forecasting, fp32-native."""
 
 import math
 
@@ -57,10 +54,7 @@ def apply_rope(
     cos: torch.Tensor,
     sin: torch.Tensor,
 ) -> torch.Tensor:
-    """RoPE on Q or K, shape kept.
-
-    x: ``(B, n_heads, T, head_dim)``; cos/sin: ``(T, head_dim)``.
-    """
+    """RoPE on Q or K ``(B, n_heads, T, head_dim)``, shape kept; cos/sin are ``(T, head_dim)``."""
     B, H, T, D = x.shape
     half = D // 2
     x1 = x[..., :half]
@@ -80,10 +74,7 @@ def attention_weights(
 
 
 class TemporalSelfAttention(nn.Module):
-    """Multi-head self-attention over the patch axis.
-
-    QK-norm bounds the logits through the deep stack; RoPE supplies relative position.
-    """
+    """Multi-head self-attention over the patch axis, with QK-norm and RoPE."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -104,10 +95,8 @@ class TemporalSelfAttention(nn.Module):
         attn_mask: torch.Tensor,
     ) -> torch.Tensor:
         """``(B, T, D_MODEL)`` in and out.
-
         attn_mask: bool, True = attend; ``(T, T)`` shared or ``(B, 1, T, T)`` per sample.
-        rope_cos/sin: ``(T, HEAD_DIM)``, or None to build here.
-        """
+        rope_cos/sin: ``(T, HEAD_DIM)``, or None to build here."""
         B, T, D = x.shape
         assert D == D_MODEL, f"Expected D_MODEL={D_MODEL}, got {D}"
 
@@ -176,11 +165,7 @@ class TransformerBlock(nn.Module):
         return x
 
 class T1DMAI(nn.Module):
-    """BG forecaster in Kovatchev RISK space; it never leaves risk space, inference emits mg/dL.
-
-    bg_head emits a median delta plus spreads per horizon step; assemble_quantiles anchors them
-    at f(anchor_bg).
-    """
+    """BG forecaster in Kovatchev RISK space; it never leaves risk space, inference emits mg/dL."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -261,11 +246,9 @@ class T1DMAI(nn.Module):
         anchor_bg: torch.Tensor,
         return_time: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor] | tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
-        """
-        patches (B, T, PATCH_DIM), the horizon its last PREDICTION_PATCHES. anchor_bg: (B,)
-        mg/dL, detached before f. Returns q_tau (B, P, S, N_QUANTILES) and median (B, P, S),
-        risk space; return_time appends (B, P, TIME_PROBE_N_BINS) logits or None.
-        """
+        """patches (B, T, PATCH_DIM), the horizon its last PREDICTION_PATCHES; anchor_bg (B,) mg/dL.
+        Returns q_tau (B, P, S, N_QUANTILES) and median (B, P, S), risk space;
+        return_time appends (B, P, TIME_PROBE_N_BINS) logits or None."""
         B, T, _ = patches.shape
         P = PREDICTION_PATCHES
         assert anchor_bg.shape == (B,), (

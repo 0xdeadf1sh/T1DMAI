@@ -1,6 +1,4 @@
-"""Split-conformal quantile recalibration for the BG quantile fan, in mg/dL.
-Median (tau=0.5) held FIXED; applied fan stays MONOTONE; delta=0 is the identity.
-Must be RE-FIT per target distribution — validity rests on cal/test exchangeability."""
+"""Split-conformal quantile recalibration for the BG quantile fan, in mg/dL."""
 from __future__ import annotations
 
 import numpy as np

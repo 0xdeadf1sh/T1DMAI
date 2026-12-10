@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Capacity audit of a trained T1DMAI checkpoint, keyed to resize_model.py's knobs.
-
-Per knob, says whether that part is under-used (shrink) or saturated (grow).
-python model_health.py                       # audit checkpoints/t1dmai_best.pt
-"""
+"""Capacity audit of a trained T1DMAI checkpoint, keyed to resize_model.py's knobs."""
 from __future__ import annotations
 
 import argparse
@@ -261,10 +257,8 @@ def map_optimizer_activity(
     sd: dict[str, torch.Tensor], ckpt: dict[str, Any], arch: Arch,
 ) -> tuple[dict[str, dict[str, float]], list[str]]:
     """Parameter name → optimizer-state gradient-activity scalars, plus any mapping notes.
-
-    Replays train._build_optimizers: Muon owns ndim>=2 tensors, AdamW the 1-D ones. activity is
-    the RMS of the momentum buffer (Muon) or exp_avg_sq (AdamW); snr (AdamW) is near 0 for noise.
-    """
+    Replays train._build_optimizers. activity is the RMS of the momentum buffer (Muon) or exp_avg_sq
+    (AdamW); snr (AdamW) is near 0 for noise."""
     names = list(sd.keys())
     output_names = {arch.bg_head_linears[-1]}
     if arch.time_head_linears:
@@ -555,11 +549,7 @@ def _ladder_line(rows: list[dict[str, float]], width: int) -> str:
 
 
 def _ladder_verdict(rows: list[dict[str, float]], weight_verdict: str) -> tuple[str, str]:
-    """Width verdict from a keep-top-k ladder, falling back to the weight-only call.
-
-    Returns ``(verdict, reason)``. The half-width rung decides SHRINK; the 3/4 rung
-    decides whether the width is binding (needed for GROW to stand).
-    """
+    """Width verdict ``(verdict, reason)`` from a keep-top-k ladder, else the weight-only call."""
     if not rows:
         return weight_verdict, ''
     by_frac = {round(r['frac'], 3): r['delta_pct'] for r in rows}
@@ -1001,10 +991,7 @@ def run_data_pass(
     n_samples: int, device: torch.device,
 ) -> dict[str, Any] | None:
     """Stream cached windows; collect activation, attention, block, spline, ablation evidence.
-
-    Patches the in-process ``config`` to the checkpoint's dims and re-imports ``model``
-    and ``data`` against them (both bind config constants at import).
-    """
+    Patches ``config`` to the checkpoint's dims, re-imports ``model``/``data`` (bound at import)."""
     try:
         import config
         tc = ckpt.get('training_config', {})

@@ -32,10 +32,7 @@ def _hhmm(hour: float) -> str:
 
 
 def _annotate_tod(ax, ex: dict) -> None:
-    """Time-of-day probe readout on a trajectory panel: 'pred HH:MM (R…) / true HH:MM'.
-
-    No-op without a finite ``pred_hour`` — a disabled probe leaves the key absent or NaN.
-    """
+    """Time-of-day probe readout on a trajectory panel: 'pred HH:MM (R…) / true HH:MM'."""
     ph = ex.get('pred_hour')
     if ph is None or not np.isfinite(ph):
         return
@@ -96,10 +93,8 @@ def _clarke_AB(pred, true):
 
 def trajectory_grid(examples: list, path: str, title: str, ncols: int = 3):
     """``examples``: dicts of {ctx_tail, true_future, pred_future, label}.
-
     Optional keys, drawn when present: ``band_lo``/``band_hi`` mg/dL edges, ``pred_hour``/
-    ``true_hour`` with ``tod_R`` confidence, ``time_probs``.
-    """
+    ``true_hour`` with ``tod_R`` confidence, ``time_probs``."""
     if not _OK or not examples:
         return
     n = len(examples); nrows = (n + ncols - 1) // ncols
@@ -142,9 +137,7 @@ def trajectory_grid(examples: list, path: str, title: str, ncols: int = 3):
 
 def parity_scatter(pred: np.ndarray, true: np.ndarray, path: str, title: str, ncols: int = 5):
     """``pred``/``true`` ``(N, S)``, one panel per FIGURE horizon the array reaches.
-
-    ``true`` may carry trailing NaN where a rolled window ran past its segment; dropped per horizon.
-    """
+    ``true`` may carry trailing NaN past a segment end (rolled windows); dropped per horizon."""
     if not _OK or len(pred) == 0:
         return
     hs, idx = _covered_horizons(pred.shape[1])

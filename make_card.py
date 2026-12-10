@@ -1,7 +1,4 @@
-"""Model-card figures for one T1DMAI run, from logs/ + checkpoints/.
-
-Writes figures/card_*.png; the prefix keeps them sorted apart from fig01..fig09.
-"""
+"""Model-card figures for one T1DMAI run, from logs/ + checkpoints/ into figures/card_*.png."""
 
 from __future__ import annotations
 
@@ -172,10 +169,7 @@ def _read_csv(path: Path) -> dict[str, np.ndarray]:
 
 
 def _load_report_stats() -> dict[str, dict]:
-    """``{mode: parsed_stats}`` for every report that loaded; empty on a fresh run.
-
-    ``metrics/sim/stats.json`` is written after training, so each file is guarded on its own.
-    """
+    """``{mode: parsed_stats}`` for every report that loaded; empty on a fresh run."""
     out: dict[str, dict] = {}
     for mode, _label, _datasets in REPORT_SOURCES:
         path = METRICS_DIR / mode / "stats.json"
@@ -235,10 +229,7 @@ def _param_breakdown(sd: dict) -> tuple[dict[str, int], int]:
 
 def _derive_arch(sd: dict, cfg: dict) -> dict:
     """Architecture flags recovered from checkpoint weight SHAPES, never from ``config.py``.
-
-    Shapes travel with the checkpoint; ``resize_model.py`` rewrites ``BG_HEAD_HIDDEN`` live and
-    leaves no tripwire. Returns ``bg_head_hidden``, ``n_spreads``, ``n_quantiles``, ``time_probe``,
-    ``time_probe_hidden`` and ``time_probe_bins`` (0 if probe was off at train time)."""
+    ``resize_model.py`` rewrites ``BG_HEAD_HIDDEN`` live, leaving no tripwire."""
     # bg_head.0: (BG_HEAD_HIDDEN, D_MODEL)
     bg_head_hidden = sd['bg_head.0.weight'].shape[0]
     # the head runs on one step state at a time: out_last = 1 + 2·N_SPREADS
@@ -553,10 +544,7 @@ def card_param_breakdown(groups: dict[str, int], total: int) -> None:
 
 def _policy_wording(cfg: dict) -> dict[str, str]:
     """Card wording for what a masked patch carries, off the checkpoint's own stamp.
-
-    The card is public: a ``blind`` checkpoint's dose channels are withheld at
-    ``data.zero_dose_fill``, so it must not use announced-convention wording, and what-if is
-    unavailable. Returns ``policy``, ``dose_note``, ``regime``, ``row``, ``footer``, ``caveat``."""
+    The card is public: a ``blind`` checkpoint must not get announced-convention wording."""
     from data import MASKED_CHANNEL_POLICY_BLIND, stored_masked_channel_policy
     policy = stored_masked_channel_policy(cfg)
     if policy == MASKED_CHANNEL_POLICY_BLIND:
@@ -1127,10 +1115,7 @@ def card_metrics_card(cfg: dict, val: dict[str, np.ndarray]) -> None:
 
 
 def card_evaluation(cfg: dict, reports: dict[str, dict]) -> None:
-    """In-domain simulator evaluation, from the post-training ``metrics/sim/stats.json``.
-
-    Shows the precision-floored per-horizon hypo offsets (``selected_offsets``) and the per-horizon
-    hypo/hyper event recall/precision (``event_metrics``). Skipped when no report exists."""
+    """In-domain simulator evaluation from the post-training ``metrics/sim/stats.json``."""
     if not reports:
         return
 

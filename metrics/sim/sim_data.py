@@ -25,7 +25,6 @@ from metrics.core.run_eval import _make_night_overrides_fn
 
 def _assert_announces_all(announce: tuple[int, ...]) -> None:
     """Every announceable channel must be announced, on every evaluation path.
-
     A dropped slot sits at ``normalize(0)``, so the window scores as if nothing happened."""
     require_curves_layout('the simulator evaluation')
     assert tuple(announce) == tuple(CHANNEL_TO_FEAT), (
@@ -92,7 +91,6 @@ def make_sim_segments(seeds=None, hours: float = DEFAULT_HOURS) -> list[Segment]
 
 def build_sim_feature_stack(d: dict, stats: dict) -> np.ndarray:
     """Normalized ``(N, N_INPUT_FEATURES)`` input stack from a simulator run.
-
     Feat BG_MASKED_FEAT is 0.0 throughout (all OBSERVED)."""
     bg = d['bg_observed'].astype(np.float64)
     n = len(bg)
@@ -116,9 +114,7 @@ def collect_sim_windows(model, stats, runs, device, stride_patches: int = 8,
                         announce: tuple[int, ...] = (0, 1), seed: int = 0,
                         conformal_delta=None) -> list[Window]:
     """Slide windows per simulated patient, capturing median BG and RAW mg/dL fan per Window.
-
-    conformal_delta is taken for call-symmetry and DELIBERATELY not applied -- run_eval owns CQR
-    fit/apply; pre-calibrating would double it."""
+    conformal_delta is DELIBERATELY not applied: run_eval owns CQR fit/apply, so it would double."""
     del conformal_delta
     _assert_announces_all(announce)
     by_patient: dict[str, list[Window]] = {}
@@ -153,7 +149,6 @@ def collect_sim_rows(model, stats, runs, device,
                      announce: tuple[int, ...] = (0, 1), cap: int = 24,
                      conformal_delta=None) -> list[dict]:
     """Per-window conditional BG forecasts for the trajectory/parity/clarke figures.
-
     Forecasts roll to FIG_STEPS; true is NaN-padded past a segment end. conformal_delta applies
     only in the single-pass branch."""
     _assert_announces_all(announce)

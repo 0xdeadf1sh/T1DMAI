@@ -79,8 +79,7 @@ def build_representative_input(
     blind: bool = False,
 ) -> Window:
     """A normalized fixed-T input from a synthetic BG series. Context is LEFT-PADDED so absolute
-    RoPE positions match training; gaps names context patches with no CGM, in UNPADDED coordinates.
-    """
+    RoPE positions match training; ``gaps``: patches with no CGM, in UNPADDED coordinates."""
     T = int(seq_len or cfg.MAX_SEQ_LEN)
     c = T - cfg.PREDICTION_PATCHES
     n_ctx = int(n_ctx or c)
@@ -135,8 +134,7 @@ def build_representative_input(
 
 def stock_head_raw(model, w: Window) -> torch.Tensor:
     """STOCK forward's internal head_raw — bool mask — on the same window.
-    head_raw is a forward local; assemble_quantiles is swapped for a capturing shim to catch it.
-    """
+    head_raw is a forward local; assemble_quantiles is swapped for a capturing shim to catch it."""
     captured: dict[str, torch.Tensor] = {}
     orig = model_module.assemble_quantiles
 

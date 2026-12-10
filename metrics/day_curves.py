@@ -70,9 +70,7 @@ def load_model(device, path: str = CKPT):
 
 def _slice_seg(seg, a: int, b: int):
     """A sub-Segment over steps ``[a, b)``, ``t0`` advanced to match.
-
-    Every length-N array must be named (curves included): ``replace`` copies an unnamed field
-    through at FULL length."""
+    Name every length-N array: ``replace`` copies an unnamed field through at FULL length."""
     return replace(
         seg, t0=seg.t0 + timedelta(minutes=GRID_MIN * a),
         cgm=seg.cgm[a:b], carb_grams=seg.carb_grams[a:b], bolus_units=seg.bolus_units[a:b],
@@ -98,9 +96,7 @@ def _pick_day_start(seg) -> int | None:
 def _make_night_overrides_fn(feats: np.ndarray, pred_start: int,
                              announce: tuple[int, ...], stats: dict):
     """Per-roll announced carb(0)/insulin(1) overrides for ``predict_rolling``.
-
-    Past roll 0, left neighbour is the previous roll's own output — d = 1..PREDICTION_PATCHES
-    again, but FABRICATED."""
+    Past roll 0 the left neighbour is the previous roll's own output (FABRICATED evidence)."""
     n = feats.shape[0]
 
     def fn(roll_idx: int, mu_np, abs_n_ctx: int):

@@ -1,8 +1,6 @@
 """Everything the GUI remembers between frames, in one mutable ``GUIState`` passed by reference.
-
-Threading: ``gui._run_prediction_async`` (worker thread) writes ``is_computing``,
-``status_message`` and ``prediction.*``; main loop reads them per frame. Atomic write, no lock.
-"""
+Threading: ``gui._run_prediction_async`` (worker) writes ``is_computing``, ``status_message`` and
+``prediction.*``; the main loop reads them per frame. Atomic write, no lock."""
 
 import copy
 import numpy as np
@@ -30,10 +28,7 @@ MEAL_NAMES = ('breakfast', 'lunch', 'dinner', 'snack')
 @dataclass
 class Event:
     """Intervention template compiled to CurveEvents at prediction time.
-
-    ``time_offset_min``: minutes from the prediction-zone start. ``magnitude``: kind's
-    natural unit (g carbs, U insulin). ``fast_frac``: splits a meal's carbs fast/slow.
-    """
+    ``time_offset_min``: minutes from the zone start; ``magnitude``: g carbs or U insulin."""
     kind: str
     time_offset_min: float
     magnitude: float
@@ -44,10 +39,7 @@ class Event:
 @dataclass
 class CurveEvent:
     """One user-placed raised-cosine bell in the prediction zone, zero outside its tails.
-
-    Positions are ABSOLUTE patch units from the start of the context window, so they stay put
-    when a roll extends the prediction zone.
-    """
+    Positions are ABSOLUTE patch units from the context start, so they stay put across rolls."""
     channel: int       # display channel (1=carbs, 2=insulin)
     left_patch: float
     peak_patch: float
@@ -64,10 +56,7 @@ class CurveEvent:
 @dataclass
 class PencilStroke:
     """One freehand announced-dose stroke, as parallel ``xs`` / ``ys`` samples.
-
-    ``xs``: ABSOLUTE patch positions, like ``CurveEvent``. ``ys``: raw doses (g/5min carbs,
-    U/5min insulin), resampled/smoothed at compile time; 0 outside ``xs``.
-    """
+    ``xs``: ABSOLUTE patch positions; ``ys``: raw doses in g/5min (carbs) or U/5min (insulin)."""
     channel: int             # display channel (1=carbs, 2=insulin)
     xs: list[float] = field(default_factory=list)
     ys: list[float] = field(default_factory=list)
@@ -83,10 +72,7 @@ def dose_painting_enabled(policy: str) -> bool:
 @dataclass
 class EvalResult:
     """One Eval-vs-Sim run: the model's BG forecast against the simulator's later truth.
-
-    Errors are mg/dL; ``bias`` is the mean of pred − truth. ``eval_at_patch`` is the ABSOLUTE
-    patch where the evaluated window starts, where the prediction zone sat at eval time.
-    """
+    Errors are mg/dL; ``bias`` is mean(pred − truth); ``eval_at_patch`` is an ABSOLUTE patch."""
     mae: float = 0.0
     rmse: float = 0.0
     bias: float = 0.0
@@ -101,9 +87,7 @@ class EvalResult:
 @dataclass
 class PredictionResult:
     """The latest BG forecast, risk-space quantiles already inverted to mg/dL.
-
-    ``P`` is ``PREDICTION_PATCHES``, or ``n_rolls ×`` that after a rolling forecast.
-    """
+    ``P`` is ``PREDICTION_PATCHES``, or ``n_rolls ×`` that after a rolling forecast."""
     median_bg: np.ndarray | None = None     # (P*S,) headline BG forecast (mg/dL)
     bands: np.ndarray | None = None         # (P, S, N_QUANTILES) per-τ band edges (mg/dL)
     n_rolls: int = 1
@@ -242,11 +226,7 @@ class GUIState:
             self.channel_visible = [True] * len(self.channel_visible)
 
     def cycle_edit_channel(self, delta: int = 1) -> None:
-        """Cycle ``selected_edit_channel`` over the paintable channels.
-
-        Display channel 0 is BG, the model's forecast and the only non-editable one; the rest
-        come off ``channel_names``, so a channel added to that table is reachable here.
-        """
+        """Cycle ``selected_edit_channel`` over the paintable (non-BG) channels."""
         editable = list(range(1, len(self.channel_names)))
         try:
             idx = editable.index(self.selected_edit_channel)

@@ -18,9 +18,7 @@ from utils import clock_wedge_geometry
 def draw_clock_axis(ax, probs: "np.ndarray | None", *, rotation_hours: float = 0.0,
                     wedge_color='C0', hand_color='0.15', face_color='none',
                     show_hand: bool = True, title: "str | None" = None) -> None:
-    """Hour-of-day histogram of ``probs`` ``(n_bins,)`` on ``ax``, y-up unit disk.
-
-    No-op when ``ax`` or ``probs`` is None, or matplotlib is unavailable."""
+    """Hour-of-day histogram of ``probs`` ``(n_bins,)`` on ``ax``, y-up unit disk."""
     if not _OK or ax is None or probs is None:
         return
     probs = np.asarray(probs, dtype=np.float64)

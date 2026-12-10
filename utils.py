@@ -29,11 +29,7 @@ def compute_patient_seed(master_seed: int, step: int, position: int) -> int:
 def create_attention_mask_from_visible(
     visible: torch.Tensor, is_pad: "torch.Tensor | None" = None,
 ) -> torch.Tensor:
-    """Per-sample attention mask for an arbitrary masked set. True = attend.
-
-    visible->visible allowed; visible->masked BLOCKED; masked->any real col allowed; pad
-    blocked except diagonal (a trap if dropped). Never memoized. Returns (B,T,T) bool.
-    """
+    """Per-sample (B,T,T) bool attention mask for an arbitrary masked set; True = attend."""
     assert visible.dtype == torch.bool and visible.ndim == 2, (
         f"visible must be (B, T) bool, got {tuple(visible.shape)} {visible.dtype}"
     )
@@ -64,10 +60,7 @@ def create_attention_mask(n_context: int, n_prediction: int) -> torch.Tensor:
 
 def kovatchev_f(g: torch.Tensor) -> torch.Tensor:
     """Kovatchev risk transform mg/dL (b) → risk (c). The PHYSICAL-FLOOR GUARD.
-
-    Hard-asserts g >= BG_CLAMP_MIN-1e-3, which a z-space or risk-space batch fails at its
-    minimum. Reserved for f(anchor_bg), re-f of an inverted value. Never differentiated.
-    """
+    Hard-asserts g >= BG_CLAMP_MIN-1e-3, so a z-space or risk-space batch trips it."""
     from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
     assert (g >= BG_CLAMP_MIN - 1e-3).all(), (
         "kovatchev_f received a value below the physical BG floor "
@@ -84,10 +77,7 @@ def kovatchev_f(g: torch.Tensor) -> torch.Tensor:
 
 
 def kovatchev_f_target(g: torch.Tensor) -> torch.Tensor:
-    """TARGET-path f: clamp to [BG_CLAMP_MIN, BG_CLAMP_MAX], warning past a small tolerance.
-
-    A physical backstop, not a unit guard (the tripwire is on kovatchev_f).
-    """
+    """TARGET-path f: clamp to [BG_CLAMP_MIN, BG_CLAMP_MAX], warn past a small tolerance."""
     from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
     if (g < BG_CLAMP_MIN - 1e-3).any() or (g > BG_CLAMP_MAX + 1e-3).any():
         warnings.warn(
@@ -101,11 +91,7 @@ def kovatchev_f_target(g: torch.Tensor) -> torch.Tensor:
 
 
 def kovatchev_f_inv(r: torch.Tensor) -> torch.Tensor:
-    """Inverse risk transform, risk (c) → mg/dL (b); the sole (c)→(b) helper. Never differentiated.
-
-    Scrubs non-finite input (clamp propagates NaN), clamps risk to [f(BG_CLAMP_MIN),
-    f(BG_CLAMP_MAX)] so exp can't overflow fp32, and clamps the mg/dL output to the BG clamp.
-    """
+    """Inverse risk transform, risk (c) → mg/dL (b); the sole (c)→(b) helper."""
     from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
     r_lo = _KOVATCHEV_SCALE * (math.log(BG_CLAMP_MIN) ** _KOVATCHEV_POWER - _KOVATCHEV_OFFSET)
     r_hi = _KOVATCHEV_SCALE * (math.log(BG_CLAMP_MAX) ** _KOVATCHEV_POWER - _KOVATCHEV_OFFSET)
@@ -118,11 +104,7 @@ def kovatchev_f_inv(r: torch.Tensor) -> torch.Tensor:
 
 
 def kovatchev_f_np(g: "np.ndarray") -> "np.ndarray":
-    """NumPy Kovatchev risk transform mg/dL (b) → risk (c), INPUT path.
-
-    Sibling of kovatchev_f for data.py/normalization.py; carries the same physical clamp as
-    kovatchev_f_target (not the tripwire), so the stat fit and input transform stay bit-consistent.
-    """
+    """NumPy Kovatchev risk transform mg/dL (b) → risk (c), INPUT path (clamps, no tripwire)."""
     g = np.clip(g, BG_CLAMP_MIN, BG_CLAMP_MAX)
     return _KOVATCHEV_SCALE * (np.log(g) ** _KOVATCHEV_POWER - _KOVATCHEV_OFFSET)
 
@@ -148,10 +130,7 @@ def time_of_day_bin_centers(n_bins: int) -> torch.Tensor:
 
 
 def time_of_day_bin_target(hour: torch.Tensor, n_bins: int, smooth_bins: float) -> torch.Tensor:
-    """(..., n_bins) soft circular hour-of-day target, rows sum to 1; hour is (...,) in [0, 24).
-
-    Mass is a wrapped Gaussian of circular bin distance, std smooth_bins; <= 0 is one-hot.
-    """
+    """(..., n_bins) soft circular hour-of-day target, rows sum to 1; hour (...,) in [0, 24)."""
     assert n_bins >= 1, f"need n_bins >= 1, got {n_bins}"
     hour = hour.to(torch.float32)
     bin_w = 24.0 / n_bins
@@ -166,10 +145,7 @@ def time_of_day_bin_target(hour: torch.Tensor, n_bins: int, smooth_bins: float) 
 
 
 def time_of_day_resultant(probs: torch.Tensor, n_bins: int) -> torch.Tensor:
-    """``(..., 2)`` probability-weighted mean of ``(cos, sin)`` over the bin-center angles.
-
-    ``probs`` is ``(..., n_bins)`` non-negative; a length in ``[0, 1]`` assumes rows sum to 1.
-    """
+    """``(..., 2)`` probability-weighted mean of ``(cos, sin)`` over the bin-center angles."""
     assert n_bins >= 1, f"need n_bins >= 1, got {n_bins}"
     centers = time_of_day_bin_centers(n_bins).to(probs.device)
     th = centers * (2.0 * math.pi / 24.0)
@@ -179,10 +155,7 @@ def time_of_day_resultant(probs: torch.Tensor, n_bins: int) -> torch.Tensor:
 
 
 def time_of_day_decode_bins(logits: torch.Tensor, n_bins: int) -> "tuple[torch.Tensor, torch.Tensor]":
-    """``(..., n_bins)`` logits → ``(hour, R)``, each ``(...,)``.
-
-    ``hour`` in ``[0, 24)`` is the resultant angle; ``R`` in ``[0, 1]`` is its length (confidence).
-    """
+    """Decode ``(..., n_bins)`` logits to ``(hour in [0, 24), R in [0, 1])``, R the confidence."""
     assert n_bins >= 1, f"need n_bins >= 1, got {n_bins}"
     probs = torch.softmax(logits, dim=-1)
     res = time_of_day_resultant(probs, n_bins)
@@ -196,10 +169,7 @@ def time_of_day_decode_bins(logits: torch.Tensor, n_bins: int) -> "tuple[torch.T
 def time_of_day_bin_ce(
     logits: torch.Tensor, target_hours: torch.Tensor, n_bins: int, smooth_bins: float
 ) -> torch.Tensor:
-    """Scalar fp32 CE of ``(..., n_bins)`` logits against the soft circular hour target.
-
-    ``target_hours`` is ``(...,)`` in ``[0, 24)``; ``smooth_bins <= 0`` => one-hot.
-    """
+    """Scalar fp32 CE of ``(..., n_bins)`` logits against the soft circular hour target."""
     assert n_bins >= 1, f"need n_bins >= 1, got {n_bins}"
     tgt = time_of_day_bin_target(target_hours, n_bins, smooth_bins)
     logp = torch.log_softmax(logits, dim=-1)
@@ -213,11 +183,7 @@ def time_cross_window_consistency_loss(
     advance_hours: float,
     valid: "torch.Tensor | None" = None,
 ) -> torch.Tensor:
-    """Scalar phase-advance penalty coupling two INDEPENDENT forward passes (patch 0 only).
-
-    Window k's resultant rotated by 2*pi*advance_hours/24 must land on window k+1's, matched
-    atan2-free in (cos, sin).
-    """
+    """Scalar phase-advance penalty coupling two INDEPENDENT forward passes (patch 0 only)."""
     assert n_bins >= 1, f"need n_bins >= 1, got {n_bins}"
     assert logits_k.dim() == 3 and logits_next.dim() == 3, (
         f"expected (B, P, n_bins), got {tuple(logits_k.shape)} / {tuple(logits_next.shape)}"
@@ -244,11 +210,7 @@ def time_cross_window_jump_hours(
     n_bins: int,
     advance_hours: float,
 ) -> torch.Tensor:
-    """(B,) fp32 |cross-window clock step - advance_hours| in hours, off patch 0.
-
-    ~0 means the rolling clock advances by exactly one horizon across the window seam.
-    logits_k/logits_next are (B, P, n_bins); caller masks by the validity flag.
-    """
+    """(B,) fp32 |cross-window clock step - advance_hours| in hours, off patch 0."""
     assert n_bins >= 1, f"need n_bins >= 1, got {n_bins}"
     assert logits_k.dim() == 3 and logits_next.dim() == 3, (
         f"expected (B, P, n_bins), got {tuple(logits_k.shape)} / {tuple(logits_next.shape)}"
@@ -263,11 +225,7 @@ def time_cross_window_jump_hours(
 def time_inter_patch_jump_hours(
     logits: torch.Tensor, n_bins: int, advance_hours: float
 ) -> torch.Tensor:
-    """``(B,)`` fp32 mean ``|inter-patch clock step − advance_hours|`` in hours.
-
-    ~0 means the predicted clock marches forward one patch at a time.
-    ``logits`` is ``(B, P, n_bins)``; ``P < 2`` returns zeros.
-    """
+    """(B,) fp32 mean |inter-patch clock step - advance_hours| in hours; zeros when P < 2."""
     assert n_bins >= 1, f"need n_bins >= 1, got {n_bins}"
     assert logits.dim() == 3, f"expected (B, P, n_bins), got {tuple(logits.shape)}"
     if logits.shape[1] < 2:
@@ -289,10 +247,7 @@ def _resultant_np(probs: np.ndarray, n_bins: int) -> "tuple[float, float]":
 
 
 def _fractional_roll(row: np.ndarray, shift_bins: float) -> np.ndarray:
-    """Circular shift of a ``(n_bins,)`` row by a real number of bins; positive is forward in time.
-
-    A fractional shift blends the two adjacent integer rolls, keeping the wrap adjacency.
-    """
+    """Circular shift of a ``(n_bins,)`` row by fractional bins; positive is forward in time."""
     assert row.ndim == 1, f"expected 1-D row, got {row.shape}"
     lo = int(math.floor(shift_bins))
     f = shift_bins - lo
@@ -301,11 +256,7 @@ def _fractional_roll(row: np.ndarray, shift_bins: float) -> np.ndarray:
 
 def aggregate_origin_belief(probs: np.ndarray, advance_hours: float,
                             bin_hours: float) -> np.ndarray:
-    """Fuse (P, n_bins) per-patch beliefs into one (n_bins,) origin belief, sum 1.
-
-    Patch p's belief is de-rotated by -p*advance_hours/bin_hours bins, averaged, renormalized.
-    Wrap-safe; P==1 returns row 0.
-    """
+    """Fuse (P, n_bins) beliefs, de-rotated to patch 0, into one (n_bins,) origin belief, sum 1."""
     assert probs.ndim == 2, f"expected (P, n_bins), got {probs.shape}"
     assert bin_hours > 0.0, f"need bin_hours > 0, got {bin_hours}"
     P, n_bins = probs.shape
@@ -321,11 +272,9 @@ def aggregate_origin_belief(probs: np.ndarray, advance_hours: float,
 
 
 class ClockGeometry(NamedTuple):
-    """Drawable circular-histogram geometry for one hour-of-day belief (y-up unit disk).
-
+    """Circular-histogram geometry for one hour-of-day belief (y-up unit disk).
     wedges (n_bins,arc_segments+2,2): vertex 0 is center, rest trace bin k's arc at m_k.
-    magnitudes (n_bins,) in [0,1]; hand (2,) resultant, length R (rotation-INVARIANT).
-    """
+    magnitudes (n_bins,) in [0,1]; hand (2,) resultant, length R (rotation-INVARIANT)."""
     wedges: np.ndarray
     magnitudes: np.ndarray
     hand: np.ndarray
@@ -333,10 +282,7 @@ class ClockGeometry(NamedTuple):
 
 
 def _hour_to_unit(hour: np.ndarray) -> np.ndarray:
-    """FROZEN y-up clock map ``u(h) = (sin(2*pi*h/24), cos(2*pi*h/24))`` → ``(..., 2)``.
-
-    Hour 0 at 12-o'clock top, hours increasing clockwise (6 right, 12 bottom, 18 left).
-    """
+    """FROZEN clock map ``u(h) = (sin(2*pi*h/24), cos(2*pi*h/24))``: hour 0 at top, clockwise."""
     a = hour * (2.0 * math.pi / 24.0)
     return np.stack([np.sin(a), np.cos(a)], axis=-1)
 
@@ -352,10 +298,7 @@ def clock_reference_ticks() -> np.ndarray:
 def clock_wedge_geometry(probs: np.ndarray, rotation_hours: float = 0.0,
                          arc_segments: int = 6) -> ClockGeometry:
     """ClockGeometry for one (n_bins,) belief on the hour-of-day dial.
-
-    bin_hours=24/n_bins inferred from probs. rotation_hours is added before the u(h) map
-    (angles only), so R stays invariant. m_k = p_k/p.max(); all-zero belief gives R=0, no NaN.
-    """
+    rotation_hours turns angles only, so R is invariant; an all-zero belief gives R=0, no NaN."""
     assert probs.ndim == 1, f"expected (n_bins,), got {probs.shape}"
     assert arc_segments >= 1, f"need arc_segments >= 1, got {arc_segments}"
     probs = probs.astype(np.float64)
@@ -386,18 +329,12 @@ def circular_hour_error(pred_hour: torch.Tensor, true_hour: torch.Tensor) -> tor
 
 
 def circular_hour_residual(pred_hour: torch.Tensor, true_hour: torch.Tensor) -> torch.Tensor:
-    """Signed circular residual (pred − true) in (-12, 12] hours, shape (...,).
-
-    Positive: the clock reads ahead of truth. Its absolute value is ``circular_hour_error``.
-    """
+    """Signed circular residual (pred − true) in (-12, 12] hours; positive = clock ahead."""
     return (pred_hour - true_hour + 12.0) % 24.0 - 12.0
 
 
 def circular_bias_hours(pred_hour: torch.Tensor, true_hour: torch.Tensor) -> torch.Tensor:
-    """Scalar signed systematic clock offset in (-12, 12] hours — a correctable constant.
-
-    The angle of the mean resultant vector; naive angle averaging breaks at the 24 h wrap.
-    """
+    """Scalar signed systematic clock offset in (-12, 12] hours, a correctable constant."""
     two_pi = 2.0 * math.pi
     delta = circular_hour_residual(pred_hour, true_hour) * (two_pi / 24.0)
     mean_angle = torch.atan2(torch.sin(delta).mean(), torch.cos(delta).mean())
@@ -406,10 +343,7 @@ def circular_bias_hours(pred_hour: torch.Tensor, true_hour: torch.Tensor) -> tor
 
 def circular_std_hours(pred_hour: torch.Tensor, true_hour: torch.Tensor) -> torch.Tensor:
     """Scalar circular std of the residual in hours: sqrt(-2 ln R_bar).
-
-    R_bar is clamped to [1e-6, 1]: the floor keeps a near-uniform smear finite, the ceiling
-    stops fp32 rounding past 1 from turning sqrt(-2 log R_bar) into NaN.
-    """
+    R_bar is clamped to [1e-6, 1]: finite for a uniform smear, no NaN from fp32 rounding past 1."""
     two_pi = 2.0 * math.pi
     delta = circular_hour_residual(pred_hour, true_hour) * (two_pi / 24.0)
     r_bar = torch.sqrt(
@@ -423,11 +357,8 @@ _BSPLINE_STEP_WEIGHT_CACHE: "dict[tuple[int, bool, bool], torch.Tensor]" = {}
 
 
 def bspline_step_weights(L: int, has_left: bool, has_right: bool) -> torch.Tensor:
-    """(L*PATCH_SIZE, L+has_left+has_right) fp32 step-state weight matrix.
-
-    Row (i-1)*S+j is step j of patch i, patch-major; columns are the span's nodes from lo.
-    Uniform cubic B-spline per row, clamped to [lo,hi]; rows sum to 1. Cached per (L,l,r).
-    """
+    """(L*PATCH_SIZE, L+has_left+has_right) fp32 cubic B-spline step-state weights, rows sum to 1.
+    Row (i-1)*S+j is step j of patch i (patch-major); columns are the span's nodes from lo."""
     from config import PATCH_SIZE
     assert L >= 1, f"span length must be >= 1, got {L}"
     key = (int(L), bool(has_left), bool(has_right))
@@ -450,10 +381,7 @@ def bspline_step_weights(L: int, has_left: bool, has_right: bool) -> torch.Tenso
 
 
 def forecast_step_weights() -> torch.Tensor:
-    """(PREDICTION_PATCHES*PATCH_SIZE, PREDICTION_PATCHES+1) spline over the forecast's nodes.
-
-    Columns: the last context patch, then the horizon patches in order (§8.2, forecast case).
-    """
+    """(PREDICTION_PATCHES*PATCH_SIZE, PREDICTION_PATCHES+1) spline over the forecast's nodes."""
     from config import PREDICTION_PATCHES
     return bspline_step_weights(PREDICTION_PATCHES, True, False)
 
@@ -468,10 +396,7 @@ def step_weight_departure(weights: torch.Tensor) -> tuple[float, float]:
 
 def step_states(x: torch.Tensor, weights: "torch.Tensor | None" = None) -> torch.Tensor:
     """(B, PREDICTION_PATCHES, PATCH_SIZE, D) per-step hidden states for the BG head.
-
-    x (B, T, D) final-normed, horizon at the right edge. Nodes are the last context patch and
-    the horizon patches; ``weights`` (P*S, P+1) defaults to the cubic B-spline.
-    """
+    x (B, T, D) is final-normed with the horizon at the right edge; ``weights`` is (P*S, P+1)."""
     from config import PATCH_SIZE, PREDICTION_PATCHES
     assert x.ndim == 3, f"x must be (B, T, D), got {tuple(x.shape)}"
     B, T, D = x.shape
@@ -505,10 +430,8 @@ def assemble_quantiles(
     *, tie_beta: "torch.Tensor | float",
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Assemble the BG head's raw output into an ascending risk-space quantile fan.
-
     head_raw (B, P, S, 1+2N): 0 median delta, 1..N tau>.5 .75/.9/.95, N+1..2N tau<.5 .25/.1/.05.
-    anchor (B,) mg/dL. spread = horizon mean·g·(1 + tie_beta·|Δm|), g = √steps from the origin.
-    """
+    anchor_bg_mgdl (B,) is mg/dL."""
     from config import N_SPREADS, N_QUANTILES, BG_QUANTILE_SPREAD_MIN
     import torch.nn.functional as F
     assert head_raw.ndim == 4 and head_raw.shape[-1] == 1 + 2 * N_SPREADS, (
@@ -564,11 +487,7 @@ def last_bg_mgdl_from_context(
     patch_idx: "torch.Tensor | Sequence[int] | None" = None,
     step_idx: "torch.Tensor | Sequence[int] | None" = None,
 ) -> torch.Tensor:
-    """Anchor BG in mg/dL from the normalized context: the (a)->(b) bridge, returns (M,) mg/dL.
-
-    feat 0 is z(f(bg)); inverse is z-unscale then kovatchev_f_inv_np, matching the training
-    anchor to a sub-ulp round-trip. Only VISIBLE cells may be indexed, else a plausible anchor.
-    """
+    """Anchor BG (M,) mg/dL from the normalized context: z-unscale, then kovatchev_f_inv_np."""
     from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
     import numpy as np
     assert context.ndim == 3, (
@@ -605,10 +524,7 @@ def last_bg_mgdl_from_context(
 
 
 class ModelEMA:
-    """Exponential moving average of a model's float parameters and buffers.
-
-    Validation runs under the shadow (Muon jitter near cutoffs). decay in [0,1): 0.999 ~ 1k steps.
-    """
+    """Exponential moving average of a model's float parameters and buffers; decay in [0, 1)."""
 
     def __init__(self, model: nn.Module, decay: float = 0.999) -> None:
         if not 0.0 <= decay < 1.0:
@@ -660,11 +576,7 @@ class ModelEMA:
 
     @contextmanager
     def apply_to(self, model: nn.Module) -> Iterator[None]:
-        """Swap the shadow into ``model`` for the ``with`` block; restore live weights on exit.
-
-        The backup is taken from ``model.state_dict()``, not ``_param_refs``, so the
-        restore is exact even if other code mutated the model during the block.
-        """
+        """Swap the shadow into ``model`` for the ``with`` block; restore live weights on exit."""
         backup = {k: v.detach().clone() for k, v in model.state_dict().items()}
         # Start from the backup so non-EMA-tracked buffers (int64 counters) keep their live values.
         merged = dict(backup)

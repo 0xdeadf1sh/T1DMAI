@@ -1,8 +1,4 @@
-"""T1DMAI inference: predict / predict_what_if / predict_rolling.
-
-Three spaces per SPEC/inference.md: (a) z-space input, (b) mg/dL physical, (c) risk
-space (head output). normalize/denormalize bridges (a)<->(b); kovatchev_f/f_inv bridges
-(b)<->(c); this module owns the (c)->(b) step."""
+"""T1DMAI inference: predict / predict_what_if / predict_rolling; owns the risk -> mg/dL step."""
 
 import argparse
 from typing import Any
@@ -39,10 +35,7 @@ def _conformal_to_np(delta: Any) -> np.ndarray:
 
 def _apply_conformal(bands: torch.Tensor, delta: Any) -> torch.Tensor:
     """Recalibrate one window's ``bands`` (P, S, K) mg/dL; the median is held fixed.
-
-    ``delta`` is marginal (P*S, K), or Mondrian (N_REGION_BINS, P*S, K) as calibrate_conformal
-    stores it, the bin then read off where this forecast is heading.
-    """
+    ``delta`` is marginal (P*S, K) or Mondrian (N_REGION_BINS, P*S, K)."""
     from conformal import apply_quantile_conformal
     d = _conformal_to_np(delta)
     flat = bands.reshape(-1, N_QUANTILES).detach().cpu().numpy()
@@ -61,9 +54,7 @@ def _apply_conformal(bands: torch.Tensor, delta: Any) -> torch.Tensor:
 
 def _assert_mask_announced(patches: torch.Tensor) -> torch.Tensor:
     """Check the bg_masked feat of ``patches`` (B, T, PATCH_DIM); return ``masked`` (B, T) bool.
-    Run before EVERY forward: the bit must be 0.0/1.0 and uniform across PATCH_SIZE columns, the
-    horizon must be flagged (else it is announced as observed), and the last context patch must
-    be visible, since the anchor is read off it."""
+    Run before EVERY forward: a clean 0/1 bit, a flagged horizon, a visible last context patch."""
     bits = patches[..., BG_MASKED_FEAT::N_INPUT_FEATURES]
     assert bits.shape[-1] == PATCH_SIZE, (
         f"feat {BG_MASKED_FEAT} spans {bits.shape[-1]} columns, expected "
@@ -93,9 +84,7 @@ def _build_patches_tensor(
     normalization_stats: dict[str, dict[str, float]] | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """(T, PATCH_DIM) patches tensor and (T, T) attn mask for one forecast.
-    Un-overridden dose slots use normalize(0) (needs normalization_stats), NOT the z=0
-    sentinel, which decodes to a phantom dose. Overrides route via CHANNEL_TO_FEAT; BG is
-    never overrideable. A context patch flagged bg_masked (a CGM gap) stays withheld."""
+    Un-overridden dose slots seed normalize(0), not z=0, so they need normalization_stats."""
     assert context.ndim == 3 and context.shape[-1] == N_INPUT_FEATURES, (
         f"context must be (n_ctx, PATCH_SIZE, {N_INPUT_FEATURES}), got {tuple(context.shape)}"
     )
@@ -147,10 +136,8 @@ def _run_forward(
     return_time: bool = False,
     grad: bool = False,
 ) -> dict[str, Any]:
-    """Build one forecast sample, check its announced mask, then forward.
-    Sole chokepoint for every forward here: the bit assert always runs, and the anchor crosses
-    the denormalize bridge (last_bg_mgdl_from_context) exactly once per call. grad=True builds
-    a live autograd graph for attribution; the forward VALUE is unchanged either way."""
+    """Build one forecast sample, check its announced mask, then forward (the sole chokepoint).
+    grad=True builds a live autograd graph for attribution; the forward VALUE is unchanged."""
     if device is None:
         device = next(model.parameters()).device
 
@@ -193,8 +180,7 @@ def predict(
     return_time: bool = False,
 ) -> dict[str, torch.Tensor]:
     """Standard prediction: one forward pass forecasting the trailing PREDICTION_PATCHES.
-    RISK-space quantiles/median, inverted to mg/dL via kovatchev_f_inv. normalization_stats=None
-    returns only raw q_tau/median and falls back to the on-disk file, raising if absent."""
+    RISK-space q_tau/median; mg/dL median_bg/bands/last_bg only with normalization_stats."""
     del patient_seed  # unused by the model
     if device is None:
         device = next(model.parameters()).device
@@ -256,8 +242,7 @@ def predict_origin_hour(
     device: torch.device | None = None,
 ) -> tuple[float, float]:
     """Decode the time-of-day probe at the forecast origin: row 0 of the per-patch bin logits.
-    ``normalization_stats=None`` falls back to the on-disk file, raising if absent. Returns
-    (hour, R) in [0,24)x[0,1], or (nan, nan) when TIME_PROBE_ENABLED is False."""
+    Returns (hour, R) in [0,24)x[0,1], or (nan, nan) when TIME_PROBE_ENABLED is False."""
     if device is None:
         device = next(model.parameters()).device
 
@@ -299,8 +284,7 @@ def predict_what_if(
     return_time: bool = False,
 ) -> dict[str, torch.Tensor]:
     """What-if prediction: announce the dose channels in the prediction zone.
-    ``overrides`` must already be NORMALIZED, routed to the dose feats via CHANNEL_TO_FEAT; BG is
-    never overrideable. ``normalization_stats`` is REQUIRED (mg/dL anchor, median_bg, bands)."""
+    ``overrides`` must already be NORMALIZED (z-space); ``normalization_stats`` is REQUIRED."""
     return predict(
         model, context,
         patient_seed=patient_seed,
@@ -323,11 +307,7 @@ def predict_rolling(
     return_time: bool = False,
     return_rolls: bool = False,
 ) -> dict[str, torch.Tensor]:
-    """Autoregressive rolling prediction, extending the horizon beyond one window.
-
-    Re-feed is BG-AUTOREGRESSIVE ONLY: f_inv(median) mg/dL -> normalize -> bg_absolute slot 0;
-    dose feats from overrides_fn or ZERO-RAW baseline (normalize(0), NOT torch.zeros).
-    carry_spread accumulates PER LEVEL in QUADRATURE, never additive/shared; median untouched."""
+    """Autoregressive rolling prediction, extending the horizon beyond one window."""
     if normalization_stats is None:
         raise ValueError(
             "predict_rolling requires normalization_stats: the renormalized BG "

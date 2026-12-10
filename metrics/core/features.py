@@ -1,7 +1,6 @@
 """Model-input bridge: Segment -> normalized (N, N_INPUT_FEATURES) stack, [bg_absolute, carbs,
-insulin, bg_masked]. carb/insulin are the simulator's absorption/action CURVES: raw events
-convolved with kernels rebuilt from simulator constants: the mean-discipline meal GI and a
-5 U aspart bolus. Basal (a 24h long-acting analogue) is approximated as rapid."""
+insulin, bg_masked]. carb/insulin are CURVES: raw events convolved with simulator-constant kernels
+(mean-discipline meal GI, 5 U aspart bolus); the 24h long-acting basal is approximated as rapid."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -65,9 +64,8 @@ def segment_to_channels(seg: Segment) -> dict[str, np.ndarray]:
 
 
 def build_feature_stack(seg: Segment, stats: dict[str, dict[str, float]]) -> np.ndarray:
-    """The normalized (N, F) input stack for a whole Segment. Feat BG_MASKED_FEAT is the
-    announcement bit: no stats, 0.0 throughout, since every step of a Segment is OBSERVED;
-    the masked set is written downstream."""
+    """The normalized (N, F) input stack for a whole Segment. Feat BG_MASKED_FEAT is 0.0 throughout
+    (every step is OBSERVED); the masked set is written downstream."""
     n = len(seg)
     ch = segment_to_channels(seg)
 
@@ -95,9 +93,7 @@ def build_feature_stack(seg: Segment, stats: dict[str, dict[str, float]]) -> np.
 
 def smoothed_cgm(cgm: np.ndarray) -> np.ndarray:
     """RAW CGM (mg/dL), bg-clamped — the truth every metric and anchor is scored against.
-
-    No smoothing despite the name; the model consumes raw signals.
-    """
+    No smoothing despite the name; the model consumes raw signals."""
     return np.clip(np.asarray(cgm, dtype=np.float64), BG_CLAMP_MIN, BG_CLAMP_MAX).astype(np.float32)
 
 

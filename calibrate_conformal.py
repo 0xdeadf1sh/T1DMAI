@@ -35,9 +35,7 @@ assert ANNOUNCE == tuple(config.CHANNEL_TO_FEAT), (
 
 
 def _check_policy(ckpt: dict, blind: bool) -> str:
-    """The checkpoint's masked-channel policy; SystemExit if it doesn't match this fit's.
-
-    An absent key reads as announced — the blind trainer always stamps it."""
+    """The checkpoint's masked-channel policy; SystemExit if it doesn't match this fit's."""
     stored = str((ckpt.get('training_config') or {}).get(
         'masked_channel_policy', masked_channel_policy(blind=False)))
     wanted = masked_channel_policy(blind=blind)

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Score forecast files with zoo/paper_metrics.py and render the README's tables and figures.
-
 MANIFEST: {"cost"?, "figures", "tracks": {NAME: {"title", "truth", "time_gain", "cache"?,
 "entries": [{"key", "label", "family", "path", "bands"? (--quantiles), "dense"? (--dense)}]}}}."""
 from __future__ import annotations

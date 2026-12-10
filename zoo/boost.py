@@ -1,8 +1,5 @@
 """Gradient-boosted trees on the ridge ARX features, one booster per zone step.
-
-Fit needs ``xgboost`` or ``lightgbm``; predict and the export graph walk one flattened node table
-in plain torch.
-"""
+Fit needs ``xgboost`` or ``lightgbm``; predict and export walk one node table in plain torch."""
 from __future__ import annotations
 
 import json
@@ -85,9 +82,7 @@ def _lgb_table(root: dict) -> dict[str, np.ndarray]:
 
 class _Trees(Forecaster):
     """Tree ensemble per zone step on the delta from the last reading.
-
-    One node table, leaves pointing at themselves: ``depth`` gather steps walk every tree at once.
-    """
+    One node table, leaves pointing at themselves: ``depth`` gathers walk all trees at once."""
     left_closed = False  # True: the library's split is ``x <= v``, cut placed just above ``v``
 
     def __init__(self) -> None:
@@ -113,10 +108,8 @@ class _Trees(Forecaster):
 
     def _widen(self, X: np.ndarray) -> None:
         """Move each threshold ``SPLIT_MARGIN`` away from the training value it cuts on.
-
         Values within the margin are float32 rounding siblings; they keep their side, never
-        crossing the next training value.
-        """
+        crossing the next training value."""
         split = self.left != np.arange(len(self.left))
         for f in range(X.shape[1]):
             idx = np.flatnonzero(split & (self.feature == f))

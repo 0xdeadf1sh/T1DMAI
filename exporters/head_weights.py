@@ -1,7 +1,5 @@
 """``bg_head`` dumped beside the graph, so a consumer reproduces ``head_raw`` from ``hidden``.
-
-A silently mismatched head is a plausible forecast, not an error — check the digest at load.
-"""
+A silently mismatched head is a plausible forecast, not an error — check the digest at load."""
 
 from __future__ import annotations
 
@@ -20,9 +18,7 @@ _LINEARS = (("l0", 0), ("l1", 2), ("l2", 4))
 
 def head_tensors(model) -> "list[tuple[str, torch.Tensor]]":
     """FILE ORDER: each Linear's weight and bias, then step_weight (P*S, P+1).
-
-    Weights stay torch ``(out, in)`` row-major.
-    """
+    Weights stay torch ``(out, in)`` row-major."""
     out: list[tuple[str, torch.Tensor]] = []
     for name, idx in _LINEARS:
         lin = model.bg_head[idx]

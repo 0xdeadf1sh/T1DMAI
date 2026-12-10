@@ -74,9 +74,7 @@ def _dose_curve(dose: float, kernel: np.ndarray) -> np.ndarray:
 
 def _renorm(raw: np.ndarray, stats: dict, name: str) -> torch.Tensor:
     """Raw per-step ``(PRED,)`` sparse channel -> normalized ``(P, S)`` override tensor.
-
-    Mirrors ``build_feature_stack``'s log1p+z branch, so the zero-dose arm reproduces the override
-    sliced from the feature stack."""
+    Mirrors ``build_feature_stack``'s log1p+z branch (the zero-dose arm must match it)."""
     z = (np.log1p(np.maximum(raw, 0.0)) - stats[name]['mean']) / (stats[name]['std'] + 1e-8)
     return torch.from_numpy(z.reshape(PREDICTION_PATCHES, PATCH_SIZE).astype(np.float32))
 
@@ -122,8 +120,7 @@ def _frac(hits: int, n: int) -> float | None:
 
 def events_are_recorded(segs: list) -> bool:
     """True if any segment carries raw carb/bolus events — the empty-future arm's admission test.
-    A source of pre-resolved channels only leaves these at zero, indistinguishable from "nothing".
-    """
+    A source of pre-resolved channels leaves these at zero, indistinguishable from "nothing"."""
     return any(bool(np.any(s.carb_grams > 0.0) or np.any(s.bolus_units > 0.0))
                for s in segs)
 
@@ -164,9 +161,7 @@ def run(model, stats: dict, device, segs: list,
 
             def _fc(carb_t: torch.Tensor, ins_t: torch.Tensor, ov=ov) -> np.ndarray:
                 """Forecast with both dosed channels replaced.
-
-                Dict passed whole: only writing perturbed channels would SILENTLY drop other
-                announcements (unannounced slots take normalize(0))."""
+                Dict passed whole, else other announcements are SILENTLY dropped."""
                 out = predict(model, ctx, normalization_stats=stats, device=device,
                               overrides={**ov, 0: carb_t, 1: ins_t})
                 return out['median_bg'].detach().cpu().numpy().astype(np.float64)

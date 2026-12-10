@@ -1,7 +1,4 @@
-"""
-Per-channel normalization statistics: fit, load, apply. Run once: python normalization.py
-SPARSE_LOG1P_CHANNELS / RISK_SPACE_CHANNELS are the single source of truth for the branch.
-"""
+"""Per-channel normalization statistics: fit, load, apply. Run once: python normalization.py"""
 
 from __future__ import annotations
 import json
@@ -82,10 +79,7 @@ def _welford_batch_update(
 def _finalize_welford_stats(
     counts: np.ndarray, means: np.ndarray, M2s: np.ndarray,
 ) -> dict[str, dict[str, float]]:
-    """The Welford accumulators as ``{name: {mean, std}}``.
-
-    ``std = sqrt(M2 / (n - 1))``; the denominator clamp guards a zero-observation channel.
-    """
+    """The Welford accumulators as ``{name: {mean, std}}``; ``std = sqrt(M2 / (n - 1))``."""
     denom = np.maximum(counts - 1, 1)
     stds = np.sqrt(M2s / denom)
     stats: dict[str, dict[str, float]] = {}
@@ -100,10 +94,7 @@ def compute_normalization_stats(
     patient_uniform_sample_prob: float = PATIENT_UNIFORM_SAMPLE_PROB,
     simulator_warmup_hours: float = SIMULATOR_WARMUP_HOURS,
 ) -> dict[str, dict[str, float]]:
-    """Per-channel ``{name: {mean, std}}`` from ``n_patients`` rows.
-
-    Fitted over each row's context and all four tails.
-    """
+    """Per-channel ``{name: {mean, std}}`` over ``n_patients`` contexts and all four tails."""
     # float64: sums tens of millions of values; float32 accumulates visible rounding error here.
     counts = np.zeros(N_CHANNELS, dtype=np.float64)
     means = np.zeros(N_CHANNELS, dtype=np.float64)
@@ -147,10 +138,7 @@ def compute_normalization_stats_from_cache(
     batch_rows: int = 4096,
 ) -> dict[str, dict[str, float]]:
     """Per-channel ``{name: {mean, std}}`` read from a simulator_cache pool, no resimulation.
-
-    Covers the context and all four tails. ``sample_rows=None`` reads every row; an int samples
-    the leading i.i.d. block.
-    """
+    ``sample_rows=None`` reads every row; an int samples the leading i.i.d. block."""
     import os
     # Lazy: dodges the data ↔ normalization circular import.
     from data import CACHE_CHANNEL_NAMES, CACHE_FORMAT_BLOSC2, SIM_CHANNEL
@@ -233,11 +221,7 @@ def save_normalization_stats(
 
 
 def load_normalization_stats(path: str = NORM_STATS_FILE) -> dict[str, dict[str, float]]:
-    """Load ``{name: {mean, std}}``, raising on a missing channel or a bad statistic.
-
-    A missing channel silently trains untrained; std=0.0 scales the channel by ~1e8.
-    Neither raises — both complete training behind a plausible table.
-    """
+    """Load ``{name: {mean, std}}``, raising on a missing channel or a bad statistic."""
     with open(path, 'r') as f:
         stats = json.load(f)
     # A dose descriptor has no fitted statistic; a cache's file may leave it out.
@@ -277,10 +261,7 @@ def normalize(
     stats: dict[str, dict[str, float]],
     channel_names: list[str] | None = None,
 ) -> np.ndarray:
-    """Normalize a ``(..., N_CHANNELS)`` raw array; float32, same shape out.
-
-    channel_names order matches data's last axis; must stay symmetric with denormalize.
-    """
+    """Normalize a ``(..., N_CHANNELS)`` raw array; float32, same shape out."""
     if channel_names is None:
         channel_names = CHANNEL_NAMES
     result = data.copy().astype(np.float32)
@@ -305,10 +286,7 @@ def denormalize(
     stats: dict[str, dict[str, float]],
     channel_names: list[str] | None = None,
 ) -> 'np.ndarray | torch.Tensor':  # type: ignore[name-defined]
-    """The inverse of ``normalize`` over a ``(..., N_CHANNELS)`` array or tensor.
-
-    Same type and shape out; the torch branch is autograd-tracked, so grad flows through expm1.
-    """
+    """The inverse of ``normalize`` over a ``(..., N_CHANNELS)`` array or tensor, same type out."""
     # Lazy: GUI/inference import this module at startup and must not drag in torch.
     import torch
     if channel_names is None:

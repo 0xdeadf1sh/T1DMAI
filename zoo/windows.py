@@ -1,8 +1,6 @@
 """Right-edge forecast windows over a finetune cache, in mg/dL, units and grams.
-
 A window's context is the ``ctx`` steps before ``origin``; its zone is the ``ZONE`` steps from
-``origin`` on, so the row's own reading is ``bg[:, -1]`` and ``pred_30`` is zone step 5.
-"""
+``origin`` on, so the row's own reading is ``bg[:, -1]`` and ``pred_30`` is zone step 5."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -52,10 +50,8 @@ def person_of(rec: dict) -> str:
 
 def block_spans(cache: FinetuneCache) -> np.ndarray:
     """(subjects, 3, 2) record steps ``[lo, hi)`` of the fit, val and cal blocks.
-
-    Per person, the last ``HOLDOUT_DAYS`` of calendar time before the train period ends leave the
-    fit: the older part selects epochs, the last ``CAL_DAYS`` calibrate the bands.
-    """
+    Per person, the last ``HOLDOUT_DAYS`` before the train period ends leave the fit: the older part
+    selects epochs, the last ``CAL_DAYS`` calibrate the bands."""
     tl = np.array([cache.train_len(r) for r in cache.subjects], np.int64)
     t0 = np.array([int(r['t0']) for r in cache.subjects], np.int64)
     person = [person_of(r) for r in cache.subjects]
@@ -110,10 +106,8 @@ def _concat(parts: list[tuple], ctx: int) -> Windows:
 def train_windows(cache: FinetuneCache, n: int, ctx: int, seed: int = 0,
                   block: str = 'fit') -> Windows:
     """Up to ``n`` windows drawn uniformly over origins inside one of ``block_spans``' blocks.
-
-    The last context reading and the whole zone lie in the block; the context may reach back
-    before it. Origins whose last reading was not measured are dropped; targets are measured only.
-    """
+    The last reading and the whole zone lie in the block; the context may reach before it.
+    Origins whose last reading was not measured are dropped; targets are measured only."""
     rng = np.random.default_rng(seed)
     span = block_spans(cache)[:, BLOCKS.index(block)]
     first = np.maximum(span[:, 0] + 1, ctx)
