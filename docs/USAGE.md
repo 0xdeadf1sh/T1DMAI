@@ -239,7 +239,9 @@ The loss has four terms, all in risk space:
   soft-DTW value, which avoids materialising the alignment matrix.
 - **MSE** on the median, in risk space, sharing DILATE's slot as
   `(1 − MSE_ALPHA)·DILATE + MSE_ALPHA·MSE`. `MSE_ALPHA` in `config.py`:
-  0 is DILATE only, 1 is MSE only.
+  0 is DILATE only, 1 is MSE only. Training holds the weight at 1 for
+  `MSE_ALPHA_HOLD_STEPS`, then ramps it to `MSE_ALPHA` over
+  `MSE_ALPHA_RAMP_STEPS`.
 - **Curvature** on the median — its mean squared second difference over the
   horizon, weighted by `CURVATURE_LAMBDA` in `config.py`. Soft-DTW is warping-invariant,
   so it will buy per-step texture the physiology does not have; this term prices

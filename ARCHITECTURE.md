@@ -494,6 +494,15 @@ L_DR = (1 − MSE_ALPHA) · L_D + MSE_ALPHA · L_M
 `MSE_ALPHA = 0` skips the MSE. `MSE_ALPHA = 1` skips the soft-DTW, and `loss_D`
 logs as zero.
 
+Training schedules the mix. The weight is 1 for the first
+`MSE_ALPHA_HOLD_STEPS` steps (default `WARMUP_STEPS`). It then falls along a cosine
+to `MSE_ALPHA` over `MSE_ALPHA_RAMP_STEPS`. Soft-DTW is strongly concave at a flat
+median, which is where an untrained model starts: every alignment path costs the
+same there, and any wiggle that warps onto the target lowers the loss. At an 8-hour
+horizon this curvature is about 65 times the size of MSE's and of opposite sign.
+MSE first gives the median shape before DILATE takes over. Validation and
+finetuning use the target `MSE_ALPHA`. The weight in force is logged as `mse_alpha`.
+
 ### Curvature
 
 The median's mean squared second difference over the patch-major horizon:
