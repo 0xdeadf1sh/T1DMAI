@@ -134,7 +134,7 @@ GRADIENT_CLIP_NORM = 1.0
 DILATE_ALPHA = 0.15  # alpha*shape + (1-alpha)*TDI
 # softmin softness, not an overflow guard: overflow-free down to gamma=1e-3, 1-homogeneous.
 
-# cost peak (f(BG_CLAMP_MAX)-f(BG_CLAMP_MIN))^2 = 99.6416 forces no particular gamma.
+# cost peak (f(BG_CLAMP_MAX)-f(BG_CLAMP_MIN))^2 = 239.25 forces no particular gamma.
 DILATE_GAMMA = 1.0
 DILATE_TDI_FD_EPS = (
     0.05  # FD step for TDI = d/dε sDTW(C+εΩ)|0; median grad exact to O(ε)
@@ -169,7 +169,7 @@ KENDALL_LOGVAR_INIT = 0.0  # init for log_sigma_Q / log_sigma_D; clamped [-7, 7]
 
 # Provenance only: stamped into checkpoint/JSON/descriptor, compared by nothing at load time.
 ARCH_VERSION = "risk-v7"
-LOSS_SCHEMA = "kendall-pinball-dilate-mse-v4"
+LOSS_SCHEMA = "kendall-pinball-dilate-mse-v5"
 
 # mg/dL hypo/hyper cutoffs, also the CG-EGA/Clarke/TIR regions; TIR mirrors train.py's 70-180.
 BG_HYPO_THRESHOLD = 70.0
