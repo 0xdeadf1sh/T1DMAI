@@ -549,7 +549,8 @@ def _ladder_line(rows: list[dict[str, float]], width: int) -> str:
 
 
 def _ladder_verdict(rows: list[dict[str, float]], weight_verdict: str) -> tuple[str, str]:
-    """Width verdict ``(verdict, reason)`` from a keep-top-k ladder, else the weight-only call."""
+    """Width verdict ``(verdict, reason)`` from a keep-top-k ladder, else the weight-only call.
+    The half-width rung decides SHRINK; GROW stands only if the 3/4 rung shows width binds."""
     if not rows:
         return weight_verdict, ''
     by_frac = {round(r['frac'], 3): r['delta_pct'] for r in rows}

@@ -29,7 +29,8 @@ def compute_patient_seed(master_seed: int, step: int, position: int) -> int:
 def create_attention_mask_from_visible(
     visible: torch.Tensor, is_pad: "torch.Tensor | None" = None,
 ) -> torch.Tensor:
-    """Per-sample (B,T,T) bool attention mask for an arbitrary masked set; True = attend."""
+    """Per-sample (B,T,T) bool attention mask for an arbitrary masked set; True = attend.
+    visible->masked is blocked. A pad row keeps its diagonal: an all-False row NaNs the softmax."""
     assert visible.dtype == torch.bool and visible.ndim == 2, (
         f"visible must be (B, T) bool, got {tuple(visible.shape)} {visible.dtype}"
     )
@@ -145,7 +146,8 @@ def time_of_day_bin_target(hour: torch.Tensor, n_bins: int, smooth_bins: float) 
 
 
 def time_of_day_resultant(probs: torch.Tensor, n_bins: int) -> torch.Tensor:
-    """``(..., 2)`` probability-weighted mean of ``(cos, sin)`` over the bin-center angles."""
+    """``(..., 2)`` probability-weighted mean of ``(cos, sin)`` over the bin-center angles.
+    ``probs`` rows must sum to 1, or the resultant length leaves ``[0, 1]``."""
     assert n_bins >= 1, f"need n_bins >= 1, got {n_bins}"
     centers = time_of_day_bin_centers(n_bins).to(probs.device)
     th = centers * (2.0 * math.pi / 24.0)

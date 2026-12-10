@@ -22,7 +22,8 @@ from inference import _run_forward
 @dataclass
 class Attribution:
     """What the forecast read, over the ``T`` patches of its own window.
-    ``channels`` is signed (positive raises the span's median risk); 0 on ``masked_patches``."""
+    ``channels`` is signed (positive raises the span's median risk); 0 on ``masked_patches``,
+    where feat 0 is a literal 0.0, whatever the gradient."""
     where: np.ndarray          # (T,) rollout-composed attention mass per patch
     per_layer: np.ndarray      # (N_LAYERS, T) head-mean attention, layer by layer
     channels: np.ndarray       # (T, len(CHANNEL_NAMES)) signed grad ⊙ input

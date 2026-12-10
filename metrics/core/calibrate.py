@@ -51,8 +51,9 @@ def calibrate_threshold(pred: np.ndarray, true: np.ndarray,
                         offsets=_OFFSET_GRID,
                         bands: np.ndarray | None = None) -> dict:
     """Per-horizon hypo/hyper recall-precision curves -> {'hypo': {h: curve}, 'hyper': {h: curve}}.
-    ``pred``/``true`` (N, PRED_STEPS) mg/dL; ``bands`` optional (N, PRED_STEPS, N_QUANTILES) mg/dL,
-    ascending τ: with it the sweep reads the METRIC_BAND_TAU_LO/HI edges, else the median line."""
+    Fit on the calibration split. ``pred``/``true`` (N, PRED_STEPS) mg/dL; ``bands`` optional
+    (N, PRED_STEPS, N_QUANTILES) mg/dL, ascending τ: with it the sweep reads the
+    METRIC_BAND_TAU_LO/HI edges, else the median line."""
     pred = np.asarray(pred, dtype=np.float64)
     true = np.asarray(true, dtype=np.float64)
     assert pred.ndim == 2 and pred.shape == true.shape, \
