@@ -1,4 +1,3 @@
-"""Regressions for defects found in review: leaks, silent mismatches and layout refusals."""
 from __future__ import annotations
 
 import argparse
@@ -18,7 +17,6 @@ class _FakeCache:
 
 
 def test_submission_plan_refuses_an_anchor_gap_bridged_from_the_zone():
-    """A NaN at the row's own reading must not be filled from the first forecast step."""
     from export_submission import _plan
     from config import PATCH_SIZE
 
@@ -44,7 +42,6 @@ def test_submission_plan_refuses_an_anchor_gap_bridged_from_the_zone():
 
 
 def test_conformal_delta_cannot_push_a_band_past_the_physical_range():
-    """An edge at the rail plus a positive delta stays inside [BG_CLAMP_MIN, BG_CLAMP_MAX]."""
     from inference import _apply_conformal
     from config import PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES, QUANTILE_LEVELS
     from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
@@ -62,7 +59,6 @@ def test_conformal_delta_cannot_push_a_band_past_the_physical_range():
 
 
 def test_eval_checkpoint_check_refuses_layout_context_and_policy_mismatches():
-    """One helper guards every evaluation loader; each mismatch exits naming itself."""
     import config
     from data import MASKED_CHANNEL_POLICY_BLIND, check_eval_checkpoint
 
@@ -113,7 +109,6 @@ def test_every_evaluation_loader_refuses_a_blind_checkpoint(tmp_path):
 
 
 def test_finetune_blind_flag_defaults_to_config():
-    """An omitted --blind must leave the policy to config.BLIND, not force the blind one."""
     import finetune
     import sys
 
@@ -193,7 +188,6 @@ def test_val_days_cut_is_absolute_across_a_phone_archive_sensor_subjects():
 
 
 def test_carb_augmentation_moves_a_point_dose_with_its_descriptors(monkeypatch):
-    """Under events the grams are scaled and every carb channel shifts by the same lag."""
     import config
     import data
 

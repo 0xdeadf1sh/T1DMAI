@@ -1,8 +1,6 @@
 """Window collection and excursion-decision calibration on the model-input bridge.
 
-Decision calibration works on plain (pred_bg, true_bg) mg/dL arrays: collect_windows
-captures median_bg forecasts, calibrate_threshold sweeps per-horizon recall/precision.
-With a fan supplied the sweep reads τ=METRIC_BAND_TAU_LO/HI band edges, else the median."""
+Decision calibration works on plain (pred_bg, true_bg) mg/dL arrays."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -24,7 +22,7 @@ from .horizons import HORIZONS, HORIZON_IDX as _HORIZON_IDX
 
 CTX_STEPS = MAX_CONTEXT_PATCHES * PATCH_SIZE
 PRED_STEPS = PREDICTION_PATCHES * PATCH_SIZE
-# δ ∈ [0, 60] mg/dL in 2.5 steps — the whole recall–precision curve, no floor baked in (PLAN §6/§7)
+# δ in mg/dL: the whole recall–precision curve, no floor baked in
 _OFFSET_GRID = tuple(float(x) for x in np.arange(0.0, 60.0 + 1e-9, 2.5))
 
 # the band the sweep reads with a fan supplied: the level metrics' knob, not the clinical alarm taus
@@ -36,8 +34,7 @@ def threshold_curve(pred: np.ndarray, true: np.ndarray, thr: float, side: str,
                     offsets=_OFFSET_GRID) -> list[dict]:
     """Recall–precision curve over a decision-offset sweep at ONE horizon point.
 
-    ``pred``/``true`` (N,) mg/dL; alarm fires at pred<thr+δ (hypo) or pred>thr−δ (hyper). Returns
-    ``{offset, recall, precision, n_true, n_pred}`` per δ, None on a zero denominator."""
+    ``pred``/``true`` (N,) mg/dL; recall and precision are None on a zero denominator."""
     pred = np.asarray(pred, dtype=np.float64)
     true = np.asarray(true, dtype=np.float64)
     te = true < thr if side == 'hypo' else true > thr
@@ -58,8 +55,8 @@ def calibrate_threshold(pred: np.ndarray, true: np.ndarray,
                         bands: np.ndarray | None = None) -> dict:
     """Per-horizon hypo/hyper recall-precision curves -> {'hypo': {h: curve}, 'hyper': {h: curve}}.
 
-    Fit on the CALIBRATION split, no floor/target baked in. ``pred``/``true`` (N, PRED_STEPS) mg/dL;
-    ``bands`` optional (N, PRED_STEPS, N_QUANTILES) mg/dL ascending τ — with it the sweep reads the
+    Fit on the CALIBRATION split. ``pred``/``true`` (N, PRED_STEPS) mg/dL; ``bands`` optional
+    (N, PRED_STEPS, N_QUANTILES) mg/dL ascending τ — with it the sweep reads the
     τ=METRIC_BAND_TAU_LO/HI edges, else the median line."""
     pred = np.asarray(pred, dtype=np.float64)
     true = np.asarray(true, dtype=np.float64)
@@ -102,11 +99,7 @@ def select_offset(curve: list[dict], min_precision: float | None = None,
 
 @dataclass
 class Window:
-    """One prediction window: the median BG forecast and the true CGM.
-
-    ``bands`` is the per-step mg/dL fan (PRED_STEPS, N_QUANTILES), ascending τ, RAW f_inv(q_tau),
-    uncalibrated, for the CQR re-fit in run_eval.evaluate_from_windows. None is legal;
-    forecast_bands then returns None for the whole list."""
+    """One prediction window: the median BG forecast and the true CGM."""
     patient: str
     pred_bg: np.ndarray          # (PRED_STEPS,) median_bg = f_inv(median), mg/dL
     last_bg: float               # raw (bg-clamped) last-context CGM, mg/dL
@@ -116,11 +109,8 @@ class Window:
 
 def _future_overrides(feats: np.ndarray, pred_start: int,
                       announce: tuple[int, ...]) -> dict[int, torch.Tensor]:
-    """Announced-channel prediction future -> {ch: (PREDICTION_PATCHES, PATCH_SIZE)}, normalized.
-
-    ``feats`` is the normalized (N, F) stack; ch sits at CHANNEL_TO_FEAT[ch]
-    (carb 0→feat 1, insulin 1→feat 2)."""
-    fut = feats[pred_start:pred_start + PRED_STEPS]      # (PRED_STEPS, F), normalized
+    """Announced-channel prediction future -> {ch: (PREDICTION_PATCHES, PATCH_SIZE)}, normalized."""
+    fut = feats[pred_start:pred_start + PRED_STEPS]
     ov: dict[int, torch.Tensor] = {}
     for ch in announce:
         feat_idx = CHANNEL_TO_FEAT[ch]
@@ -136,15 +126,13 @@ def collect_windows(model, stats, segments: list[Segment], device,
     """Slide prediction windows across each segment and capture the BG forecast.
 
     ALWAYS conditioned: each window's true future ``announce`` channels reach the model, the
-    deployment regime. ``stride_patches`` in patches between starts; ``max_per_patient`` subsamples
-    at random. ``announce``: carb 0, insulin 1 — BG is never conditionable."""
+    deployment regime. ``announce``: carb 0, insulin 1 — BG is never conditionable."""
     by_patient: dict[str, list[Window]] = {}
     for seg in segments:
         n = (len(seg) // PATCH_SIZE) * PATCH_SIZE
         if n < CTX_STEPS + PRED_STEPS:
             continue
         feats = build_feature_stack(seg, stats)
-        # truth and last-context anchor both slice the raw bg-clamped CGM
         cgm_smooth = smoothed_cgm(seg.cgm)
         stride = stride_patches * PATCH_SIZE
         for pred_start in range(CTX_STEPS, n - PRED_STEPS + 1, stride):
@@ -174,10 +162,7 @@ def collect_windows(model, stats, segments: list[Segment], device,
 
 
 def forecast_windows(windows: list[Window]):
-    """Stack a window list into ``(pred (N,T), true (N,T), last_bg (N,), patients)``.
-
-    ``pred`` is the median forecast as captured; no per-patient calibration is applied.
-    """
+    """Stack a window list into ``(pred (N,T), true (N,T), last_bg (N,), patients)``."""
     if not windows:
         empty = np.zeros((0, PRED_STEPS), dtype=np.float64)
         return empty, empty.copy(), np.zeros(0, dtype=np.float64), []
@@ -189,7 +174,6 @@ def forecast_windows(windows: list[Window]):
 
 def forecast_bands(windows: list[Window]) -> np.ndarray | None:
     """Per-window RAW fans stacked into (N, PRED_STEPS, N_QUANTILES): ascending τ, uncalibrated.
-
     ``None`` when the list is empty or ANY window lacks ``bands``, so a caller skips CQR."""
     if not windows or any(w.bands is None for w in windows):
         return None

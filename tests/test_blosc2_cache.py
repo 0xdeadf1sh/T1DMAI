@@ -1,7 +1,4 @@
-"""The blosc2-backed simulator cache (T1DMSIM/cache_simulator.py + data.py). Builder lives in the
-EXTERNAL T1DMSIM repo (``T1DMSIM.cache_simulator``), reached via the T1DMAI/T1DMSIM symlink; no
-causal smoothing, stats fit on RAW transformed channels over context AND tails. ``pool_size=4``,
-``n_jobs=1``, the contract geometry so ``T1DMDataset`` needs no monkey-patch."""
+"""The blosc2 simulator cache; its builder is in the external T1DMSIM repo, reached by symlink."""
 
 from __future__ import annotations
 
@@ -57,8 +54,7 @@ _BUILDER_NORM_STATS_KEYS = frozenset({
 
 
 def _build_tiny_cache(out_dir: str, rows_per_chunk: int = DEFAULT_ROWS_PER_CHUNK) -> None:
-    """``baseline_stats=None`` skips the diff/stats.json dependency, and ``dataset_md``
-    next to ``out_dir`` keeps the DATASET.md render out of the read-only T1DMSIM repo."""
+    """Skips ``diff/stats.json``; the DATASET.md render lands beside ``out_dir``, not in T1DMSIM."""
     build_cache(
         out_dir=out_dir,
         pool_size=_TINY_POOL,
@@ -86,8 +82,7 @@ def _cache_stats(cache_dir: str) -> dict:
 
 
 def _model_stats(cache_dir: str) -> dict:
-    """Fit all N_CHANNELS off the cache itself: milliseconds on a 4-patient pool, and
-    it keeps the fixture honest about which channels the input pipeline requires."""
+    """Fit all N_CHANNELS off the cache itself; the fixture stays honest about required channels."""
     from normalization import compute_normalization_stats_from_cache
     return compute_normalization_stats_from_cache(cache_dir)
 
@@ -119,7 +114,6 @@ def test_cache_layout(blosc2_cache: str) -> None:
     assert meta['patient_uniform_sample_prob'] == _TINY_UNIFORM_PROB
     assert tuple(meta['channels']) == CHANNEL_NAMES
 
-    # the builder's emitted {mean, std} must COVER the model's input stack, nothing left over
     from normalization import CHANNEL_NAMES as NORM_CHANNEL_NAMES
     stats = _cache_stats(out_dir)
     assert set(stats) == _BUILDER_NORM_STATS_KEYS, f"norm stats keys = {set(stats)}"
@@ -155,8 +149,7 @@ def test_tail_arrays_have_the_contract_shape(blosc2_cache: str) -> None:
 
 
 def test_cache_compression_shrinks_disk(blosc2_cache: str) -> None:
-    """Byte-shuffle plus zstd over smooth biological signals gives >=1.5x even on a
-    4-patient pool; the floor is loose on purpose, to survive codec tweaks."""
+    """Byte-shuffle plus zstd gives >=1.5x on 4 patients; the loose floor survives codec tweaks."""
     out_dir = blosc2_cache
     with open(os.path.join(out_dir, 'meta.json')) as f:
         meta = json.load(f)
@@ -226,7 +219,6 @@ def test_cache_reads_back_via_dataset(blosc2_cache: str) -> None:
 
 
 def test_horizon_bg_is_the_sampled_arms_tail(blosc2_cache: str) -> None:
-    """The forecast target is the chosen arm's tail BG, read straight off the cache."""
     import blosc2
     from data import T1DMDataset
 
@@ -246,11 +238,7 @@ def test_horizon_bg_is_the_sampled_arms_tail(blosc2_cache: str) -> None:
 
 
 def test_tail_is_never_visible_model_input(blosc2_cache: str, monkeypatch) -> None:
-    """Every cached sample masks all PREDICTION_PATCHES tail patches and zeroes their bg.
-
-    The tail is behaviour-off: visible, the model reads a counterfactual as observed
-    history and gets the forecast handed to it. Gap-free windows, so the context is all visible.
-    """
+    """The tail is behaviour-off: visible, the model reads a counterfactual as observed history."""
     import config
     from config import N_INPUT_FEATURES, PREDICTION_PATCHES
     from data import T1DMDataset, BG_MASKED_FEAT
@@ -272,10 +260,7 @@ def test_tail_is_never_visible_model_input(blosc2_cache: str, monkeypatch) -> No
 
 
 def test_stats_missing_a_channel_are_refused_by_the_loader(blosc2_cache: str) -> None:
-    """A missing channel must FAIL rather than leave that channel untrained.
-    Input gather walks ``CHANNEL_NAMES`` and indexes ``stats[name]``, so a
-    ``.get(name, {'mean': 0, 'std': 1})`` fallback anywhere turns a missing fit into an
-    untrained channel that trains to completion."""
+    """A ``.get(name, default)`` fallback would turn a missing fit into an untrained channel."""
     from data import T1DMDataset
 
     stats = {k: v for k, v in _cache_stats(blosc2_cache).items()
@@ -296,8 +281,7 @@ def test_stats_missing_a_channel_are_refused_by_the_loader(blosc2_cache: str) ->
 
 
 def test_rows_per_chunk_does_not_perturb_values(tmp_path: pathlib.Path) -> None:
-    """Chunking is a pure storage knob: leaking into the decoded values would train a
-    different distribution silently."""
+    """Chunking is a pure storage knob: leaking into decoded values silently changes the data."""
     import blosc2
 
     out_a = str(tmp_path / 'cache_chunk_a')
@@ -326,7 +310,6 @@ def test_rows_per_chunk_does_not_perturb_values(tmp_path: pathlib.Path) -> None:
 def test_missing_required_meta_key_is_rejected(
     blosc2_cache: str, tmp_path: pathlib.Path
 ) -> None:
-    """A meta.json missing a required key must be rejected with a clear error."""
     from data import T1DMDataset
 
     bad_dir = str(tmp_path / 'cache_missing_key')
@@ -351,14 +334,13 @@ def test_missing_required_meta_key_is_rejected(
 def test_unsupported_cache_format_is_rejected(
     blosc2_cache: str, tmp_path: pathlib.Path
 ) -> None:
-    """A meta.json with an unknown cache_format must be rejected with a clear error."""
     from data import T1DMDataset
 
     bad_dir = str(tmp_path / 'cache_bad_format')
     shutil.copytree(blosc2_cache, bad_dir)
     with open(os.path.join(bad_dir, 'meta.json')) as f:
         meta = json.load(f)
-    meta['cache_format'] = 'blosc2-ndarray-v999'  # present but unsupported
+    meta['cache_format'] = 'blosc2-ndarray-v999'
     with open(os.path.join(bad_dir, 'meta.json'), 'w') as f:
         json.dump(meta, f)
 
@@ -398,16 +380,13 @@ def test_wrong_tail_geometry_is_rejected(
 
 def test_resolve_rows_per_chunk_clamps() -> None:
     """Clamped to min(user_input, pool_size, byte_cap)."""
-    # within all caps: unchanged
     assert _resolve_rows_per_chunk(32, 50_000, 666) == 32
-    # more rows than the pool: clamp to pool_size
     assert _resolve_rows_per_chunk(10_000, 4, 666) == 4
     # enough rows to pass blosc2's 2 GiB limit, ~800k at 666 x 4 B: clamp to the cap
     huge = 10_000_000
     out = _resolve_rows_per_chunk(huge, huge, 666)
     chunk_bytes = out * 666 * 4
     assert chunk_bytes <= _BLOSC2_MAX_CHUNK_BYTES
-    # and one more row would exceed it
     assert (out + 1) * 666 * 4 > _BLOSC2_MAX_CHUNK_BYTES
 
     with pytest.raises(ValueError, match='rows_per_chunk'):
@@ -418,7 +397,6 @@ def test_resolve_rows_per_chunk_clamps() -> None:
 
 
 def test_no_partial_dir_left_after_success(blosc2_cache: str) -> None:
-    """The .partial staging dir must not survive a successful build."""
     assert os.path.isdir(blosc2_cache)
     assert not os.path.exists(blosc2_cache + '.partial'), (
         "Staging directory leaked into the final tree — atomic rename "
@@ -427,10 +405,7 @@ def test_no_partial_dir_left_after_success(blosc2_cache: str) -> None:
 
 
 def _oracle_cache_stats(cache_dir: str, n_rows: int | None = None) -> dict:
-    """A naive oracle for the streaming Welford in ``compute_normalization_stats_from_cache``.
-    Reads each signal's context AND tails in full, applies the fit's own forward transform —
-    ``kovatchev_f_np`` on bg, ``log1p(max(x, 0))`` on the sparse pair — to RAW post-noise
-    values, then plain ``np.mean``/``np.std(ddof=1)``."""
+    """Naive oracle for the streaming Welford: the fit's transform of RAW context AND tails."""
     import blosc2
     from data import SIM_CHANNEL
     from normalization import CHANNEL_NAMES as NORM_CHANNEL_NAMES
@@ -454,8 +429,6 @@ def _oracle_cache_stats(cache_dir: str, n_rows: int | None = None) -> dict:
 
 
 def test_normalization_stats_from_cache(blosc2_cache: str) -> None:
-    """Matches the oracle, honours ``sample_rows``, and reproduces the builder's own
-    emitted ``normalization_stats.json``."""
     from normalization import (
         CHANNEL_NAMES as NORM_CHANNEL_NAMES,
         compute_normalization_stats_from_cache,
@@ -463,14 +436,12 @@ def test_normalization_stats_from_cache(blosc2_cache: str) -> None:
 
     blosc2_dir = blosc2_cache
 
-    # batched Welford over the full pool == the naive direct computation
     got = compute_normalization_stats_from_cache(blosc2_dir, batch_rows=2)
     oracle = _oracle_cache_stats(blosc2_dir)
     for name in NORM_CHANNEL_NAMES:
         assert got[name]['mean'] == pytest.approx(oracle[name]['mean'], rel=1e-6, abs=1e-6), name
         assert got[name]['std'] == pytest.approx(oracle[name]['std'], rel=1e-6, abs=1e-6), name
 
-    # sample_rows reads only the leading rows
     got_2 = compute_normalization_stats_from_cache(blosc2_dir, sample_rows=2, batch_rows=2)
     oracle_2 = _oracle_cache_stats(blosc2_dir, n_rows=2)
     for name in NORM_CHANNEL_NAMES:

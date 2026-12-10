@@ -1,7 +1,6 @@
-"""
-T1DMAI data pipeline: on-the-fly and cached sample generation from T1DMSIM.
-Sample dict contract lives on ``T1DMDataset.__getitem__``; space/objective rules
-are in this repo's CLAUDE.md.
+"""T1DMAI data pipeline: on-the-fly and cached sample generation from T1DMSIM.
+
+The sample dict contract lives on ``T1DMDataset.__getitem__``; space rules are in CLAUDE.md.
 """
 
 import contextlib
@@ -124,8 +123,8 @@ CALIBRATION_SEED_OFFSET: int = 2_000_000
 
 # 3 DISJOINT slabs (cache_idx = slab_start + seed%slab_size) so val/cal never land on a train row.
 CACHE_PARTITIONS: tuple[str, ...] = ('train', 'val', 'cal')
-CACHE_VAL_SLAB_ROWS: int = 100_000   # reserved tail rows for the validation bands
-CACHE_CAL_SLAB_ROWS: int = 100_000   # reserved tail rows for the calibration band
+CACHE_VAL_SLAB_ROWS: int = 100_000
+CACHE_CAL_SLAB_ROWS: int = 100_000
 
 
 def _cache_slab_geometry(pool_size: int, partition: str) -> tuple[int, int]:
@@ -145,7 +144,7 @@ def _cache_slab_geometry(pool_size: int, partition: str) -> tuple[int, int]:
         return 0, train_slab
     if partition == 'cal':
         return train_slab, cal_slab
-    return train_slab + cal_slab, val_slab  # 'val'
+    return train_slab + cal_slab, val_slab
 
 
 class _UniformSkillRngProxy:
@@ -460,7 +459,6 @@ class T1DMDataset(Dataset):
                     "— rebuild it with T1DMSIM/cache_simulator.py."
                 )
 
-            # A missing cache_format key is already rejected by the required-keys check above.
             cache_format = str(meta['cache_format'])
             if cache_format not in SUPPORTED_CACHE_FORMATS:
                 raise ValueError(
@@ -607,10 +605,9 @@ class T1DMDataset(Dataset):
         return self._cache_arrays, self._cache_icr
 
     def __getitem__(self, idx: int) -> dict[str, Any]:
-        """One training sample for ``idx`` in ``[0, total_steps * batch_size)``.
+        """One sample for ``idx``; keys are ``_build_sample``'s.
 
-        Keys are ``_build_sample``'s.  The same ``idx`` always resolves to the same
-        patient seed, whichever worker handles it.
+        The same ``idx`` always resolves to the same patient seed, whichever worker handles it.
         """
         return self._sample(idx)
 
@@ -833,7 +830,7 @@ def _build_sample(
              for name in CHANNEL_NAMES[1:]]
 
     # [bg_absolute, *dose channels of the layout, bg_masked bit written per window below].
-    features = np.stack([bg, *doses, np.zeros_like(bg)], axis=-1)  # (N, N_INPUT_FEATURES)
+    features = np.stack([bg, *doses, np.zeros_like(bg)], axis=-1)
     dose_raw = features[:, 1:BG_MASKED_FEAT].copy()
     # Only the LEADING len(CHANNEL_NAMES) columns are normalized; the trailing bg_masked is a bit.
     assert features.shape[-1] == N_INPUT_FEATURES, (
@@ -861,7 +858,6 @@ def _build_sample(
         features[:, c] = (col - mean) / (std + 1e-8)
 
     n_pred_steps = PREDICTION_PATCHES * PATCH_SIZE
-    # Multiple of PATCH_SIZE for a clean reshape.
     N_trimmed = (N // PATCH_SIZE) * PATCH_SIZE
 
     if boundary:
@@ -878,14 +874,12 @@ def _build_sample(
     else:
         # One random window per sample: n_ctx variable, horizon fixed, patch-aligned start.
         n_ctx = int(rng.integers(MIN_CONTEXT_PATCHES, MAX_CONTEXT_PATCHES + 1))
-        # Too short for the drawn n_ctx falls back to the minimum.
         if N_trimmed < (n_ctx + PREDICTION_PATCHES) * PATCH_SIZE:
             n_ctx = MIN_CONTEXT_PATCHES
         pred_start_step = _pick_pred_start_step(
             N_trimmed, n_ctx, n_pred_steps, rng,
         )
         if pred_start_step is None:
-            # Raising skips the sample; DataLoader retries the next index.
             raise RuntimeError(
                 f"No prediction window found; trajectory length {N_trimmed}, "
                 f"n_ctx={n_ctx}, n_pred={n_pred_steps}"
@@ -1018,7 +1012,7 @@ def _pad_and_mask(
     patches = torch.zeros(len(rows), max_T, PATCH_DIM, dtype=torch.float32)
     for i, row in enumerate(rows):
         patches[i, n_pads[i]:, :] = row
-    bit = patches[..., BG_MASKED_FEAT::N_INPUT_FEATURES]         # (B, max_T, PATCH_SIZE)
+    bit = patches[..., BG_MASKED_FEAT::N_INPUT_FEATURES]
     assert bit.shape[-1] == PATCH_SIZE, (
         f"feat {BG_MASKED_FEAT} stride slice gave {bit.shape[-1]} columns, "
         f"expected PATCH_SIZE={PATCH_SIZE} — the step-major layout is broken"
@@ -1048,7 +1042,7 @@ def collate_fn(samples: list[dict[str, Any]]) -> dict[str, Any]:
     max_T = max(seq_lens)
     n_pads = [max_T - sl for sl in seq_lens]
 
-    targets_batch = torch.stack([s['targets'] for s in samples])           # (B, P, PATCH_SIZE)
+    targets_batch = torch.stack([s['targets'] for s in samples])
     n_ctx_tensor = torch.tensor(n_contexts, dtype=torch.long)
     is_pad = torch.zeros(B, max_T, dtype=torch.bool)
     for i, n_pad in enumerate(n_pads):

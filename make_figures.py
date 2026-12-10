@@ -1,8 +1,4 @@
-"""Training/validation figures for one T1DMAI run.
-
-Reads logs/{training_log.csv, validation_log.csv, training_summary.json,
-resolved_config.json}; writes PNGs into figures/.
-"""
+"""Training/validation figures for one T1DMAI run, from logs/ into figures/."""
 
 from __future__ import annotations
 
@@ -20,10 +16,9 @@ REPO = Path(__file__).resolve().parent
 LOG_DIR = REPO / "logs"
 OUT_DIR = REPO / "figures"
 
-# Gate on cgega_* consumers (here, make_card.py): False for logs predating the CG-EGA arg-order fix.
+# False for logs with transposed CG-EGA args; withholds the cgega_* readers (here, make_card.py).
 CGEGA_COLUMNS_TRUSTWORTHY = True
 
-# figure-suptitle architecture label, off the resolved config; set by run()
 _ARCH_LABEL = ""
 
 
@@ -129,7 +124,6 @@ def fig_loss(train, val, outdir: Path) -> None:
 
 
 def fig_loss_components(train, outdir: Path) -> None:
-    """Risk-space loss: pinball L_Q, DILATE L_D (shape/TDI), MSE L_M, Kendall-Gal log-σ."""
     comps = [("L_Q  (quantile pinball)", "loss_Q"),
              ("L_D  (DILATE total)", "loss_D"),
              ("L_D shape  (soft-DTW)", "loss_D_shape"),
@@ -181,7 +175,6 @@ def fig_bg_rmse_horizons(val, outdir: Path) -> None:
 
 
 def fig_clinical(val, outdir: Path) -> None:
-    # CG-EGA panel appended only when trustworthy; the figure lays out over the survivors.
     panels = [
         ("evalfix_mard@30", "#1f4e8c", False, "best {val:.2f}% @ {step}",
          "MARD @30m  [%]", "Mean Absolute Relative Difference (@30 min)"),
@@ -241,11 +234,7 @@ def fig_excursion(val, outdir: Path) -> None:
 
 
 def fig_calibration(val, outdir: Path) -> None:
-    """Marginal coverage of the central-90% band (τ 0.05 / 0.95) per horizon, beside its width.
-
-    Coverage alone says nothing — a wide enough band covers everything — so the sharpness axis
-    is always drawn, and says so when the run emitted no ``sharp90@`` column.
-    """
+    """Marginal coverage of the central-90% band (τ 0.05 / 0.95) per horizon, beside its width."""
     fig, axes = plt.subplots(1, 2, figsize=(12.4, 4.8))
     s = val["step"]
     series = [("@30m", 30, "#1f4e8c"),
@@ -356,7 +345,7 @@ def fig_summary(train, val, outdir: Path) -> None:
     ax.plot(s_v, val["hyper_recall"], color="#c5343c", linewidth=1.3, label="hyper R")
     ax.set_ylim(0.5, 1.0); ax.set_title("Excursion recall"); ax.set_xlabel("step"); ax.legend(loc="best", fontsize=8)
 
-    # Coverage never appears without its width: sharpness rides the twin axis, dashed.
+    # Coverage never appears without its width.
     ax = fig.add_subplot(gs[2, 1])
     if "coverage90@60" in val:
         ax.plot(s_v, val["coverage90@60"], color="#1f4e8c", linewidth=1.3)
@@ -386,10 +375,6 @@ def fig_summary(train, val, outdir: Path) -> None:
 
 
 def fig_curve_match(val, outdir: Path) -> None:
-    """Forecast curve / trend correlation over training (higher is better, ~[-1, 1]).
-
-    bg_curve_corr: anchor-relative forecast-shape corr. roc_corr: per-patch ΔBG direction corr.
-    """
     series = [
         ("BG curve corr (anchor-relative)", "bg_curve_corr", "#1f4e8c"),
         ("ΔBG direction corr (per-patch)", "roc_corr", "#2ca02c"),
@@ -416,11 +401,6 @@ def fig_curve_match(val, outdir: Path) -> None:
 
 
 def fig_trend_quality(val, outdir: Path) -> None:
-    """Trend-head quality on per-PATCH (30-min) ΔBG.
-
-    roc_corr (corr of pred vs true 30-min ΔBG), trend_gain_beta (OLS slope,
-    target β≈1), and roc_rmse on its own panel.
-    """
     fig, axes = plt.subplots(1, 2, figsize=(11.0, 4.4))
     s = val["step"]
 
@@ -454,10 +434,6 @@ def fig_trend_quality(val, outdir: Path) -> None:
 
 
 def fig_cgega_regions(val, outdir: Path) -> None:
-    """CG-EGA per region: %AP (accurate, higher better), %EP (erroneous, lower better).
-
-    Every series comes from a cgega_* column; untrustworthy skips the PNG outright.
-    """
     if not CGEGA_COLUMNS_TRUSTWORTHY:
         print("  · fig13_cgega_regions: skipped, no PNG written "
               "(CGEGA_COLUMNS_TRUSTWORTHY is False)")
@@ -503,7 +479,6 @@ def fig_cgega_regions(val, outdir: Path) -> None:
 
 
 def fig_clarke_zones(val, outdir: Path) -> None:
-    """Clarke error-grid zone split: A+B (good), D, E (dangerous)."""
     zones = [
         ("A+B %", "clarke_AB_pct", "#2a8a3e", True),
         ("D %", "clarke_D_pct", "#e8a33d", False),
@@ -528,7 +503,7 @@ def fig_clarke_zones(val, outdir: Path) -> None:
     plt.close(fig)
 
 
-# Skipped when none present/finite: a probe-off run (TIME_PROBE_ENABLED False) leaves them empty.
+# A probe-off run (TIME_PROBE_ENABLED False) leaves these empty.
 _TOD_COLUMNS = (
     "tod_mae_h", "tod_p90_h", "tod_mae_hiconf",
     "tod_acc_1h", "tod_acc_2h", "tod_acc_bin",
@@ -537,16 +512,10 @@ _TOD_COLUMNS = (
 
 
 def _tod_present(val: dict[str, np.ndarray]) -> bool:
-    """True iff at least one tod_* column exists and carries a finite value."""
     return any(c in val and np.isfinite(val[c]).any() for c in _TOD_COLUMNS)
 
 
 def fig_time_of_day(val, outdir: Path) -> None:
-    """Time-of-day probe reliability over training, off the tod_* columns; no forward needed.
-
-    A: circular error vs a 6 h chance floor. B: accuracy vs chance (±1h/±2h/4-bin). C: bias, sd,
-    gross-error rate (>3h), confidence R.
-    """
     if not _tod_present(val):
         return
     fig, axes = plt.subplots(1, 3, figsize=(15.0, 4.6))
@@ -592,7 +561,6 @@ def fig_time_of_day(val, outdir: Path) -> None:
     ax.set_title("Clock accuracy (chance = dotted)")
     ax.legend(loc="best")
 
-    # left axis: O(1) hour/R series; twin right axis: gross-error percentage
     ax = axes[2]
     handles = []
     bias = val.get("tod_bias_h")
@@ -626,7 +594,6 @@ def fig_time_of_day(val, outdir: Path) -> None:
 
 
 def fig_tir(val, outdir: Path) -> None:
-    """Time-in-range: predicted vs true TIR and the mean absolute TIR error."""
     fig, axes = plt.subplots(1, 2, figsize=(11.0, 4.4))
     s = val["step"]
 
@@ -694,7 +661,6 @@ def run() -> None:
         return float(np.nanmax(y) if higher else np.nanmin(y))
 
     def _best_step(col: str, higher: bool) -> int | None:
-        """Training step at the best finite value of ``col`` (None if all-NaN/absent)."""
         y = val.get(col)
         if y is None or not np.isfinite(y).any():
             return None

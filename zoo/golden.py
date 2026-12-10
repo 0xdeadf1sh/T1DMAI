@@ -1,7 +1,4 @@
-"""Golden vectors for SPEC/zoo.md §3's bg fill, the half a consumer reimplements.
-
-python -m zoo.golden [--out tests/data/zoo_window_golden.json]
-"""
+"""Golden vectors for SPEC/zoo.md §3's bg fill, the half a consumer reimplements."""
 from __future__ import annotations
 
 import argparse

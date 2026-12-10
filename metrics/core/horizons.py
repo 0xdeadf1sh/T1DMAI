@@ -1,13 +1,9 @@
-"""Horizon → step-index map, single copy.
-
-5-min CGM grid: ``h_min`` lands on the 0-based patch-end step ``h_min // 5 - 1``.
-Derived from ``config`` at runtime, so a non-default ``PREDICTION_HORIZON_HOURS`` cannot mis-index.
-"""
+"""Horizon → step-index map, single copy."""
 from __future__ import annotations
 
 import config
 
-# minutes; the forecast grid regardless of PATCH_SIZE, one patch = PATCH_SIZE steps
+# minutes; the forecast grid regardless of PATCH_SIZE
 GRID_MIN = 5
 
 # steps, single forward pass

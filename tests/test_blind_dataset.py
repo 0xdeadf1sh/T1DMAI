@@ -1,8 +1,4 @@
-"""The ``blind`` masked-channel policy, at the dataset boundary.
-
-``blind=True`` withholds the dose feats on a masked patch too, at ``zero_dose_fill``'s
-``normalize(0)``. ``train.py`` passes ``config.BLIND``; ``blind=False`` is the default.
-"""
+"""``blind=True`` withholds masked patches' dose feats, at ``zero_dose_fill``'s ``normalize(0)``."""
 
 import numpy as np
 import torch
@@ -33,11 +29,7 @@ def _build(blind: bool, stats, seed: int = BLIND_SEED) -> dict:
 
 
 def test_blind_withholds_every_dose_cell_of_a_masked_patch_and_nothing_else():
-    """The flag's whole footprint: dose feats of masked patches, every cell, at exactly the fill.
-
-    A leak is silent: an announced dose surviving a masked patch still trains and validates,
-    under a blind name. The masked SET must match too, or the tables aren't comparable.
-    """
+    """A leak is silent: an announced dose surviving a masked patch still trains and validates."""
     from data import BG_MASKED_FEAT, zero_dose_fill
 
     stats = _get_stats()
@@ -63,7 +55,7 @@ def test_blind_withholds_every_dose_cell_of_a_masked_patch_and_nothing_else():
           f"fill={{{', '.join(f'{f}: {z:+.4f}' for f, z in sorted(fill.items()))}}}")
 
     for feat_idx in MASKABLE_FEATS:
-        cells = b[bit_b, feat_idx::N_INPUT_FEATURES]              # (n_masked, S)
+        cells = b[bit_b, feat_idx::N_INPUT_FEATURES]
         assert cells.shape[-1] == PATCH_SIZE, (
             f"feat {feat_idx} stride gave {cells.shape[-1]} columns, expected "
             f"PATCH_SIZE={PATCH_SIZE} — the step-major layout is broken")
@@ -76,7 +68,6 @@ def test_blind_withholds_every_dose_cell_of_a_masked_patch_and_nothing_else():
               f"[{float(announced.min()):+.4f}, {float(announced.max()):+.4f}] "
               f"-> {float(fill[feat_idx]):+.4f}")
 
-    # A masked span with no dose trivially satisfies the above; across all three feats it cannot.
     dose_cols = [f for feat in MASKABLE_FEATS
                  for f in range(feat, PATCH_DIM, N_INPUT_FEATURES)]
     assert not torch.equal(p[bit_p][:, dose_cols], b[bit_b][:, dose_cols]), (
@@ -100,9 +91,7 @@ def test_blind_withholds_every_dose_cell_of_a_masked_patch_and_nothing_else():
 
 
 def test_the_dataset_honours_the_flag_end_to_end():
-    """The THREADING, through ``__getitem__``: a dataset that stored the flag and never passed
-    it on satisfies every other test here. Both policies are checked on the same index.
-    """
+    """A dataset that stored the flag and never passed it on satisfies every other test here."""
     from data import BG_MASKED_FEAT, T1DMDataset, zero_dose_fill
 
     stats = _get_stats()
@@ -138,8 +127,7 @@ def test_the_dataset_honours_the_flag_end_to_end():
 
 
 def test_next_window_is_blinded_too():
-    """``next_window`` carries its own right-edge span. Left announced it hands the
-    trunk true doses the primary window withholds — two conventions, one step."""
+    """``next_window`` has its own right-edge span; left announced it leaks the withheld doses."""
     from config import PREDICTION_PATCHES
     from data import BG_MASKED_FEAT, zero_dose_fill
 
@@ -165,10 +153,7 @@ def test_next_window_is_blinded_too():
 
 
 def test_the_fill_is_the_no_dose_baseline_inference_already_writes():
-    """``zero_dose_fill`` == what ``inference`` puts in an un-announced slot, so a blind model
-    rolls in-distribution with no ``inference.py`` change. Measured off ``_build_patches_tensor``'s
-    output, never recomputed: a second copy of the formula would only agree with itself.
-    """
+    """Read off ``_build_patches_tensor``; a recomputed formula would only agree with itself."""
     from inference import _build_patches_tensor
     from data import zero_dose_fill
 
@@ -177,7 +162,7 @@ def test_the_fill_is_the_no_dose_baseline_inference_already_writes():
     n_ctx = 8
     ctx = torch.zeros(n_ctx, PATCH_SIZE, N_INPUT_FEATURES)
     patches, _ = _build_patches_tensor(ctx, None, stats)
-    pred = patches[n_ctx:]                             # the un-announced zone
+    pred = patches[n_ctx:]
 
     for feat_idx in MASKABLE_FEATS:
         cells = pred[:, feat_idx::N_INPUT_FEATURES]

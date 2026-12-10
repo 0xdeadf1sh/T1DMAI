@@ -1,8 +1,4 @@
-"""Chart drawing primitives for ``gui.py``: no mutable state beyond the per-call ``ChartTransform``.
-
-pygame is imported in a try/except so the module loads headless; ``PYGAME_AVAILABLE`` is the
-gate every drawing routine checks at entry.
-"""
+"""Chart drawing primitives for ``gui.py``: no mutable state but the per-call ``ChartTransform``."""
 
 import math
 import numpy as np
@@ -17,7 +13,6 @@ except ImportError:
     PYGAME_AVAILABLE = False
 
 
-# Multiplies every font size, widget rect and layout spacing; gui.py imports it from here.
 UI_SCALE: float = 1.5
 
 
@@ -100,11 +95,6 @@ def draw_grid(
     font: Any = None,
     text_color: tuple[int, int, int] = (140, 140, 155),
 ) -> None:
-    """Time gridlines, and labels when ``font`` is given.
-
-    Intervals are in patches and may be fractional, so sub-patch divisions render when zoomed
-    in; the caller usually picks them adaptively (``gui._adaptive_time_intervals``).
-    """
     if not PYGAME_AVAILABLE:
         return
 
@@ -116,7 +106,6 @@ def draw_grid(
     sx_left = transform.sx
     sx_right = transform.sx + transform.sw
 
-    # Minor lines first so major lines paint on top.
     minor_start = math.floor(transform.cx_min / minor) * minor
     minor_end = transform.cx_max + minor
     if minor < major and minor > 0:
@@ -155,10 +144,7 @@ def draw_y_band(
     color: tuple[int, int, int],
     alpha: int = 28,
 ) -> None:
-    """Fill a horizontal band between two chart-space y values, numerically low/high.
-
-    Clipped to the chart rect, so an out-of-view value needs no clamping first.
-    """
+    """Fill a horizontal band between two chart-space y values, clipped to the chart rect."""
     if not PYGAME_AVAILABLE:
         return
     sy_top = transform.y_to_screen(chart_y_high)
@@ -181,7 +167,6 @@ def draw_now_line(
     font: Any = None,
     text_color: tuple[int, int, int] = (220, 220, 230),
 ) -> None:
-    """The vertical NOW divider at patch ``n_context_patches``, context from prediction."""
     if not PYGAME_AVAILABLE:
         return
 
@@ -272,11 +257,7 @@ def draw_clock_face(
     tick_color: tuple[int, int, int] | None = None,
     R: float | None = None,
 ) -> None:
-    """Blit a ``utils.ClockGeometry`` clock face; ``cx``/``cy``/``radius`` in screen pixels.
-
-    Trig lives in ``utils.clock_wedge_geometry`` (y-up unit-disk); the only host step is the
-    y-DOWN flip ``(x, y) -> (cx + radius*x, cy - radius*y)``. ``tick_color=None`` skips ticks.
-    """
+    """Blit a ``utils.ClockGeometry`` clock face: y-up unit disk in, y-down screen pixels out."""
     if not PYGAME_AVAILABLE:
         return
 

@@ -1,7 +1,5 @@
 """Fit region-binned split-conformal quantile bands on the reserved partition; run after training.
-Writes ckpt['conformal_delta'], the forecast band that ships.
-Usage: python calibrate_conformal.py --checkpoint checkpoints/t1dmai_best.pt [--n-cal 64] [--blind]
-"""
+Writes ckpt['conformal_delta'], the forecast band that ships."""
 from __future__ import annotations
 
 import argparse
@@ -30,8 +28,8 @@ LO, HI, H10 = LEVELS.index(0.05), LEVELS.index(0.95), LEVELS.index(0.10)
 
 ANNOUNCE = (0, 1)                          # carb, insulin
 CAL_RUN_MARGIN_HOURS = 48.0                # simulated past the first full window, per patient
-# Checked: an announced set short of CHANNEL_TO_FEAT leaves that slot at normalize(0).
 require_curves_layout('conformal calibration on simulated patients')
+# Checked: an announced set short of CHANNEL_TO_FEAT leaves that slot at normalize(0).
 assert ANNOUNCE == tuple(config.CHANNEL_TO_FEAT), (
     f"announced set {ANNOUNCE} != announceable set {tuple(config.CHANNEL_TO_FEAT)}")
 
@@ -39,9 +37,7 @@ assert ANNOUNCE == tuple(config.CHANNEL_TO_FEAT), (
 def _check_policy(ckpt: dict, blind: bool) -> str:
     """The checkpoint's masked-channel policy; SystemExit if it doesn't match this fit's.
 
-    Wrong policy is wrong cal/test exchangeability, so a fit here ships a wrong band.
-    An absent key reads as announced — the blind trainer always stamps it.
-    """
+    An absent key reads as announced — the blind trainer always stamps it."""
     stored = str((ckpt.get('training_config') or {}).get(
         'masked_channel_policy', masked_channel_policy(blind=False)))
     wanted = masked_channel_policy(blind=blind)
@@ -57,17 +53,13 @@ def _check_policy(ckpt: dict, blind: bool) -> str:
 
 
 def _collect(model, seeds, stats, device, blind: bool = False) -> dict:
-    """Run the forecast over fresh sim patients: q/true/peak/exc/patient (N,...).
-
-    blind matches train.py's blind policy; must match the ckpt.
-    """
+    """Run the forecast over fresh sim patients: q/true/peak/exc/patient (N,...)."""
     import sim_data as S
     from sim_data import build_sim_feature_stack, _smooth_sim_bg, _future_overrides
     from metrics.core.features import context_window
     from metrics.core.calibrate import CTX_STEPS, PRED_STEPS
     n_ctx = config.MAX_CONTEXT_PATCHES
     Q, T, J, E, P = [], [], [], [], []
-    # A window needs CTX_STEPS behind it; the margin gives each patient several origins.
     steps_per_hour = config.PATCH_SIZE * config._PATCHES_PER_HOUR
     hours = (CTX_STEPS + PRED_STEPS) / steps_per_hour + CAL_RUN_MARGIN_HOURS
     for pid, d in S.make_sim_runs(seeds, hours):
@@ -95,11 +87,7 @@ def _collect(model, seeds, stats, device, blind: bool = False) -> dict:
 
 
 def _peak_coverage(q, true, j, exc):
-    """Excursion-peak coverage, lower-edge escape, hypo-edge escape and MEAN WIDTH.
-
-    The width travels with the coverage because the two are traded against each other: a
-    correction that widens every interval raises coverage and says nothing on its own.
-    """
+    """Excursion-peak coverage, lower-edge escape, hypo-edge escape and MEAN WIDTH."""
     rows = [i for i in range(len(q)) if exc[i]]
     c90 = np.mean([q[i, j[i], LO] <= true[i, j[i]] <= q[i, j[i], HI] for i in rows])
     below = np.mean([true[i, j[i]] < q[i, j[i], LO] for i in rows])
@@ -154,7 +142,6 @@ def main() -> None:
     tq_marg = conformal.apply_quantile_conformal(test['q'], marginal, MED)
     tq_mond = mondrian.apply_mondrian(test['q'], delta, test_bin, MED)
 
-    # All three arms measured in THIS run: kovatchev_f_inv clamp changed since any archive.
     r = _peak_coverage(test['q'], test['true'], test['peak'], test['exc'])
     m = _peak_coverage(tq_marg, test['true'], test['peak'], test['exc'])
     c = _peak_coverage(tq_mond, test['true'], test['peak'], test['exc'])
@@ -177,10 +164,8 @@ def main() -> None:
                               "forecast protocol, per region bin and per d")
 
     if not args.no_write:
-        # torch tensor: weights_only=True torch.load can't unpickle a numpy delta.
-
-        # conformal_delta is (n_bins, S, K); apply per bin, as mondrian.apply_mondrian does.
         assert meta['shipped'] is True and meta['protocol'] == 'forecast'
+        # torch tensor: weights_only=True torch.load can't unpickle a numpy delta.
         ckpt['conformal_delta'] = torch.from_numpy(delta.astype(np.float32))
         ckpt['conformal_delta_marginal'] = torch.from_numpy(marginal.astype(np.float32))
         ckpt['conformal_meta'] = {**meta, 'n_cal_patients': args.n_cal,

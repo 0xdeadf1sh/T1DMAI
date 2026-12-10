@@ -1,7 +1,4 @@
-"""The DTS Error Grid (Klonoff et al. 2024) against the 16 border vertices its own paper publishes.
-
-They agree to 1.11 mg/dL, not exactly, consistent with the paper's rounded coefficients.
-"""
+"""The DTS Error Grid (Klonoff et al. 2024) against the 16 border vertices its paper publishes."""
 
 import numpy as np
 import pytest
@@ -14,7 +11,7 @@ from dts_grid import (
 
 # Table A1: each border is (corner at clamp, far endpoint); LOWER is under the line of identity.
 TABLE_A1 = {
-    # border: (corner at the clamp, far endpoint), in (reference, monitor) mg/dL
+    # (reference, monitor) mg/dL
     ('b', 'lower'): ((62.5, 0.0), (62.5, 50.0), (600.0, 480.0)),
     ('b', 'upper'): ((0.0, 60.0), (50.0, 60.0), (500.0, 600.0)),
     ('c', 'lower'): ((97.5, 0.0), (97.5, 50.0), (600.0, 307.0)),
@@ -33,10 +30,7 @@ VERTEX_TOL_MGDL = 1.2
 
 
 def _solve_monitor(reference: float, risk: float, upper: bool) -> float:
-    """The monitor value on a given |Risk| contour at a given reference.
-
-    Inverted by hand, never through ``dts_risk``, so the oracle stays independent.
-    """
+    """Inverted by hand, never through ``dts_risk``, so the oracle stays independent."""
     r = max(reference, DTS_LOW_CLAMP_MGDL)
     if upper:
         return r * np.exp(risk / DTS_OVERESTIMATE_COEFF)
@@ -44,7 +38,6 @@ def _solve_monitor(reference: float, risk: float, upper: bool) -> float:
 
 
 def _solve_reference(monitor: float, risk: float, upper: bool) -> float:
-    """The reference value on a given |Risk| contour at a given monitor."""
     m = max(monitor, DTS_LOW_CLAMP_MGDL)
     if upper:
         return m * np.exp(-risk / DTS_OVERESTIMATE_COEFF)
@@ -53,15 +46,12 @@ def _solve_reference(monitor: float, risk: float, upper: bool) -> float:
 
 @pytest.mark.parametrize('zone', ['b', 'c', 'd', 'e'])
 def test_published_vertices_lie_on_the_risk_contour(zone):
-    """Both coefficients, the clamp, the four |Risk| edges and the axis convention all
-    have to be right for any of the eight numbers to come out."""
     risk = BORDER_RISK[zone]
     worst = 0.0
     for side in ('lower', 'upper'):
         corner, _, far = TABLE_A1[(zone, side)]
         upper = side == 'upper'
         if upper:
-            # corner is (reference <= clamp, monitor); far is (reference, monitor = 600)
             got_corner = _solve_monitor(corner[0], risk, upper)
             d_corner = abs(got_corner - corner[1])
             got_far = _solve_reference(far[1], risk, upper)
@@ -86,8 +76,7 @@ def test_published_vertices_lie_on_the_risk_contour(zone):
 
 
 def test_the_asymmetry_is_in_log_space_not_in_the_ratio():
-    """Overestimates are penalised harder (2.75 vs 2.25), a claim made in LOG space —
-    exponentiating nearly cancels the coefficients at zone A's edge (a ±20% coincidence)."""
+    """The 2.75 / 2.25 asymmetry is in LOG space: the ratio nearly cancels it at zone A's edge."""
     ref = np.full(3, 200.0)
     pred = np.array([200.0 * 0.8, 200.0, 200.0 * 1.2])
     risk = dts_risk(ref, pred)
@@ -112,16 +101,14 @@ def test_the_asymmetry_is_in_log_space_not_in_the_ratio():
     a_under = 1.0 - _solve_monitor(200.0, DTS_ZONE_EDGES[0], upper=False) / 200.0
     assert abs(a_over - a_under) < 2e-4
 
-    # at the outermost edge the ratio shows it too
     e_over = _solve_monitor(200.0, DTS_ZONE_EDGES[-1], upper=True) / 200.0
     e_under = _solve_monitor(200.0, DTS_ZONE_EDGES[-1], upper=False) / 200.0
     assert e_over - 1.0 > 2.0 and 1.0 - e_under < 0.8
 
 
 def test_the_zone_transition_happens_at_the_edge_and_the_edge_is_closed():
-    """Each edge is closed — ``0-0.5`` A, ``>0.5-1.5`` B — so a point ON a border takes the
-    lower-risk zone. An exact-edge pair isn't constructible (float64 ULP), hence the 1e-12 nudge."""
-    nudge = 1e-12
+    """Each edge is closed, so a point ON a border takes the lower-risk zone."""
+    nudge = 1e-12  # an exact-edge pair is not constructible in float64 (ULP)
     ref = np.full(len(DTS_ZONE_EDGES), 100.0)
     on = np.array([_solve_monitor(100.0, e, upper=True) for e in DTS_ZONE_EDGES])
     below, above = on * (1.0 - nudge), on * (1.0 + nudge)
@@ -140,11 +127,7 @@ def test_the_zone_transition_happens_at_the_edge_and_the_edge_is_closed():
 
 
 def test_the_clamp_governs_the_low_glucose_corner():
-    """Under 50 mg/dL every glucose is treated as 50, on BOTH axes.
-
-    Unclamped, the low corner is a log singularity and Figure A1's flat and vertical
-    segments cannot exist.
-    """
+    """Under 50 mg/dL every glucose is treated as 50, on BOTH axes."""
     a = dts_risk(np.array([30.0, 50.0]), np.array([200.0, 200.0]))
     print(f"\n[DUMP] risk(30 -> 200) {a[0]:.6f} vs risk(50 -> 200) {a[1]:.6f}")
     assert a[0] == pytest.approx(a[1], abs=1e-12), (
@@ -161,8 +144,7 @@ def test_the_clamp_governs_the_low_glucose_corner():
 
 
 def test_a_risk_space_array_trips_the_units_tripwire():
-    """The clamp's own failure mode: z-scores are all under 50, so an unguarded pair
-    clamps to 50/50, scores 0 risk and reports a flawless 100% zone A."""
+    """z-scores are all under 50, so an unguarded pair clamps to 50/50 and reads as 100% zone A."""
     z = np.array([-1.2, 0.3, 2.1])
     with pytest.raises(AssertionError, match='units tripwire'):
         dts_zones(z, z)
@@ -171,7 +153,6 @@ def test_a_risk_space_array_trips_the_units_tripwire():
 
 
 def test_counts_and_fractions_round_trip():
-    """Shares come from summed counts, and an empty grid is unmeasured, not 0%."""
     rng = np.random.default_rng(0)
     true = rng.uniform(40.0, 350.0, size=(20, 24))
     pred = true * rng.uniform(0.5, 1.6, size=true.shape)
@@ -189,8 +170,6 @@ def test_counts_and_fractions_round_trip():
 
 
 def test_the_trainer_renders_every_zone_and_no_a_plus_b():
-    """No A+B row: the paper calls presenting A+B as acceptable inappropriate; pZA alone is
-    the measure."""
     import train
 
     fed = {f'dts_{z}_pct': v for z, v in
@@ -217,11 +196,7 @@ def test_the_trainer_renders_every_zone_and_no_a_plus_b():
 
 
 def test_transposing_the_axes_changes_the_answer():
-    """Argument order is load-bearing: (true, pred), never (pred, true).
-
-    The grid is asymmetric, so a transposed call returns a well-formed table of a
-    different statistic.
-    """
+    """Argument order is load-bearing: (true, pred), never (pred, true)."""
     true = np.array([180.0, 90.0, 250.0])
     pred = np.array([140.0, 130.0, 200.0])
     forward = dts_risk(true, pred)

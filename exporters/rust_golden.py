@@ -1,8 +1,4 @@
-"""The pipeline golden T1DMDROID's fp64 Rust pre/post is pinned against; regenerate on change.
-Per case: raw history in the checkpoint's layout, gap patches, patch tensor, the anchor, head
-output, decoded forecast fan. Floats carry a tolerance; the attention pattern is an exact digest.
-Three cases run the real model; one feeds a synthetic head_raw through the decode.
-"""
+"""The pipeline golden T1DMDROID's fp64 Rust pre/post is pinned against; regenerate on change."""
 
 from __future__ import annotations
 
@@ -30,7 +26,6 @@ from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
 
 def raw_history(n_steps: int) -> dict[str, np.ndarray]:
     """A deterministic, physiologically-shaped history in the bound layout, fp64 throughout.
-
     The Rust normalizes in fp64 and rounds once at the end; fp32 would disagree in the last bit.
     """
     t = np.arange(n_steps, dtype=np.float64)
@@ -62,13 +57,12 @@ def raw_history(n_steps: int) -> dict[str, np.ndarray]:
 def build_case(name: str, model, stats, n_ctx: int, gaps=None,
                synthetic_head: bool = False, blind: bool = False) -> dict:
     """One golden forecast case: the raw inputs, the built graph input, and the decoded fan.
-
     ``gaps`` names context patches with no CGM, in unpadded coordinates.
     """
     n_steps = n_ctx * cfg.PATCH_SIZE
     raw = raw_history(n_steps)
     stacked = np.stack([raw[k] for k in CHANNEL_NAMES], axis=-1)          # (N, C) fp64
-    feats = normalize(stacked, stats)                                     # fp64 in, fp64 out
+    feats = normalize(stacked, stats)
     n_ch = len(CHANNEL_NAMES)
 
     T = cfg.MAX_SEQ_LEN
@@ -177,7 +171,6 @@ def build_case(name: str, model, stats, n_ctx: int, gaps=None,
 
 def dose_events_fixture() -> dict:
     """App-shaped dose rows -> the converter's point descriptors and per-step event channels.
-
     Covers each descriptor rule, a same-step collision, rounding onto the grid and window edges.
     """
     import finetune_data as fd

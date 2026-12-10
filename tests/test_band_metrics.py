@@ -1,7 +1,4 @@
-"""Band-scored metric basis (``metrics.core.suite``).
-
-Headline metrics score ``pred_eff = clip(true, q[TAU_LO], q[TAU_HI])``, not the
-median line."""
+"""Band-scored basis (``metrics.core.suite``): ``pred_eff = clip(true, q[TAU_LO], q[TAU_HI])``."""
 from __future__ import annotations
 
 import numpy as np
@@ -17,7 +14,6 @@ LO = QUANTILE_LEVELS.index(METRIC_BAND_TAU_LO)
 HI = QUANTILE_LEVELS.index(METRIC_BAND_TAU_HI)
 MED = QUANTILE_LEVELS.index(0.5)
 
-# the per-horizon key set ``bands=None`` must emit verbatim: no median_line, no band_*
 PRE_BAND_KEYS = {
     'rmse_point', 'mae_point', 'rmse_winmean', 'mae_winmean', 'rmse_macro', 'mard',
     'clarke_A', 'clarke_AB', 'clarke_D', 'clarke_E', 'skill_point',
@@ -30,17 +26,13 @@ ERROR_KEYS = ('rmse_point', 'mae_point', 'rmse_winmean', 'mae_winmean', 'rmse_ma
 
 
 def _fan(center: np.ndarray, half: float) -> np.ndarray:
-    """``(N, S, N_QUANTILES)`` ascending fan on ``center`` ``(N, S)``: level τ at
-    ``center + 2·half·(τ − 0.5)``, so the scored band spans ``center ± half/2``."""
+    """``(N, S, N_QUANTILES)`` fan: level τ at ``center + 2·half·(τ − 0.5)``."""
     off = np.array([(t - 0.5) * 2.0 for t in QUANTILE_LEVELS])
     return center[:, :, None] + half * off[None, None, :]
 
 
 def _degenerate_fan(center: np.ndarray, spread: float = 20.0) -> np.ndarray:
-    """``(N, S, N_QUANTILES)`` fan whose scored band has collapsed onto the median.
-
-    Every level in ``[METRIC_BAND_TAU_LO, METRIC_BAND_TAU_HI]`` sits on ``center``;
-    outer levels still spread, so the fan stays ascending."""
+    """``(N, S, N_QUANTILES)`` fan whose scored band has collapsed onto the median."""
     off = np.array([0.0 if METRIC_BAND_TAU_LO <= t <= METRIC_BAND_TAU_HI
                     else (t - 0.5) * 2.0 * spread for t in QUANTILE_LEVELS])
     return center[:, :, None] + off[None, None, :]
@@ -48,11 +40,7 @@ def _degenerate_fan(center: np.ndarray, spread: float = 20.0) -> np.ndarray:
 
 def _synthetic(n_windows: int = 60, seed: int = 3, half: float = 20.0
                ) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str], np.ndarray]:
-    """``(pred, true, last_bg, patients, bands)``; ``pred`` is ``(n_windows, PRED_STEPS)``.
-
-    Levels span the whole clinical range so both excursion regions populate, and the
-    truth's σ ≈ 18 mg/dL leaves part of it inside the ±half/2 band and part outside.
-    """
+    """``(pred, true, last_bg, patients, bands)``; ``pred`` is ``(n_windows, PRED_STEPS)``."""
     rng = np.random.default_rng(seed)
     drift = np.cumsum(rng.standard_normal((n_windows, PRED_STEPS)) * 6.0, axis=1)
     pred = rng.uniform(70.0, 210.0, n_windows)[:, None] + drift
@@ -73,7 +61,6 @@ def test_band_project_zero_inside_distance_outside():
     assert resid[0, 1] == 50.0, "below the band: distance to the LOWER edge"
     assert resid[0, 2] == -80.0, "above the band: distance to the UPPER edge"
     assert resid[0, 3] == 0.0 and resid[0, 4] == 0.0, "the edges themselves are inside"
-    # closed form: |residual| == max(0, lo − true, true − hi)
     expect = np.maximum(0.0, np.maximum(lo - true, true - hi))
     assert np.array_equal(np.abs(resid), expect)
     print(f"\n[DUMP] band_project true {true[0].tolist()} band [100,120] -> "
@@ -101,8 +88,7 @@ def test_band_project_rejects_mismatched_shapes():
 
 
 def test_band_scored_never_worse_than_median_line():
-    """The projection is the closest point of ``[q₂₅, q₇₅]`` to the truth and the median
-    lies inside it, so the per-step error can only shrink, element-wise."""
+    """The projection is the closest point of ``[q₂₅, q₇₅]`` to the truth; the median is inside."""
     pred, true, last_bg, pats, bands = _synthetic()
     res = compute_suite(pred, true, last_bg, pats, bands=bands)
     for h in HORIZONS:
@@ -139,13 +125,12 @@ def test_band_cov50_and_width_hand_counted():
 
 
 def test_band_cov50_tracks_the_horizon_step_only():
-    """Coverage is the fraction at step ``HORIZON_IDX[h]``, never pooled over 0..k."""
     n = 5
     pred = np.full((n, PRED_STEPS), 120.0)
-    bands = _fan(pred, half=20.0)                       # band = 120 ± 10
-    true = np.full((n, PRED_STEPS), 300.0)              # everywhere outside …
+    bands = _fan(pred, half=20.0)  # band = 120 ± 10
+    true = np.full((n, PRED_STEPS), 300.0)
     k30 = HORIZON_IDX[30]
-    true[:3, k30] = 120.0                               # … except 3 of 5 at the 30-min step
+    true[:3, k30] = 120.0
     last_bg = np.full(n, 120.0)
     res = compute_suite(pred, true, last_bg, [f"p{i}" for i in range(n)], bands=bands)
     assert res[30]['band_cov50'] == 3 / 5, res[30]['band_cov50']
@@ -193,8 +178,7 @@ def test_degenerate_band_reproduces_the_median_line_exactly():
 
 
 def test_band_scoring_does_not_disturb_the_alarm_edges():
-    """The projection never touches the truth side, so ``n_true`` stays the raw crossing
-    count; the alarm edges are at least as sensitive as the median."""
+    """The projection never touches the truth side, so ``n_true`` stays the raw crossing count."""
     pred, true, last_bg, pats, bands = _synthetic()
     res = compute_suite(pred, true, last_bg, pats, bands=bands)
     res_n = compute_suite(pred, true, last_bg, pats, bands=None)
@@ -215,11 +199,7 @@ def test_band_scoring_does_not_disturb_the_alarm_edges():
 
 
 def test_cgega_region_totals_depend_only_on_the_truth():
-    """A point's region is its TRUE glucose's; ``ap+be+ep`` per region depends only on
-    truth and window set, never the forecast.
-
-    Score as reference instead and the denominators move; these two forecasts sit
-    ~51 mg/dL below/above truth, across the 70/180 boundaries."""
+    """A point's region is its TRUE glucose's, so ``ap+be+ep`` per region ignores the forecast."""
     rng = np.random.default_rng(17)
     n = 40
     true = np.clip(
@@ -253,11 +233,7 @@ def test_cgega_region_totals_depend_only_on_the_truth():
 
 
 def test_conformal_intervals_on_the_projected_basis_is_tighter():
-    """``conformal_intervals`` takes no basis flag — the caller decides.
-
-    ``|band_project(true) − true|`` is ≤ ``|median − true|`` element-wise, so the
-    half-width can only shrink; it then reads as the width needed ON TOP OF the band.
-    """
+    """``conformal_intervals`` takes no basis flag — the caller decides."""
     n = 400        # enough windows that the 90% split-conformal coverage is tight
     cal_pred, cal_true, _, _, cal_bands = _synthetic(n_windows=n, seed=5)
     test_pred, test_true, _, _, test_bands = _synthetic(n_windows=n, seed=6)

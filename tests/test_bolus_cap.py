@@ -1,7 +1,4 @@
-"""The training-only bolus-only cap and the paired-arm sample builder (``data.py``).
-A tiny ``--events`` cache gives every row its ``tail_dose_`` arrays, which is what the
-cap reads the intended boundary bolus from. Nothing here touches the training loop:
-the cap is a draw, and the draw is what these pin."""
+"""The training-only bolus-only cap and the paired-arm sample builder (``data.py``)."""
 
 from __future__ import annotations
 
@@ -70,7 +67,6 @@ def test_no_capped_training_sample_keeps_an_oversized_bolus_only_arm(events_cach
 
 
 def test_the_capped_mass_lands_uniformly_on_the_other_three_arms(events_cache):
-    """Only the oversized bolus-only draws move, and they move nowhere else."""
     base = _arms(_dataset(events_cache))
     capped = _arms(_dataset(events_cache, _CAP_ALL))
     moved = [(b[0], c[0]) for b, c in zip(base, capped) if b[0] != c[0]]

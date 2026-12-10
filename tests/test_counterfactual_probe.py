@@ -1,5 +1,4 @@
-"""The injected curves are pinned; the probe itself is a smoke test, since the net is
-untrained and its response sign is not assertable."""
+"""The injected curves are pinned; the probe is a smoke test, since the net is untrained."""
 
 import math
 
@@ -89,7 +88,6 @@ def test_cf_ladder_rungs_carry_their_own_pk():
 
     ps = PREDICTION_PATCHES * PATCH_SIZE
     assert _CF_LADDER == (0.5, 1.0, 2.0)
-    # Each rung is its own dose-scaled PK, not the 1x shape rescaled: durations differ.
     durations = [bolus_pk_for_dose(f * CF_INSULIN_BOLUS_U)[2] for f in _CF_LADDER]
     assert durations[0] < durations[1] < durations[2], durations
     half = _cf_bolus_curve('insulin', 0.5 * CF_INSULIN_BOLUS_U, ps)
@@ -114,7 +112,6 @@ def test_cf_bolus_curve_is_the_spec_curve_not_a_rectangle():
     # GI 100 peaks at (k-1)*theta = 15 min, the fourth 5-min step
     assert int(carb.argmax()) == 3, f"carb peak at step {int(carb.argmax())}"
     assert abs(float(carb[0]) - 1.7953) < 1e-3, float(carb[0])
-    # the rectangle this replaced was flat across the first PATCH_SIZE steps
     assert float(carb[0]) < 0.5 * float(carb[3]), (float(carb[0]), float(carb[3]))
 
     ins = _cf_bolus_curve('insulin', CF_INSULIN_BOLUS_U, ps)

@@ -1,7 +1,4 @@
-"""The B-spline step decoder: the weight matrix, the node rule, and the seam statistics.
-Every horizon patch's PATCH_SIZE steps are read off one uniform cubic B-spline over the
-last context patch and the horizon patches, so a patch edge is an ordinary interior point
-of the curve. These tests pin the matrix numerically and measure the edges against it."""
+"""The B-spline step decoder: the weight matrix, the node rule, and the seam statistics."""
 
 import pytest
 import torch
@@ -23,11 +20,7 @@ _SEAM_STEP = [p * S + S - 1 for p in range(L - 1)]
 
 
 def _seam_ratios(curve: torch.Tensor) -> "tuple[float, float]":
-    """``(mean |step| at the patch edges / interior, same for |slope change|)``.
-
-    ``curve`` is ``(rows, L*S)``. A slope change spans the edge from either side, so both
-    second differences touching an edge step count as seam.
-    """
+    """A slope change spans the edge from either side, so both second differences there count."""
     n = curve.shape[1]
     d = curve[:, 1:] - curve[:, :-1]
     dd = d[:, 1:] - d[:, :-1]
@@ -46,8 +39,7 @@ def _seam_ratios(curve: torch.Tensor) -> "tuple[float, float]":
 
 @pytest.fixture(scope="module")
 def scaled_model():
-    """A random model with the head's output layer scaled x100: at BG_HEAD_INIT_SCALE the
-    median is flat to 1e-2 risk and the seam ratios would be measuring rounding."""
+    """Head output x100: at init the median is flat to 1e-2 risk, so seam ratios read rounding."""
     from model import T1DMAI
     torch.manual_seed(0)
     m = T1DMAI().eval()
@@ -80,7 +72,6 @@ def test_bspline_step_weights_shape_and_rows_sum_to_one():
 
 @pytest.mark.skipif(L != 4, reason="the pinned rows are the L=4 matrix")
 def test_bspline_step_weights_end_nodes_absorb_the_clamped_weight():
-    """The pinned rows: an end node carries its own weight plus the clamped neighbour's."""
     from utils import bspline_step_weights
 
     left = bspline_step_weights(L, True, False)[0]
@@ -125,7 +116,6 @@ def test_step_states_read_the_last_context_patch_and_the_horizon_only():
     W = forecast_step_weights()
     assert torch.allclose(h[0].reshape(L * S, D_MODEL), W @ x[0, T - L - 1:], atol=1e-5)
 
-    # An explicit weight matrix replaces the spline; a wrong shape is refused.
     eye_like = torch.zeros(L * S, L + 1)
     eye_like[:, 0] = 1.0
     h_ctx = step_states(x, eye_like)
@@ -135,7 +125,6 @@ def test_step_states_read_the_last_context_patch_and_the_horizon_only():
 
 
 def test_step_weight_is_a_parameter_that_starts_at_the_spline_and_draws_no_rng():
-    """The learned map equals the B-spline at init and leaves every other init draw alone."""
     from model import T1DMAI
     from utils import forecast_step_weights, step_weight_departure
 
@@ -155,7 +144,6 @@ def test_step_weight_is_a_parameter_that_starts_at_the_spline_and_draws_no_rng()
 
 
 def test_step_weight_takes_gradient_and_moves_the_forecast(forecast_batch):
-    """The loss reaches the map, and a changed map changes the median."""
     from model import T1DMAI
 
     torch.manual_seed(12)
@@ -174,7 +162,7 @@ def test_step_weight_takes_gradient_and_moves_the_forecast(forecast_batch):
     gap = float((m1 - m0).abs().max())
     print(f"\n[DUMP] step_weight | grad max {float(g.abs().max()):.3e}, median moved {gap:.3e}")
     assert gap > 0.0
-    # Every step now reads the last context patch alone, so the median is flat over the horizon.
+    # Every step reads the last context patch alone, so the median is flat over the horizon.
     assert torch.allclose(m1, m1[:, :1, :1].expand_as(m1), atol=1e-5)
 
 
@@ -195,8 +183,6 @@ def test_step_weight_sits_in_its_own_undecayed_adamw_group():
 
 
 def test_seam_step_and_slope_change_track_the_interior(scaled_model, forecast_batch):
-    """Across the patch edges the mean |median step| and mean |slope change| sit within
-    [0.5, 2.0]x their interior means."""
     patches, attn, anchor_bg = forecast_batch
     with torch.no_grad():
         _q, median = scaled_model(patches, attn, anchor_bg)
@@ -208,8 +194,7 @@ def test_seam_step_and_slope_change_track_the_interior(scaled_model, forecast_ba
 
 
 def test_a_per_patch_constant_decode_fails_that_band(scaled_model, forecast_batch):
-    """The band is not vacuous: hold one state flat across each patch's steps — the
-    superseded per-patch decode — and every step change lands on the patch edges."""
+    """The band is not vacuous: a per-patch-constant decode puts every change on the edges."""
     from utils import assemble_quantiles
 
     patches, attn, anchor_bg = forecast_batch
@@ -235,8 +220,7 @@ def test_a_per_patch_constant_decode_fails_that_band(scaled_model, forecast_batc
 
 
 def test_init_median_is_the_anchor_at_every_step():
-    """At BG_HEAD_INIT_SCALE the head's output is near zero, so the median sits on
-    f(anchor_bg) — the forecast starts at persistence."""
+    """At BG_HEAD_INIT_SCALE the head's output is near zero, so the median sits on f(anchor_bg)."""
     from model import T1DMAI
     from utils import kovatchev_f
 

@@ -1,8 +1,6 @@
 """Comparison metric suite over (n_windows, PRED_STEPS) mg/dL arrays; matches train.py exactly.
-Headline metrics are BAND-SCORED: pred_eff = clip(true, q_lo, q_hi); degenerate band = median line,
-nested under out[h]['median_line']. Persistence has no band, so skill is band-scored vs point.
-bands=None scores off the median, omitting median_line/band_cov50/band_width. Also emits strict/
-window-mean RMSE/MAE, persistence+skill, macro RMSE, band_cov50/width, split-conformal interval."""
+Headline metrics are BAND-SCORED: pred_eff = clip(true, q_lo, q_hi); degenerate band = median line.
+"""
 from __future__ import annotations
 
 import numpy as np
@@ -13,9 +11,8 @@ from config import (BG_HYPO_THRESHOLD, BG_HYPER_THRESHOLD, QUANTILE_LEVELS,
                     METRIC_BAND_TAU_LO, METRIC_BAND_TAU_HI,
                     EXCURSION_PRECISION_TOLERANCE_MGDL)
 
-from .horizons import HORIZONS, HORIZON_IDX as _IDX  # step index (0-based) per minute-horizon
+from .horizons import HORIZONS, HORIZON_IDX as _IDX
 
-# Excursion detectors key off band edges (or median): hypo off hypo tau, hyper off hyper tau.
 _HYPO_BAND_IDX = QUANTILE_LEVELS.index(HYPO_ALARM_QUANTILE_TAU)
 _HYPER_BAND_IDX = QUANTILE_LEVELS.index(HYPER_ALARM_QUANTILE_TAU)
 
@@ -29,7 +26,7 @@ _FAN_ORDER_TOL_MGDL = 1e-6
 
 
 def _clarke(pred: np.ndarray, true: np.ndarray):
-    """Clarke Error Grid zone masks (A,B,C,D,E), matching train.py:856-872."""
+    """Clarke Error Grid zone masks (A,B,C,D,E), matching train.py."""
     pb = np.clip(pred, 1.0, None); tb = np.clip(true, 1.0, None)
     rel = np.abs(pb - tb) / tb
     A = (rel <= 0.20) | ((pb <= 70) & (tb <= 70))
@@ -63,7 +60,7 @@ def _rmse(e: np.ndarray) -> float:
 
 def band_project(true: np.ndarray, band_lo: np.ndarray, band_hi: np.ndarray) -> np.ndarray:
     """Truth projected onto the band: the effective point forecast, same shape as the (n_windows,
-    PRED_STEPS) mg/dL inputs. A degenerate band (lo == hi) reduces to a point forecast."""
+    PRED_STEPS) mg/dL inputs."""
     assert true.shape == band_lo.shape == band_hi.shape, (
         f"band_project shape mismatch: true {true.shape}, lo {band_lo.shape}, "
         f"hi {band_hi.shape}")
@@ -75,9 +72,8 @@ def band_project(true: np.ndarray, band_lo: np.ndarray, band_hi: np.ndarray) -> 
 def _point_block(pred_k: np.ndarray, true_k: np.ndarray, err_winmean: np.ndarray,
                  pats: np.ndarray, rmse_persist_point: float) -> dict:
     """Per-horizon point-error block, band-projected or median. pred_k/true_k (n_windows,) mg/dL at
-    the horizon step, err_winmean (n_windows, k+1) over steps 0..k, pats (n_windows,) patient ids.
-    rmse_persist_point is passed in since persistence has no band, so both bases share it and
-    skill_point differs only via the model side."""
+    the horizon step, err_winmean (n_windows, k+1) over steps 0..k. rmse_persist_point is passed in
+    because persistence has no band, so both bases share it."""
     assert pred_k.ndim == 1 and pred_k.shape == true_k.shape == pats.shape, (
         f"_point_block shape mismatch: pred {pred_k.shape}, true {true_k.shape}, "
         f"pats {pats.shape}")
@@ -128,10 +124,9 @@ def compute_suite(pred: np.ndarray, true: np.ndarray, last_bg: np.ndarray,
     for h in HORIZONS:
         k = _IDX[h]
         tk = true[:, k]
-        # persistence: last_bg held flat, no band, once per horizon
         rmse_persist_point = _rmse(last_bg - tk)
         row = _point_block(pred_eff[:, k], tk,
-                           pred_eff[:, :k + 1] - true[:, :k + 1],   # window-mean basis
+                           pred_eff[:, :k + 1] - true[:, :k + 1],
                            pats, rmse_persist_point)
         row['rmse_persist_point'] = rmse_persist_point
         row['rmse_persist_winmean'] = _rmse(last_bg[:, None] - true[:, :k + 1])
@@ -143,7 +138,7 @@ def compute_suite(pred: np.ndarray, true: np.ndarray, last_bg: np.ndarray,
                                               pats, rmse_persist_point)
             pred_lo_k, pred_hi_k = bands[:, k, _HYPO_BAND_IDX], bands[:, k, _HYPER_BAND_IDX]
         else:
-            pred_lo_k = pred_hi_k = pred[:, k]    # median fallback (band-less cohort)
+            pred_lo_k = pred_hi_k = pred[:, k]
         row['hypo'] = _excursion(pred_lo_k, tk, BG_HYPO_THRESHOLD, 'hypo')
         row['hyper'] = _excursion(pred_hi_k, tk, BG_HYPER_THRESHOLD, 'hyper')
         row['n_windows'] = len(tk)

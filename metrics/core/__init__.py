@@ -1,7 +1,4 @@
-"""Source-agnostic evaluation core: Segment, feature bridge, window collector, horizons, suite.
-
-Training, calibration and the offline report score the same quantities through these definitions.
-"""
+"""Source-agnostic evaluation core: Segment, feature bridge, window collector, horizons, suite."""
 from __future__ import annotations
 
 from .schema import Segment, GRID_MIN, MGDL_PER_MMOL

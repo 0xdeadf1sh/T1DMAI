@@ -14,19 +14,13 @@ import config  # noqa: F401  puts T1DMSIM on sys.path, which its padova import n
 from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
 
 
-# f(g)=SCALE*(ln(g)^POWER-OFFSET); solved so f(40)=-sqrt(10), f(400)=+sqrt(10), risk 100 at both.
-
-# Anchors != clamp [BG_CLAMP_MIN,BG_CLAMP_MAX]=[10,400]; risk range [-6.8198,+3.1623] is asymmetric.
+# f(40) = -sqrt(10), f(400) = +sqrt(10); the clamp is wider below 40, so the range is asymmetric.
 _KOVATCHEV_SCALE = 2.2211457449985317
 _KOVATCHEV_POWER = 1.084
 _KOVATCHEV_OFFSET = 5.540076976170212
 
 def compute_patient_seed(master_seed: int, step: int, position: int) -> int:
-    """SHA-256 of (master_seed, step, position) to a 63-bit seed.
-
-    Mod 2^63-1 keeps it inside int64 clear of the sign bit; collision rate over a
-    ~1e5-step run is ~5e-7.
-    """
+    """SHA-256 of (master_seed, step, position) mod 2^63-1: int64, clear of the sign bit."""
     key = f"{master_seed}:{step}:{position}"
     digest = hashlib.sha256(key.encode()).hexdigest()
     return int(digest, 16) % (2**63 - 1)
@@ -61,10 +55,7 @@ def create_attention_mask_from_visible(
 
 
 def create_attention_mask(n_context: int, n_prediction: int) -> torch.Tensor:
-    """``(C+P, C+P)`` bool right-edge mask: C visible patches then P masked, no padding.
-
-    Built fresh on every call; see the general form for why no memo can be correct.
-    """
+    """``(C+P, C+P)`` bool right-edge mask: C visible patches then P masked, no padding."""
     T = n_context + n_prediction
     visible = torch.zeros(1, T, dtype=torch.bool)
     visible[0, :n_context] = True
@@ -93,10 +84,9 @@ def kovatchev_f(g: torch.Tensor) -> torch.Tensor:
 
 
 def kovatchev_f_target(g: torch.Tensor) -> torch.Tensor:
-    """Kovatchev risk transform, TARGET path: physical clamp then f.
+    """TARGET-path f: clamp to [BG_CLAMP_MIN, BG_CLAMP_MAX], warning past a small tolerance.
 
-    Clamps to [BG_CLAMP_MIN, BG_CLAMP_MAX], warning past a small tolerance — a physical
-    backstop, not a unit guard (the tripwire is on kovatchev_f).
+    A physical backstop, not a unit guard (the tripwire is on kovatchev_f).
     """
     from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
     if (g < BG_CLAMP_MIN - 1e-3).any() or (g > BG_CLAMP_MAX + 1e-3).any():
@@ -111,10 +101,10 @@ def kovatchev_f_target(g: torch.Tensor) -> torch.Tensor:
 
 
 def kovatchev_f_inv(r: torch.Tensor) -> torch.Tensor:
-    """Inverse Kovatchev risk transform risk (c) → mg/dL (b). Sole (c)→(b) helper.
+    """Inverse risk transform, risk (c) → mg/dL (b); the sole (c)→(b) helper. Never differentiated.
 
-    Scrubs non-finite input (clamp propagates NaN), clamps risk to [-6.8198,+3.1623] so exp
-    can't overflow fp32, clamps mg/dL output to [BG_CLAMP_MIN, BG_CLAMP_MAX]. Never differentiated.
+    Scrubs non-finite input (clamp propagates NaN), clamps risk to [f(BG_CLAMP_MIN),
+    f(BG_CLAMP_MAX)] so exp can't overflow fp32, and clamps the mg/dL output to the BG clamp.
     """
     from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
     r_lo = _KOVATCHEV_SCALE * (math.log(BG_CLAMP_MIN) ** _KOVATCHEV_POWER - _KOVATCHEV_OFFSET)
@@ -138,10 +128,7 @@ def kovatchev_f_np(g: "np.ndarray") -> "np.ndarray":
 
 
 def kovatchev_f_inv_np(r: "np.ndarray") -> "np.ndarray":
-    """NumPy inverse Kovatchev risk transform risk (c) → mg/dL (b).
-
-    Mirrors :func:`kovatchev_f_inv` guard for guard.
-    """
+    """NumPy ``kovatchev_f_inv``, guard for guard: risk (c) → mg/dL (b)."""
     import numpy as np
     from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
     r_lo = _KOVATCHEV_SCALE * (math.log(BG_CLAMP_MIN) ** _KOVATCHEV_POWER - _KOVATCHEV_OFFSET)
@@ -161,17 +148,16 @@ def time_of_day_bin_centers(n_bins: int) -> torch.Tensor:
 
 
 def time_of_day_bin_target(hour: torch.Tensor, n_bins: int, smooth_bins: float) -> torch.Tensor:
-    """(..., n_bins) soft circular hour-of-day target; rows sum to 1.
+    """(..., n_bins) soft circular hour-of-day target, rows sum to 1; hour is (...,) in [0, 24).
 
-    Label mass decays as a wrapped Gaussian of circular bin-distance, std smooth_bins;
-    smooth_bins <= 0 gives a one-hot at the nearest bin. hour is (...,) in [0, 24).
+    Mass is a wrapped Gaussian of circular bin distance, std smooth_bins; <= 0 is one-hot.
     """
     assert n_bins >= 1, f"need n_bins >= 1, got {n_bins}"
     hour = hour.to(torch.float32)
     bin_w = 24.0 / n_bins
     k = torch.arange(n_bins, dtype=torch.float32, device=hour.device)
-    d = ((hour.unsqueeze(-1) / bin_w) - (k + 0.5)).abs()     # (..., n_bins) |bin offset|
-    dist = torch.minimum(d, n_bins - d)                       # circular distance in bins
+    d = ((hour.unsqueeze(-1) / bin_w) - (k + 0.5)).abs()
+    dist = torch.minimum(d, n_bins - d)
     if smooth_bins <= 0.0:
         idx = dist.argmin(dim=-1)
         return torch.nn.functional.one_hot(idx, n_bins).to(torch.float32)
@@ -182,26 +168,24 @@ def time_of_day_bin_target(hour: torch.Tensor, n_bins: int, smooth_bins: float) 
 def time_of_day_resultant(probs: torch.Tensor, n_bins: int) -> torch.Tensor:
     """``(..., 2)`` probability-weighted mean of ``(cos, sin)`` over the bin-center angles.
 
-    ``probs`` is ``(..., n_bins)`` non-negative; a resultant length in ``[0, 1]``
-    assumes rows sum to 1.
+    ``probs`` is ``(..., n_bins)`` non-negative; a length in ``[0, 1]`` assumes rows sum to 1.
     """
     assert n_bins >= 1, f"need n_bins >= 1, got {n_bins}"
     centers = time_of_day_bin_centers(n_bins).to(probs.device)
-    th = centers * (2.0 * math.pi / 24.0)                    # (n_bins,)
+    th = centers * (2.0 * math.pi / 24.0)
     cos = (probs * torch.cos(th)).sum(dim=-1)
     sin = (probs * torch.sin(th)).sum(dim=-1)
     return torch.stack([cos, sin], dim=-1)
 
 
 def time_of_day_decode_bins(logits: torch.Tensor, n_bins: int) -> "tuple[torch.Tensor, torch.Tensor]":
-    """``(..., n_bins)`` logits → ``(hour, R)``.
+    """``(..., n_bins)`` logits → ``(hour, R)``, each ``(...,)``.
 
-    ``hour`` is ``(...,)`` in ``[0, 24)`` from the resultant angle; ``R`` is ``(...,)``
-    its length in ``[0, 1]``, read as confidence.
+    ``hour`` in ``[0, 24)`` is the resultant angle; ``R`` in ``[0, 1]`` is its length (confidence).
     """
     assert n_bins >= 1, f"need n_bins >= 1, got {n_bins}"
     probs = torch.softmax(logits, dim=-1)
-    res = time_of_day_resultant(probs, n_bins)               # (..., 2)
+    res = time_of_day_resultant(probs, n_bins)
     cos, sin = res[..., 0], res[..., 1]
     two_pi = 2.0 * math.pi
     hour = (torch.atan2(sin, cos) % two_pi) * (24.0 / two_pi)
@@ -229,25 +213,25 @@ def time_cross_window_consistency_loss(
     advance_hours: float,
     valid: "torch.Tensor | None" = None,
 ) -> torch.Tensor:
-    """Scalar phase-advance penalty coupling two INDEPENDENT forward passes.
+    """Scalar phase-advance penalty coupling two INDEPENDENT forward passes (patch 0 only).
 
-    Window k+1's origin sits advance_hours after k's; k's resultant rotated by
-    2*pi*advance_hours/24 must land on k+1's, matched atan2-free in (cos,sin). Only patch 0 used.
+    Window k's resultant rotated by 2*pi*advance_hours/24 must land on window k+1's, matched
+    atan2-free in (cos, sin).
     """
     assert n_bins >= 1, f"need n_bins >= 1, got {n_bins}"
     assert logits_k.dim() == 3 and logits_next.dim() == 3, (
         f"expected (B, P, n_bins), got {tuple(logits_k.shape)} / {tuple(logits_next.shape)}"
     )
     assert logits_k.shape[0] == logits_next.shape[0], "batch mismatch between windows"
-    pk = torch.softmax(logits_k[:, 0, :], dim=-1)            # (B, n_bins)
-    pn = torch.softmax(logits_next[:, 0, :], dim=-1)         # (B, n_bins)
-    rk = time_of_day_resultant(pk, n_bins)                   # (B, 2)
-    rn = time_of_day_resultant(pn, n_bins)                   # (B, 2)
+    pk = torch.softmax(logits_k[:, 0, :], dim=-1)
+    pn = torch.softmax(logits_next[:, 0, :], dim=-1)
+    rk = time_of_day_resultant(pk, n_bins)
+    rn = time_of_day_resultant(pn, n_bins)
     c, s = rk[:, 0], rk[:, 1]
     dtheta = 2.0 * math.pi * advance_hours / 24.0
     rc = c * math.cos(dtheta) - s * math.sin(dtheta)
     rs = c * math.sin(dtheta) + s * math.cos(dtheta)
-    per = (rc - rn[:, 0]) ** 2 + (rs - rn[:, 1]) ** 2        # (B,)
+    per = (rc - rn[:, 0]) ** 2 + (rs - rn[:, 1]) ** 2
     if valid is None:
         return per.mean()
     vf = valid.to(per.dtype)
@@ -270,9 +254,9 @@ def time_cross_window_jump_hours(
         f"expected (B, P, n_bins), got {tuple(logits_k.shape)} / {tuple(logits_next.shape)}"
     )
     assert logits_k.shape[0] == logits_next.shape[0], "batch mismatch between windows"
-    hk, _ = time_of_day_decode_bins(logits_k[:, 0, :], n_bins)     # (B,)
-    hn, _ = time_of_day_decode_bins(logits_next[:, 0, :], n_bins)  # (B,)
-    r = circular_hour_residual(hn, hk)                             # (B,) signed (-12, 12]
+    hk, _ = time_of_day_decode_bins(logits_k[:, 0, :], n_bins)
+    hn, _ = time_of_day_decode_bins(logits_next[:, 0, :], n_bins)
+    r = circular_hour_residual(hn, hk)
     return (r - advance_hours).abs()
 
 
@@ -288,17 +272,13 @@ def time_inter_patch_jump_hours(
     assert logits.dim() == 3, f"expected (B, P, n_bins), got {tuple(logits.shape)}"
     if logits.shape[1] < 2:
         return logits.new_zeros(logits.shape[0])
-    hours, _ = time_of_day_decode_bins(logits, n_bins)       # (B, P)
-    r = circular_hour_residual(hours[:, 1:], hours[:, :-1])  # (B, P-1)
+    hours, _ = time_of_day_decode_bins(logits, n_bins)
+    r = circular_hour_residual(hours[:, 1:], hours[:, :-1])
     return (r - advance_hours).abs().mean(dim=-1)
 
 
 def _resultant_np(probs: np.ndarray, n_bins: int) -> "tuple[float, float]":
-    """``(cos, sin)`` resultant of one ``(n_bins,)`` distribution.
-
-    Kept in step with :func:`time_of_day_resultant` so the geometry core never drifts
-    from the trained probe.
-    """
+    """``(cos, sin)`` resultant of one ``(n_bins,)`` distribution; mirrors time_of_day_resultant."""
     assert n_bins >= 1, f"need n_bins >= 1, got {n_bins}"
     assert probs.shape[-1] == n_bins, f"expected last dim {n_bins}, got {probs.shape}"
     centers = (np.arange(n_bins, dtype=np.float64) + 0.5) * (24.0 / n_bins)
@@ -309,10 +289,9 @@ def _resultant_np(probs: np.ndarray, n_bins: int) -> "tuple[float, float]":
 
 
 def _fractional_roll(row: np.ndarray, shift_bins: float) -> np.ndarray:
-    """Circular shift of a (n_bins,) row by a real number of bins.
+    """Circular shift of a ``(n_bins,)`` row by a real number of bins; positive is forward in time.
 
-    Positive shift_bins moves forward in time. A fractional shift blends the two
-    adjacent integer rolls, preserving the n_bins-1<->0 adjacency.
+    A fractional shift blends the two adjacent integer rolls, keeping the wrap adjacency.
     """
     assert row.ndim == 1, f"expected 1-D row, got {row.shape}"
     lo = int(math.floor(shift_bins))
@@ -325,7 +304,7 @@ def aggregate_origin_belief(probs: np.ndarray, advance_hours: float,
     """Fuse (P, n_bins) per-patch beliefs into one (n_bins,) origin belief, sum 1.
 
     Patch p's belief is de-rotated by -p*advance_hours/bin_hours bins, averaged, renormalized.
-    Agreement sharpens the fused belief, disagreement diffuses it. Wrap-safe; P==1 returns row 0.
+    Wrap-safe; P==1 returns row 0.
     """
     assert probs.ndim == 2, f"expected (P, n_bins), got {probs.shape}"
     assert bin_hours > 0.0, f"need bin_hours > 0, got {bin_hours}"
@@ -366,10 +345,7 @@ _CLOCK_TICK_HOURS = (0.0, 6.0, 12.0, 18.0)
 
 
 def clock_reference_ticks() -> np.ndarray:
-    """``(4, 2)`` y-up unit vectors for the fixed 0/6/12/18 h dial ticks.
-
-    From :func:`_hour_to_unit`, so host adapters re-derive no trigonometry.
-    """
+    """``(4, 2)`` y-up unit vectors for the 0/6/12/18 h dial ticks, from ``_hour_to_unit``."""
     return _hour_to_unit(np.array(_CLOCK_TICK_HOURS))
 
 
@@ -410,10 +386,9 @@ def circular_hour_error(pred_hour: torch.Tensor, true_hour: torch.Tensor) -> tor
 
 
 def circular_hour_residual(pred_hour: torch.Tensor, true_hour: torch.Tensor) -> torch.Tensor:
-    """Signed circular residual (pred − true) wrapped to (-12, 12] hours (...,).
+    """Signed circular residual (pred − true) in (-12, 12] hours, shape (...,).
 
-    Positive => the clock reads ahead of truth. Its absolute value equals
-    ``circular_hour_error``; the sign is what bias/precision need.
+    Positive: the clock reads ahead of truth. Its absolute value is ``circular_hour_error``.
     """
     return (pred_hour - true_hour + 12.0) % 24.0 - 12.0
 
@@ -432,8 +407,8 @@ def circular_bias_hours(pred_hour: torch.Tensor, true_hour: torch.Tensor) -> tor
 def circular_std_hours(pred_hour: torch.Tensor, true_hour: torch.Tensor) -> torch.Tensor:
     """Scalar circular std of the residual in hours: sqrt(-2 ln R_bar).
 
-    R_bar clamped to [1e-6, 1.0]: floor keeps a near-uniform smear finite (not inf);
-    ceiling stops fp32 rounding above 1.0 turning sqrt(-2 log R_bar) into a NaN.
+    R_bar is clamped to [1e-6, 1]: the floor keeps a near-uniform smear finite, the ceiling
+    stops fp32 rounding past 1 from turning sqrt(-2 log R_bar) into NaN.
     """
     two_pi = 2.0 * math.pi
     delta = circular_hour_residual(pred_hour, true_hour) * (two_pi / 24.0)
@@ -464,7 +439,7 @@ def bspline_step_weights(L: int, has_left: bool, has_right: bool) -> torch.Tenso
         W = torch.zeros(L * S, hi - lo + 1, dtype=torch.float32)
         for i in range(1, L + 1):
             for j in range(S):
-                dc = (j - (S - 1) / 2) / S       # offset from the patch centre
+                dc = (j - (S - 1) / 2) / S
                 k, u = (i - 1, dc + 1.0) if dc < 0 else (i, dc)
                 w = ((1 - u) ** 3 / 6, (3 * u ** 3 - 6 * u ** 2 + 4) / 6,
                      (-3 * u ** 3 + 3 * u ** 2 + 3 * u + 1) / 6, u ** 3 / 6)
@@ -506,7 +481,7 @@ def step_states(x: torch.Tensor, weights: "torch.Tensor | None" = None) -> torch
         weights = forecast_step_weights()
     assert weights.shape == (P * S, P + 1), (
         f"step weights must be ({P * S}, {P + 1}), got {tuple(weights.shape)}")
-    nodes = x[:, T - P - 1:]                             # (B, P+1, D)
+    nodes = x[:, T - P - 1:]
     h = torch.einsum('rn,bnd->brd', weights.to(device=x.device, dtype=x.dtype), nodes)
     return h.reshape(B, P, S, D)
 
@@ -546,20 +521,20 @@ def assemble_quantiles(
 
     # Clamp first: a CGM-noisy reading can sit above the ceiling; silences kovatchev_f's warning.
     from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
-    anchor = kovatchev_f(anchor_bg_mgdl.detach().clamp(BG_CLAMP_MIN, BG_CLAMP_MAX))  # (B,)
+    anchor = kovatchev_f(anchor_bg_mgdl.detach().clamp(BG_CLAMP_MIN, BG_CLAMP_MAX))
     anchor = anchor.reshape(B_, 1, 1)
-    delta_med = head_raw[..., 0]                         # (B, P, S)
-    m = anchor + delta_med                               # (B,P,S) median (risk)
+    delta_med = head_raw[..., 0]
+    m = anchor + delta_med
 
-    spread = F.softplus(head_raw[..., 1:]) + BG_QUANTILE_SPREAD_MIN  # (B,P,S,2*N_SPREADS)
-    span_mean = spread.mean(dim=(1, 2), keepdim=True)    # (B,1,1,2*N_SPREADS)
+    spread = F.softplus(head_raw[..., 1:]) + BG_QUANTILE_SPREAD_MIN
+    span_mean = spread.mean(dim=(1, 2), keepdim=True)
     beta = torch.as_tensor(tie_beta, dtype=spread.dtype, device=spread.device)
     # Detached: the median's shape is DILATE's/MSE's; pinball may not bend it through the band.
-    scale = 1.0 + beta * delta_med.detach().abs()        # (B,P,S)
+    scale = 1.0 + beta * delta_med.detach().abs()
     growth = _spread_growth(P_, S_, spread.dtype, spread.device)
     spread = span_mean * (growth * scale).unsqueeze(-1)
-    d_up = spread[..., :N_SPREADS]                       # τ>.5: .75/.9/.95
-    d_dn = spread[..., N_SPREADS:]                       # τ<.5: .25/.1/.05
+    d_up = spread[..., :N_SPREADS]
+    d_dn = spread[..., N_SPREADS:]
     c_up = c_dn = carry_spread
     if isinstance(carry_spread, torch.Tensor) and carry_spread.ndim and carry_spread.shape[-1] != 1:
         assert carry_spread.shape[-1] == 2 * N_SPREADS, (
@@ -573,11 +548,11 @@ def assemble_quantiles(
         c_up = torch.as_tensor(c_up, dtype=o_up.dtype, device=o_up.device)
         c_dn = torch.as_tensor(c_dn, dtype=o_dn.dtype, device=o_dn.device)
         o_up, o_dn = torch.hypot(c_up, o_up), torch.hypot(c_dn, o_dn)
-    up = m.unsqueeze(-1) + o_up                          # (B,M,S,N_SPREADS) ascending
-    dn = m.unsqueeze(-1) - o_dn                          # (B,M,S,N_SPREADS) descending
+    up = m.unsqueeze(-1) + o_up
+    dn = m.unsqueeze(-1) - o_dn
 
     # dn is [.25 .1 .05], descending in value → flip to ascending [.05 .1 .25].
-    q_tau = torch.cat([dn.flip(-1), m.unsqueeze(-1), up], dim=-1)  # (B,M,S,N_QUANTILES)
+    q_tau = torch.cat([dn.flip(-1), m.unsqueeze(-1), up], dim=-1)
     assert q_tau.shape[-1] == N_QUANTILES, (
         f"assembled {q_tau.shape[-1]} quantiles, expected {N_QUANTILES}"
     )
@@ -621,7 +596,6 @@ def last_bg_mgdl_from_context(
     )
     bg_mean = stats['bg_absolute']['mean']
     bg_std = stats['bg_absolute']['std']
-    # float64 arithmetic, as when this read a single Python float.
     p = p.to(context.device)
     s = s.to(context.device)
     z = context[p, s, 0].detach().float().cpu().numpy().astype(np.float64)
@@ -633,7 +607,6 @@ def last_bg_mgdl_from_context(
 class ModelEMA:
     """Exponential moving average of a model's float parameters and buffers.
 
-    apply_to(model) swaps the shadow in for a with block, then restores live weights.
     Validation runs under the shadow (Muon jitter near cutoffs). decay in [0,1): 0.999 ~ 1k steps.
     """
 
@@ -647,7 +620,6 @@ class ModelEMA:
         # Non-persistent buffers (RoPE caches, masks) are not learned state.
         non_persistent = getattr(model, '_non_persistent_buffers_set', set())
         for name, param in model.named_parameters():
-            # Non-float tensors pass through apply_to unchanged.
             if torch.is_floating_point(param):
                 self.shadow[name] = param.detach().clone()
                 self._param_refs.append((name, param))
@@ -660,7 +632,6 @@ class ModelEMA:
 
     @torch.no_grad()
     def update(self, model: nn.Module) -> None:
-        """Blend the model's current float tensors into the shadow copy."""
         # A folded NaN persists forever (decay*NaN==NaN); skipped per-tensor if non-finite.
         sel_shadow: list[torch.Tensor] = []
         sel_live: list[torch.Tensor] = []
@@ -672,7 +643,6 @@ class ModelEMA:
                 sel_shadow.append(self.shadow[name])
                 sel_live.append(ref)
         if sel_shadow:
-            # Fused equivalent of shadow.mul_(decay).add_(live, alpha=1-decay).
             torch._foreach_mul_(sel_shadow, self.decay)
             torch._foreach_add_(sel_shadow, sel_live, alpha=1.0 - self.decay)
 

@@ -1,7 +1,4 @@
-"""model.py — ``forward(patches, attn_mask, anchor_bg) -> (q_tau, median)`` in RISK space.
-
-The head reads the trailing ``PREDICTION_PATCHES``, one anchor per sample. ``T`` is the
-batch's longest sample, ``<= MAX_SEQ_LEN``."""
+"""model.py — ``forward(patches, attn_mask, anchor_bg) -> (q_tau, median)`` in RISK space."""
 
 import pytest
 import torch
@@ -34,7 +31,6 @@ def test_parameter_breakdown():
 
 
 def test_old_heads_removed():
-    """The quantile BG head is the only output head."""
     from model import T1DMAI
     m = T1DMAI()
     for attr in ('channel_heads', 'trend_head', 'event_classifier',
@@ -45,7 +41,6 @@ def test_old_heads_removed():
 
 
 def test_forward_shape():
-    """The head axis is ``PREDICTION_PATCHES``, the horizon."""
     from model import T1DMAI
     from config import PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES
     model = T1DMAI()
@@ -72,7 +67,6 @@ def test_forward_shape():
 
 
 def test_forward_with_a_context_gap_keeps_the_horizon_shape():
-    """A flagged CGM gap is context: it adds no head row and visible rows never read it."""
     from model import T1DMAI
     from config import N_INPUT_FEATURES, PATCH_SIZE, N_QUANTILES, PREDICTION_PATCHES
     model = T1DMAI().eval()
@@ -114,10 +108,7 @@ def test_forward_no_nan():
 
 
 def test_forward_anchor_required_and_validated():
-    """``anchor_bg`` is a required ``(B,)`` mg/dL tensor.
-
-    The units tripwire reads every row: a z-space value sits below the physical floor.
-    """
+    """``anchor_bg`` is a ``(B,)`` mg/dL tensor; z-space values sit below the physical floor."""
     from model import T1DMAI
     model = T1DMAI().eval()
 
@@ -133,7 +124,6 @@ def test_forward_anchor_required_and_validated():
         one_bad[1] = 0.7
         with pytest.raises(AssertionError):
             model(patches, attn_mask, one_bad)
-        # a per-slot (B, P) anchor is refused outright
         with pytest.raises(AssertionError):
             model(patches, attn_mask, anchor_bg.unsqueeze(1).expand(-1, 4).contiguous())
     print("\n[DUMP] forward | z-space anchor (any row) and (B, P) anchor both trip ✓")
@@ -196,8 +186,7 @@ def test_rope_positions():
 
 
 def test_rope_orthogonal_and_identity_at_pos0():
-    """Pins the half-rotation convention against the cos/sin table: an [even,odd]
-    pairing against a [first-half,second-half] table breaks norm preservation."""
+    """An [even,odd] pairing against a [first-half,second-half] table breaks norm preservation."""
     from model import build_rope_cache, apply_rope
     from config import HEAD_DIM, N_HEADS
 
@@ -207,7 +196,6 @@ def test_rope_orthogonal_and_identity_at_pos0():
     cos, sin = build_rope_cache(T, HEAD_DIM)
     assert cos.shape == (T, HEAD_DIM) and sin.shape == (T, HEAD_DIM)
 
-    # position 0 has zero frequency: cos=1, sin=0, so the table is the identity
     assert torch.allclose(cos[0], torch.ones(HEAD_DIM), atol=1e-6)
     assert torch.allclose(sin[0], torch.zeros(HEAD_DIM), atol=1e-6)
 
@@ -241,8 +229,7 @@ def test_bidirectional_pred_forward_finite():
 
 
 def test_init_median_is_persistence():
-    """BG_HEAD_INIT_SCALE small with zero bias ⇒ median delta ≈ 0, so the initial
-    forecast persists from each row's OWN anchor."""
+    """BG_HEAD_INIT_SCALE small with zero bias ⇒ median delta ≈ 0."""
     from model import T1DMAI
     from utils import kovatchev_f
 
@@ -263,8 +250,7 @@ def test_init_median_is_persistence():
 
 
 def test_gradient_flow():
-    """``time_head.*`` sits off the forecast path and is excluded; its isolation is
-    ``test_time_probe.test_detach_isolates_trunk``'s subject."""
+    """``time_head.*`` is off the forecast path; ``test_time_probe`` tests its isolation."""
     from model import T1DMAI
     model = T1DMAI()
 
@@ -273,7 +259,6 @@ def test_gradient_flow():
         B, seed=8, all_true_mask=True)
 
     q_tau, median = model(patches, attn_mask, anchor_bg)
-    # sum every quantile band so each head slot gets a grad
     loss = q_tau.sum() + median.sum()
     loss.backward()
 

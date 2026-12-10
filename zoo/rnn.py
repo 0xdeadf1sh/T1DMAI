@@ -19,7 +19,6 @@ class _ZoneDoses(nn.Module):
         self.net = nn.Sequential(nn.Linear(2 * ZONE, hidden), nn.GELU(), nn.Linear(hidden, hidden))
 
     def forward(self, ins: torch.Tensor, carb: torch.Tensor) -> torch.Tensor:
-        """(B, ZONE) zone insulin and carbs -> (B, hidden)."""
         return self.net(torch.cat([ins, carb], dim=1))
 
 
@@ -33,7 +32,6 @@ class _LSTMNet(nn.Module):
                                   nn.Linear(hidden, ZONE))
 
     def forward(self, bg: torch.Tensor, ins: torch.Tensor, carb: torch.Tensor) -> torch.Tensor:
-        """bg (B, ctx), ins/carb (B, ctx + ZONE) -> (B, ZONE) scaled delta."""
         c = self.ctx
         x = torch.stack([bg, ins[:, :c], carb[:, :c]], dim=2)
         _, (h, _) = self.lstm(x)
@@ -91,7 +89,6 @@ class _GluNetNet(nn.Module):
                                   nn.Linear(skip, ZONE))
 
     def forward(self, bg: torch.Tensor, ins: torch.Tensor, carb: torch.Tensor) -> torch.Tensor:
-        """bg (B, ctx), ins/carb (B, ctx + ZONE) -> (B, ZONE) scaled delta."""
         c = self.ctx
         x = self.inp(torch.stack([bg, ins[:, :c], carb[:, :c]], dim=1))
         s = torch.zeros_like(x[:, :1, -1:])

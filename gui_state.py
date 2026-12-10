@@ -49,9 +49,9 @@ class CurveEvent:
     when a roll extends the prediction zone.
     """
     channel: int       # display channel (1=carbs, 2=insulin)
-    left_patch: float   # absolute patch position of left tail
-    peak_patch: float   # absolute patch position of peak
-    right_patch: float  # absolute patch position of right tail
+    left_patch: float
+    peak_patch: float
+    right_patch: float
     amplitude: float    # peak raw value in channel native units
 
     def auc_raw(self, n_ctx: int, n_pred_patches: int, patch_size: int) -> float:
@@ -69,8 +69,8 @@ class PencilStroke:
     U/5min insulin), resampled/smoothed at compile time; 0 outside ``xs``.
     """
     channel: int             # display channel (1=carbs, 2=insulin)
-    xs: list[float] = field(default_factory=list)   # absolute patch positions
-    ys: list[float] = field(default_factory=list)   # raw values (g/5min or U/5min)
+    xs: list[float] = field(default_factory=list)
+    ys: list[float] = field(default_factory=list)
 
 
 def dose_painting_enabled(policy: str) -> bool:
@@ -84,13 +84,13 @@ def dose_painting_enabled(policy: str) -> bool:
 class EvalResult:
     """One Eval-vs-Sim run: the model's BG forecast against the simulator's later truth.
 
-    ``eval_at_patch`` is the ABSOLUTE patch where the evaluated window starts — where the
-    prediction zone sat at eval time.
+    Errors are mg/dL; ``bias`` is the mean of pred − truth. ``eval_at_patch`` is the ABSOLUTE
+    patch where the evaluated window starts, where the prediction zone sat at eval time.
     """
-    mae: float = 0.0          # mean absolute error  (mg/dL)
-    rmse: float = 0.0         # root mean squared error  (mg/dL)
-    bias: float = 0.0         # mean signed error (pred − truth)  (mg/dL)
-    max_abs: float = 0.0      # worst |pred − truth| over the window (mg/dL)
+    mae: float = 0.0
+    rmse: float = 0.0
+    bias: float = 0.0
+    max_abs: float = 0.0
     horizon_h: float = 0.0
     n_steps: int = 0
     pred_bg: np.ndarray | None = None
@@ -100,14 +100,14 @@ class EvalResult:
 
 @dataclass
 class PredictionResult:
-    """The latest BG quantile forecast, risk-space quantiles already inverted to mg/dL.
+    """The latest BG forecast, risk-space quantiles already inverted to mg/dL.
 
     ``P`` is ``PREDICTION_PATCHES``, or ``n_rolls ×`` that after a rolling forecast.
     """
     median_bg: np.ndarray | None = None     # (P*S,) headline BG forecast (mg/dL)
     bands: np.ndarray | None = None         # (P, S, N_QUANTILES) per-τ band edges (mg/dL)
-    n_rolls: int = 1                        # number of rolls for extended prediction
-    is_what_if: bool = False                # whether this is an input-perturbation what-if
+    n_rolls: int = 1
+    is_what_if: bool = False
     overrides_raw: dict[int, np.ndarray] | None = None  # raw doses announced in the pred zone
     # Time-of-day probe (gui._decode_tod), diagnostic only; None when off or decode failed
     tod_pred_hour: float | None = None      # model-decoded prediction-origin hour-of-day, [0, 24)
@@ -126,13 +126,13 @@ class GUIState:
         ]
 
         self.active_tool: str = TOOL_NONE
-        self.selected_channel: int = -1       # which channel is selected for editing
+        self.selected_channel: int = -1
 
         # {0=carbs,1=insulin: (P,S) NORMALIZED}; predict_what_if input, BG excluded
         self.overrides: dict[int, np.ndarray] = {}
 
         self.prediction: PredictionResult = PredictionResult()
-        self.prediction_rolls: int = 1        # number of prediction-horizon-long rolls
+        self.prediction_rolls: int = 1
 
         self.context: torch.Tensor | None = None  # (n_ctx, PATCH_SIZE, N_INPUT_FEATURES)
         self.patient_seed: int = 42
@@ -149,13 +149,13 @@ class GUIState:
         # display channel being edited: 1=Carbs, 2=Insulin (BG is not editable)
         self.selected_edit_channel: int = 1
 
-        self.view_start_patch: float = 0.0    # leftmost visible patch index
-        self.view_end_patch: float = 100.0    # rightmost visible patch index
-        self.y_scale_left: tuple[float, float] = (0.0, 400.0)   # (min, max) for left axis
-        self.y_scale_right: tuple[float, float] = (0.5, 2.5)    # secondary axis
+        self.view_start_patch: float = 0.0
+        self.view_end_patch: float = 100.0
+        self.y_scale_left: tuple[float, float] = (0.0, 400.0)   # (min, max)
+        self.y_scale_right: tuple[float, float] = (0.5, 2.5)
 
-        self.cursor_patch: float = -1.0       # cursor position in patch units
-        self.is_computing: bool = False       # model inference in progress
+        self.cursor_patch: float = -1.0
+        self.is_computing: bool = False
         self.status_message: str = "Ready"
         self.mode_label: str = "Standard"
         self.active_band_label: str = ""
@@ -173,7 +173,7 @@ class GUIState:
 
         self.basal_rate_delta: float = 0.0    # U/h (can be negative)
 
-        self.builder_time_patch: float = -1.0  # where user clicked for event time
+        self.builder_time_patch: float = -1.0
         self.builder_params: dict[str, Any] = {}
 
         # Independent of prediction; survives Predict/Sim Fwd/Reset, cleared on New Patient

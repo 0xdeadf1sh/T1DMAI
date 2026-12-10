@@ -1,7 +1,4 @@
-"""Put an existing predictions.parquet on the zoo leaderboard under NAME.
-
-python -m zoo.score NAME predictions.parquet --truth test.parquet [--out zoo_runs]
-"""
+"""Put an existing predictions.parquet on the zoo leaderboard under NAME."""
 from __future__ import annotations
 
 import argparse

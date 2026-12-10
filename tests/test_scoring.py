@@ -1,7 +1,4 @@
-"""Proper scoring rules for the masked-BG fan (metrics.scoring). Three fans recur:
-DEGENERATE (one value), CALIBRATED (exact quantiles), MISCALIBRATED (shrunk, sharper
-but worse). CRPS also gets dense pinball quadrature as an independent reference.
-"""
+"""Proper scoring rules for the masked-BG fan (metrics.scoring)."""
 from __future__ import annotations
 
 import math
@@ -25,11 +22,7 @@ HYPO_EDGE = QUANTILE_LEVELS.index(HYPO_ALARM_QUANTILE_TAU)
 
 
 def _fan(center: np.ndarray, width: float) -> np.ndarray:
-    """``(N, S, K)`` ascending fan: level τ at ``center + 2·width·(τ − 0.5)``.
-
-    ``width`` scales the whole fan, so the central-90% band spans
-    ``center ± 0.9·width`` and the central-50% band ``center ± 0.5·width``.
-    """
+    """``(N, S, K)`` ascending fan: level τ at ``center + 2·width·(τ − 0.5)``."""
     off = 2.0 * (LV - 0.5)
     return np.asarray(center, dtype=np.float64)[:, :, None] + width * off[None, None, :]
 
@@ -45,11 +38,7 @@ def _uniform_fan(lo: float, hi: float, n: int, s: int) -> np.ndarray:
 
 
 def _crps_dense(qrow: np.ndarray, y: float, n: int = 400001) -> float:
-    """Independent CRPS reference: dense quadrature of ``2·∫ pinball dτ``.
-
-    ``np.interp`` clamps outside the node range, which is exactly the flat-tail
-    extension the closed form integrates analytically.
-    """
+    """Independent CRPS reference: dense ``2·∫ pinball dτ``; np.interp clamps to the flat tail."""
     tau = np.linspace(0.0, 1.0, n)
     qq = np.interp(tau, LV, qrow)
     pin = (tau - (y < qq)) * (y - qq)
@@ -94,10 +83,7 @@ def test_central_levels_are_the_fans_own_pairs():
 @pytest.mark.parametrize('rule', [CRPS_PWL, CRPS_TRAPEZOID])
 @pytest.mark.parametrize('y', [80.0, 120.0, 200.0])
 def test_crps_degenerate_fan_is_the_absolute_error(rule, y):
-    """A collapsed fan is a point mass: CRPS == |y − m| exactly.
-
-    Both rules agree: every τ gap has zero spread, so the trapezoid excess vanishes.
-    """
+    """A point mass scores CRPS == |y − m| under both rules: every τ gap has zero spread."""
     q = _degenerate(np.full((1, 1), 120.0))
     got = float(crps_steps(q, np.array([[y]]), LV, rule)[0, 0])
     print(f"[DUMP] rule={rule} y={y} crps={got:.10f} |y-m|={abs(y - 120.0)}")
@@ -105,7 +91,6 @@ def test_crps_degenerate_fan_is_the_absolute_error(rule, y):
 
 
 def test_crps_pwl_matches_dense_quadrature():
-    """The closed form reproduces dense numerical integration of 2·∫ pinball dτ."""
     rng = np.random.default_rng(3)
     worst = 0.0
     for _ in range(200):
@@ -120,9 +105,7 @@ def test_crps_pwl_matches_dense_quadrature():
 
 
 def test_crps_trapezoid_excess_matches_its_closed_form():
-    """Only q(0.5)..q(0.75) is non-degenerate, so the whole difference is from that
-    subinterval (h=0.25, spread D): 2*[D*h*u(1-u)(1-h)/2 - D*h^2*(u^3+(1-u)^3)/6], peaking at D/24.
-    """
+    """Only q(0.5)..q(0.75) is non-degenerate, so the whole excess is from that subinterval."""
     base, D, h, ta = 150.0, 20.0, 0.25, 0.5
     qrow = np.array([base] * 4 + [base + D] * 3, dtype=np.float64)
     for u in (0.1, 0.25, 0.5, 0.75, 0.9):
@@ -176,10 +159,7 @@ def test_crps_by_d_bins_and_marks_the_pooled_figure():
 
 
 def test_pooled_moves_with_the_d_mixture_alone():
-    """Identical per-d skill, different pooled score, because the supervision shares differ.
-
-    Hence POOLED_NOT_COMPARABLE: the figure improves when the mask mixture softens.
-    """
+    """Why POOLED_NOT_COMPARABLE: the figure improves when the mask mixture softens."""
     def pooled_for(n_easy: int, n_hard: int) -> float:
         true = np.full((n_easy + n_hard, 1), 100.0)
         center = np.concatenate([np.full(n_easy, 105.0), np.full(n_hard, 145.0)])[:, None]
@@ -198,13 +178,13 @@ def test_pooled_moves_with_the_d_mixture_alone():
 def test_winkler_hand_computed():
     """W = width + (2/α)·escape, on one interval with the truth in each position."""
     lo_idx, hi_idx = 0, N_QUANTILES - 1                # the central-90% pair, α = 0.1
-    q = _fan(np.full((3, 1), 150.0), 100.0)            # 90% band = 150 ± 90 = [60, 240]
+    q = _fan(np.full((3, 1), 150.0), 100.0)
     assert q[0, 0, lo_idx] == pytest.approx(60.0) and q[0, 0, hi_idx] == pytest.approx(240.0)
     true = np.array([[150.0], [50.0], [250.0]])        # inside, 10 below, 10 above
     w = winkler_steps(q, true, lo_idx, hi_idx, alpha=0.1)
     print(f"[DUMP] winkler90 = {w.ravel()}")
-    assert w[0, 0] == pytest.approx(180.0)                    # width only
-    assert w[1, 0] == pytest.approx(180.0 + 20.0 * 10.0)      # + (2/0.1)·10
+    assert w[0, 0] == pytest.approx(180.0)
+    assert w[1, 0] == pytest.approx(180.0 + 20.0 * 10.0)
     assert w[2, 0] == pytest.approx(180.0 + 20.0 * 10.0)
 
 
@@ -238,13 +218,11 @@ def test_winkler_prefers_the_calibrated_fan():
 
 
 def test_coverage_cannot_be_built_without_its_width():
-    """The container makes a widthless coverage figure unconstructible."""
     with pytest.raises(TypeError):
         CoverageSharpness(kind='marginal', nominal=0.9, coverage=0.9)   # type: ignore[call-arg]
 
 
 def test_coverage_and_width_hand_counted():
-    """Three of four steps inside a 180 mg/dL-wide 90% band."""
     q = _fan(np.full((2, 2), 150.0), 100.0)            # 90% band [60, 240], width 180
     true = np.array([[150.0, 200.0], [59.0, 100.0]])   # one escape, below
     d = np.array([1, 2], dtype=np.int64)
@@ -281,7 +259,7 @@ def test_calibrated_fan_covers_at_nominal_and_the_narrow_one_does_not():
 def _two_group_case():
     """Two groups × four patches (``d`` = 1..4) × two steps; one step escapes."""
     n, s = 8, 2
-    q = _fan(np.full((n, s), 150.0), 100.0)            # 90% band [60, 240]
+    q = _fan(np.full((n, s), 150.0), 100.0)
     true = np.full((n, s), 150.0)
     d = np.tile(np.arange(1, 5, dtype=np.int64), 2)
     group = np.repeat(np.array([0, 1], dtype=np.int64), 4)
@@ -293,7 +271,6 @@ def test_joint_coverage_is_not_the_marginal_figure():
     q, true, d, group = _two_group_case()
     out = joint_coverage_by_d(q, true, d, group)[0.9]
     print(f"[DUMP] " + " | ".join(out.render()))
-    # Marginal: 15 of 16 steps inside; at d = 2, 3 of 4.
     assert out.marginal_pooled.coverage == pytest.approx(15.0 / 16.0)
     assert out.marginal_by_d[2].coverage == pytest.approx(0.75)
     # Joint: group 0 fails wherever its escape is in scope.
@@ -347,16 +324,12 @@ def test_predictive_cdf_is_the_fan_interpolated():
     q = _fan(np.array([[150.0]]), 100.0)               # τ=0.25 → 100, τ=0.5 → 150
     assert float(predictive_cdf(q, 100.0)[0, 0]) == pytest.approx(0.25)
     assert float(predictive_cdf(q, 125.0)[0, 0]) == pytest.approx(0.375)
-    assert float(predictive_cdf(q, 59.0)[0, 0]) == 0.0        # below the whole fan
+    assert float(predictive_cdf(q, 59.0)[0, 0]) == 0.0
     assert float(predictive_cdf(q, 241.0)[0, 0]) == 1.0
 
 
 def _alarm_case():
-    """Four groups x four patches (d=1..4) x PATCH_SIZE steps.
-
-    g0 alarms at d=3, true hypo at d=3 (detected, lead 65min); g1 alarms/hypo at d=1
-    (lead 30min); g2 alarms at d=2, no hypo (false alarm); g3 never alarms, no hypo.
-    """
+    """g0 hits at d=3 (lead 65 min), g1 at d=1 (30 min), g2 false alarm at d=2, g3 neither."""
     n, s = 16, PATCH_SIZE
     center = np.full((n, s), 150.0)
     center[0 * 4 + 2] = 80.0            # g0, d = 3
@@ -374,7 +347,7 @@ def _alarm_case():
 
 def test_alarm_curve_hand_computed():
     q, true, d, group, lead = _alarm_case()
-    assert q[2, 0, HYPO_EDGE] == pytest.approx(60.0)          # the dipping edge
+    assert q[2, 0, HYPO_EDGE] == pytest.approx(60.0)
     curves = alarm_operating_curve(q, true, d, group, lead, observed_days=2.0)
     dep = curves.pooled.deployed
     print(f"[DUMP] deployed: rule={dep.rule} det={dep.detection_rate} "
@@ -383,7 +356,7 @@ def test_alarm_curve_hand_computed():
     assert dep.n_events == 2 and dep.n_detected == 2
     assert dep.detection_rate == pytest.approx(1.0)
     assert dep.n_false_alarms == 1
-    assert dep.false_alarms_per_day == pytest.approx(0.5)     # 1 false alarm / 2 days
+    assert dep.false_alarms_per_day == pytest.approx(0.5)
     assert dep.median_lead_min == pytest.approx(47.5)         # median(65, 30)
     assert dep.lead_min_p25 == pytest.approx(38.75)
     assert curves.pooled.pooled_note == POOLED_NOT_COMPARABLE
@@ -406,7 +379,6 @@ def test_alarm_lead_time_is_per_d_and_not_optional():
     assert math.isnan(by_d[2].deployed.detection_rate)
     assert by_d[2].deployed.false_alarms_per_day == pytest.approx(0.5)
     assert by_d[4].deployed.n_alarms == 0
-    # Every per-d lead sits inside that patch's own 30-minute slice.
     for dd, curve in by_d.items():
         if curve.deployed.n_detected:
             assert (dd - 1) * 30.0 < curve.deployed.median_lead_min <= dd * 30.0

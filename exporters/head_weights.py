@@ -1,6 +1,5 @@
 """``bg_head`` dumped beside the graph, so a consumer reproduces ``head_raw`` from ``hidden``.
 
-Plain flat fp32, no pickle: the descriptor names every tensor and shape in file order.
 A silently mismatched head is a plausible forecast, not an error — check the digest at load.
 """
 
@@ -22,7 +21,7 @@ _LINEARS = (("l0", 0), ("l1", 2), ("l2", 4))
 def head_tensors(model) -> "list[tuple[str, torch.Tensor]]":
     """FILE ORDER: each Linear's weight and bias, then step_weight (P*S, P+1).
 
-    Weights stay torch ``(out, in)`` row-major — a row per output unit.
+    Weights stay torch ``(out, in)`` row-major.
     """
     out: list[tuple[str, torch.Tensor]] = []
     for name, idx in _LINEARS:
@@ -34,11 +33,7 @@ def head_tensors(model) -> "list[tuple[str, torch.Tensor]]":
 
 
 def write_head_weights(model, path: str) -> dict[str, Any]:
-    """Write the flat fp32 head file; returns the descriptor's ``head`` block.
-
-    The sha256 over the written bytes is the only thing identifying the file: skip it and a
-    head paired with the wrong graph still decodes.
-    """
+    """Write the flat fp32 head file; returns the descriptor's ``head`` block."""
     tensors = head_tensors(model)
     blob = b"".join(t.numpy().astype("<f4").tobytes(order="C") for _n, t in tensors)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)

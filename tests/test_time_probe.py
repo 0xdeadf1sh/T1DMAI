@@ -1,8 +1,4 @@
-"""The time-of-day probe: per-patch hour-of-day logits over TIME_PROBE_N_BINS bins, no mean-pool.
-
-TIME_PROBE_DETACH=False co-trains the trunk; forecast VALUE is unaffected either way.
-Row j is horizon patch j. Bin helpers are covered in test_time_probe_bins.py.
-"""
+"""Time-of-day probe: per-patch hour-of-day logits over TIME_PROBE_N_BINS bins, no mean-pool."""
 
 import math
 
@@ -15,7 +11,6 @@ from tests.forward_inputs import right_edge_inputs
 
 
 def _forward_inputs(B: int = 2):
-    """``(patches, attn_mask, anchor_bg)`` for a forecast window."""
     return right_edge_inputs(B, all_true_mask=True)
 
 
@@ -24,11 +19,11 @@ def test_circular_hour_error_values():
     from utils import circular_hour_error
 
     cases = [
-        ((23.0, 1.0), 2.0),    # wraps across midnight the short way
-        ((1.0, 23.0), 2.0),    # symmetric
-        ((0.0, 12.0), 12.0),   # antipodal — the maximum
-        ((6.0, 6.0), 0.0),     # identical
-        ((0.0, 23.5), 0.5),    # a half-hour short of a full wrap
+        ((23.0, 1.0), 2.0),
+        ((1.0, 23.0), 2.0),
+        ((0.0, 12.0), 12.0),
+        ((6.0, 6.0), 0.0),
+        ((0.0, 23.5), 0.5),
     ]
     for (pred, true), expected in cases:
         got = circular_hour_error(torch.tensor(pred), torch.tensor(true))
@@ -40,7 +35,6 @@ def test_circular_hour_error_values():
 
 
 def test_circular_hour_residual_signed():
-    """Signed keeps direction; |residual| == the unsigned circular error."""
     from utils import circular_hour_residual, circular_hour_error
 
     assert torch.allclose(circular_hour_residual(torch.tensor(1.0), torch.tensor(23.0)),
@@ -62,16 +56,13 @@ def test_clock_bias_and_precision():
 
     true = torch.arange(0.0, 24.0)
 
-    # a constant +2 h offset: all bias, ~zero spread
     pred_off = (true + 2.0) % 24.0
     assert torch.allclose(circular_bias_hours(pred_off, true), torch.tensor(2.0), atol=1e-3)
     assert float(circular_std_hours(pred_off, true)) < 1e-2
 
-    # a perfect clock: zero bias, zero spread
     assert torch.allclose(circular_bias_hours(true, true), torch.tensor(0.0), atol=1e-4)
     assert float(circular_std_hours(true, true)) < 1e-4
 
-    # symmetric ±1 h jitter: ~zero bias, ~1 h precision
     jitter = torch.ones(24)
     jitter[1::2] = -1.0
     pred_jit = (true + jitter) % 24.0
@@ -112,8 +103,6 @@ def test_forward_return_time_arity():
 
 
 def test_probe_does_not_perturb_forecast():
-    """``q_tau`` / ``median`` are byte-identical with and without ``return_time``: the
-    probe head never feeds them."""
     from model import T1DMAI
 
     torch.manual_seed(0)
@@ -133,7 +122,6 @@ def test_probe_does_not_perturb_forecast():
 
 
 def test_detach_isolates_trunk():
-    """A probe-only loss reaches ``time_head`` and leaves the trunk grad-free."""
     from model import T1DMAI
 
     if not (config.TIME_PROBE_ENABLED and config.TIME_PROBE_DETACH):
@@ -145,7 +133,6 @@ def test_detach_isolates_trunk():
 
     _, _, time_pred = model(patches, attn_mask, anchor_bg, return_time=True)
     assert time_pred is not None, "enabled probe must return a time_pred"
-    # probe-only objective: MSE to a fixed non-trivial target
     target = torch.ones_like(time_pred)
     loss = (time_pred - target).pow(2).mean()
 
@@ -155,7 +142,6 @@ def test_detach_isolates_trunk():
     # the detach severs the graph, so patch_embed gets no grad, or a zero one
     pe_grad = model.patch_embed.weight.grad
     trunk_touched = pe_grad is not None and int(torch.count_nonzero(pe_grad)) > 0
-    # the first Linear of the 2-layer SiLU MLP must get a real gradient
     th_grad = model.time_head[0].weight.grad
     probe_nonzero = th_grad is not None and int(torch.count_nonzero(th_grad)) > 0
 
@@ -166,8 +152,6 @@ def test_detach_isolates_trunk():
 
 
 def test_undetached_probe_shapes_trunk():
-    """At ``TIME_PROBE_DETACH=False`` a probe-only loss reaches both ``time_head`` and
-    the trunk: the representation is co-trained on circadian phase."""
     from model import T1DMAI
 
     if not (config.TIME_PROBE_ENABLED and not config.TIME_PROBE_DETACH):
@@ -207,11 +191,7 @@ def test_time_head_presence():
 
 
 def test_probe_construction_preserves_forecast_init_rng(monkeypatch):
-    """Building with vs without the probe must give byte-identical forecast weights.
-
-    The probe's nn.Linear consumes RNG; in the main stream that shifts every later weight,
-    so the head is built under a saved/restored RNG state and re-inited last.
-    """
+    """The probe's nn.Linear consumes RNG; in the main stream that shifts every later weight."""
     import model as model_mod
 
     if not model_mod.TIME_PROBE_ENABLED:
@@ -245,11 +225,7 @@ def _stats():
 
 
 def test_cross_window_training_step_smoke():
-    """data.py -> two forwards -> L_cross -> backward, on a tiny num_workers=0 batch.
-
-    Second forward consumes the SHIPPED next_window tensors, same fields train.py hands
-    the model, so a wrong-masked-set collate fails here. Covers data.py -> model plumbing only.
-    """
+    """Forward runs on the SHIPPED ``next_window``, so a wrong-masked-set collate fails here."""
     from data import T1DMDataset, collate_fn
     from model import T1DMAI
     from config import (TIME_PROBE_ENABLED, TIME_PROBE_CROSS_WINDOW_WEIGHT,
@@ -277,9 +253,7 @@ def test_cross_window_training_step_smoke():
     attn_mask = batch['attn_mask']
     bfd = batch['bg_formula_data']
 
-    # Windows share n_ctx and left-pad; k+1 still needs its own anchor and its own attn mask.
-
-    # The rebuild below is an ORACLE, not the input; forward runs on the shipped field alone.
+    # ORACLE rebuild (windows share n_ctx and left-pad); forward runs on the shipped field alone.
     max_T = patches.shape[1]
     is_pad = torch.zeros(B, max_T, dtype=torch.bool)
     nw_masked = torch.zeros(B, max_T, dtype=torch.bool)
@@ -308,7 +282,6 @@ def test_cross_window_training_step_smoke():
     model.zero_grad()
     l_cross.backward()
 
-    # the cross-window gradient must reach both the probe head and the trunk
     th_grad = model.time_head[0].weight.grad
     pe_grad = model.patch_embed.weight.grad
     probe_ok = th_grad is not None and torch.isfinite(th_grad).all() \
@@ -318,7 +291,6 @@ def test_cross_window_training_step_smoke():
     assert probe_ok, "L_cross produced no finite gradient on the probe head"
     assert trunk_ok, "L_cross must co-train the trunk (finite patch_embed grad expected)"
 
-    # the witness is a finite per-sample hour deviation
     xwin = time_cross_window_jump_hours(
         time_pred_k, time_pred_next, TIME_PROBE_N_BINS, PREDICTION_HORIZON_HOURS)
     assert xwin.shape == (B,) and torch.isfinite(xwin).all()

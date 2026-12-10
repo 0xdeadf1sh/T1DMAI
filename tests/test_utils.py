@@ -1,7 +1,3 @@
-"""Tests for utils.py — seed hashing, attention mask, the Kovatchev risk
-transform (the sole mg/dL<->risk bridge), quantile assembly, and the
-three-hop normalize/f/f_inv round-trip."""
-
 import math
 
 import pytest
@@ -44,7 +40,6 @@ def test_attention_mask_shape():
 
     assert mask[n_ctx:, :n_ctx].all(), "Prediction-to-context should be all True"
 
-    # prediction zone attends itself in BOTH directions; no leak (context->pred already blocked).
     pred_block = mask[n_ctx:, n_ctx:]
     assert pred_block.all(), "Prediction-to-prediction should be all True (bidirectional)"
 
@@ -58,10 +53,7 @@ def test_attention_mask_shape():
 
 
 def test_attention_mask_is_not_memoized():
-    """No cheap key identifies an arbitrary masked set, so a memo on
-    ``(n_context, n_prediction)`` hands one sample's mask to another with no shape error.
-    Witness: two DIFFERENT masked sets at the SAME ``n_ctx`` must produce different masks.
-    The bit-identity gate can't catch a returning memo — it runs the one key it was built for."""
+    """A memo on ``(n_context, n_prediction)`` hands a sample another's mask, no shape error."""
     import utils
     from utils import create_attention_mask, create_attention_mask_from_visible
 
@@ -72,7 +64,6 @@ def test_attention_mask_is_not_memoized():
         v[0, list(masked_patches)] = False
         return v
 
-    # same n_ctx, two different masked sets of the same size
     a = create_attention_mask_from_visible(visible([2, 3, 8, 9]))
     b = create_attention_mask_from_visible(visible([4, 5, 10, 11]))
     assert a.shape == b.shape == (1, T, T)
@@ -80,7 +71,6 @@ def test_attention_mask_is_not_memoized():
         "two different masked sets at the same n_ctx produced the SAME mask — "
         "a memo keyed on (n_context, n_prediction) is back")
 
-    # repeated identical calls hand back INDEPENDENT tensors: editing one must not poison the next.
     assert not hasattr(utils, '_ATTENTION_MASK_CACHE'), \
         "utils._ATTENTION_MASK_CACHE must be deleted — no memo can be correct here"
     m1 = create_attention_mask(n_ctx, T - n_ctx)
@@ -95,17 +85,13 @@ def test_attention_mask_is_not_memoized():
           f"{n_diff} of {T * T} entries; no cache attribute; fresh tensor per call ✓")
 
 
-# Kovatchev transform is the ONLY mg/dL<->risk bridge; f_inv clamps risk in, exp, clamps output.
-
 def _sim_clamps() -> tuple[float, float]:
     import T1DMSIM.simulator as sim
     return float(sim.BG_CLAMP_MIN), float(sim.BG_CLAMP_MAX)
 
 
 def test_kovatchev_constants_against_reference():
-    """SCALE 2.2211457449985317 / POWER 1.084 / OFFSET 5.540076976170212, against an
-    independent reference and against the defining endpoints. f(40) = -sqrt(10) and
-    f(400) = +sqrt(10), so the risk 10*f^2 saturates at 100 at both CGM device rails."""
+    """f(40) = -sqrt(10), f(400) = +sqrt(10): the risk 10*f^2 saturates at 100 at both CGM rails."""
     from utils import kovatchev_f
 
     SCALE, POWER, OFFSET = 2.2211457449985317, 1.084, 5.540076976170212
@@ -117,7 +103,6 @@ def test_kovatchev_constants_against_reference():
         got = float(kovatchev_f(torch.tensor(g)))
         assert abs(got - f_ref(g)) < 1e-4, (
             f"kovatchev_f({g})={got} != reference {f_ref(g)} — constants drifted")
-    # the defining endpoints: f = -/+ sqrt(10) at the [40, 400] rails
     s10 = math.sqrt(10.0)
     assert abs(float(kovatchev_f(torch.tensor(40.0))) + s10) < 1e-4, "f(40) != -sqrt(10)"
     assert abs(float(kovatchev_f(torch.tensor(400.0))) - s10) < 1e-4, "f(400) != +sqrt(10)"
@@ -128,18 +113,13 @@ def test_kovatchev_constants_against_reference():
 
 
 def test_kovatchev_f_units_tripwire():
-    """``kovatchev_f`` guards controlled callers: a z-scored value trips the hard
-    ``g >= BG_CLAMP_MIN`` assert. Pool-independent, since every legal z satisfies
-    z_max < BG_CLAMP_MIN - 1e-3. Re-f of an f'd value lands below that floor, trips too."""
     from utils import kovatchev_f
 
     bg_min, _ = _sim_clamps()
-    # a legitimate mg/dL anchor passes
     _ = kovatchev_f(torch.tensor([bg_min, 100.0, 250.0]))
     # a z-space vector is what the tripwire exists to catch
     with pytest.raises(AssertionError):
         kovatchev_f(torch.tensor([-2.5, 0.3, 1.7]))
-    # re-f of an already-risk value must raise too
     risk_vals = kovatchev_f(torch.tensor([100.0, 250.0]))
     with pytest.raises(AssertionError):
         kovatchev_f(risk_vals)
@@ -147,9 +127,6 @@ def test_kovatchev_f_units_tripwire():
 
 
 def test_kovatchev_f_inv_range_and_inverse():
-    """f_inv clamps its risk input, then its mg/dL output, to the physical band,
-    and inverts f on the in-band interior. Pathological risk inputs (huge +/-,
-    NaN-inducing negative bases) stay finite and in-bounds."""
     from utils import kovatchev_f, kovatchev_f_inv
 
     bg_min, bg_max = _sim_clamps()
@@ -171,9 +148,7 @@ def test_kovatchev_f_inv_range_and_inverse():
 
 
 def test_kovatchev_f_inv_nan_guard():
-    """A non-finite risk input is scrubbed to the band edges BEFORE the clamp, so
-    ``f_inv`` can never emit a NaN mg/dL. ``clamp`` alone lets NaN through — it compares
-    false against both bounds — so the explicit ``nan_to_num`` is the load-bearing guard."""
+    """``clamp`` alone lets NaN through, so ``nan_to_num`` is the load-bearing guard."""
     from utils import kovatchev_f_inv
 
     bg_min, bg_max = _sim_clamps()
@@ -182,7 +157,6 @@ def test_kovatchev_f_inv_nan_guard():
     assert torch.isfinite(out).all(), (
         f"f_inv must scrub non-finite risk inputs, got {out.tolist()}")
     assert (out >= bg_min - 1e-3).all() and (out <= bg_max + 1e-3).all()
-    # the scrub maps +inf to r_hi and -inf / NaN to r_lo
     assert float(out[1]) == pytest.approx(bg_max, abs=1e-2), "posinf -> BG ceiling"
     assert float(out[2]) == pytest.approx(bg_min, abs=1e-2), "neginf -> BG floor"
     assert float(out[0]) == pytest.approx(bg_min, abs=1e-2), "NaN -> BG floor"
@@ -191,27 +165,21 @@ def test_kovatchev_f_inv_nan_guard():
 
 
 def test_kovatchev_f_target_clamps_not_tripwire():
-    """``kovatchev_f_target`` clamps mg/dL into the band before f rather than asserting,
-    so an out-of-band physical value is clamped, never raised on."""
     from utils import kovatchev_f, kovatchev_f_target
 
     bg_min, bg_max = _sim_clamps()
-    # slightly out-of-band physical values: clamped, not raised
     g = torch.tensor([bg_min - 5.0, 100.0, bg_max + 50.0])
     out = kovatchev_f_target(g)
     assert torch.isfinite(out).all()
     g_in = torch.tensor([70.0, 120.0, 180.0])
     assert torch.allclose(kovatchev_f_target(g_in), kovatchev_f(g_in), atol=1e-5)
-    # the clamped extremes equal f at the respective bounds
     assert abs(float(out[0]) - float(kovatchev_f(torch.tensor(bg_min)))) < 1e-4
     assert abs(float(out[2]) - float(kovatchev_f(torch.tensor(bg_max)))) < 1e-4
     print("\n[DUMP] kovatchev_f_target | clamps out-of-band, matches f in-band ✓")
 
 
 def test_f_once_per_target_batch_is_mgdl():
-    """A batch BG target is mg/dL, not yet f-transformed: f is applied exactly once at
-    the top of the loss. At ``BG_CLAMP_MIN = 1`` the floor catches a double-f only below
-    euglycaemia, so the tripwire is asserted where it still bites."""
+    """``BG_CLAMP_MIN = 1`` catches a double-f only on low values, so hypo targets are asserted."""
     bg_min, bg_max = _sim_clamps()
     # stands in for data.py's target, in the mg/dL physical band
     true_bg = torch.tensor([[55.0, 70.0, 120.0, 180.0, 250.0],
@@ -227,9 +195,7 @@ def test_f_once_per_target_batch_is_mgdl():
 
 
 def test_three_hop_round_trip():
-    """normalize(f_inv(f(denorm(x)))) ≈ x over a mg/dL grid — the full
-    z-space -> mg/dL -> risk -> mg/dL -> z-space cycle used by predict_rolling's
-    autoregressive BG re-feed (slot 0). Every bridge is exercised exactly once."""
+    """The z -> mg/dL -> risk -> mg/dL -> z cycle of ``predict_rolling``'s BG re-feed (slot 0)."""
     import numpy as np
     from normalization import normalize, denormalize, CHANNEL_NAMES
     from utils import kovatchev_f, kovatchev_f_inv
@@ -240,10 +206,8 @@ def test_three_hop_round_trip():
 
     bg_min, bg_max = _sim_clamps()
     mgdl = np.linspace(bg_min + 5.0, bg_max - 5.0, 40).astype(np.float32)
-    # z-space first: the representation predict_rolling carries in slot 0
     z = normalize(mgdl[:, None], stats, channel_names=[bg_name])[:, 0]
 
-    # z -> mg/dL -> risk -> mg/dL -> z
     back_mgdl = denormalize(z[:, None], stats, channel_names=[bg_name])[:, 0]
     risk = kovatchev_f(torch.tensor(back_mgdl))
     inv_mgdl = kovatchev_f_inv(risk).numpy()
@@ -263,13 +227,7 @@ def _get_stats():
     return compute_normalization_stats(master_seed=42, n_patients=10)
 
 
-# assemble_quantiles: raw (B,P,S,1+2*N_SPREADS) -> ascending risk quantiles, anchor f(last_bg).
-
 def test_assemble_quantiles_index_for_index_and_gap():
-    """assemble_quantiles emits (B,P,S,7) ascending quantiles whose index-for-
-    index ordering matches QUANTILE_LEVELS, the median == q[...,3] == anchor+delta,
-    and consecutive bands are separated by at least BG_QUANTILE_SPREAD_MIN
-    (the strict-gap / no-σ-collapse guarantee)."""
     from utils import assemble_quantiles, kovatchev_f
     from config import (N_QUANTILES, N_SPREADS, QUANTILE_LEVELS,
                         BG_QUANTILE_SPREAD_MIN)
@@ -285,7 +243,6 @@ def test_assemble_quantiles_index_for_index_and_gap():
 
     assert torch.allclose(median, q_tau[..., 3], atol=1e-6), "median must == q[...,3]"
 
-    # index for index, not merely monotone in value: level ORDER must line up with QUANTILE_LEVELS.
     assert list(QUANTILE_LEVELS) == sorted(QUANTILE_LEVELS)
     diffs = q_tau[..., 1:] - q_tau[..., :-1]
     assert (diffs >= BG_QUANTILE_SPREAD_MIN - 1e-6).all(), (
@@ -300,9 +257,7 @@ def test_assemble_quantiles_index_for_index_and_gap():
 
 
 def test_assemble_quantiles_init_is_persistence():
-    """With the head's raw output ≈ 0 (the BG_HEAD_INIT_SCALE=1e-2 init), the
-    median delta ≈ 0 so the median risk ≈ f(last_bg) — i.e. the initial forecast
-    is persistence (flat from last_bg) once f_inv'd."""
+    """Head output ≈ 0 (``BG_HEAD_INIT_SCALE`` init) puts the median at f(last_bg): persistence."""
     from utils import assemble_quantiles, kovatchev_f, kovatchev_f_inv
 
     B, P, S = 2, 2, 3
@@ -311,16 +266,13 @@ def test_assemble_quantiles_init_is_persistence():
     _, median = assemble_quantiles(head_raw, last_bg, tie_beta=1.0)
     anchor = kovatchev_f(last_bg).view(B, 1, 1).expand(B, P, S)
     assert torch.allclose(median, anchor, atol=1e-6), "zero-delta median must == anchor"
-    # f_inv of the median recovers last_bg at every horizon step (persistence).
     recovered = kovatchev_f_inv(median)
     assert torch.allclose(recovered, last_bg.view(B, 1, 1).expand(B, P, S), atol=1e-1)
     print("\n[DUMP] assemble_quantiles | zero-raw -> median == f(last_bg) (persistence) ✓")
 
 
 def test_assemble_quantiles_carry_spread_default_is_identity():
-    """The new ``carry_spread`` param defaults to 0.0 and is bit-identical to the
-    bare fan (the backward-compatibility invariant — model.py and every TRAINING
-    caller keep the default and must observe no change)."""
+    """``model.py`` and every training caller keep the default and must observe no change."""
     from utils import assemble_quantiles
 
     B, P, S = 2, 3, 4
@@ -336,8 +288,7 @@ def test_assemble_quantiles_carry_spread_default_is_identity():
 
 
 def test_assemble_quantiles_carry_spread_widens_band():
-    """A positive ``carry_spread`` inflates the band symmetrically about the median and
-    leaves the median untouched, which is what keeps a roll's fan monotone."""
+    """``carry_spread`` leaves the median untouched, which is what keeps a roll's fan monotone."""
     from utils import assemble_quantiles
     from config import QUANTILE_LEVELS
 
@@ -363,7 +314,6 @@ def test_assemble_quantiles_carry_spread_widens_band():
     assert torch.allclose(qc[..., median_idx + 1:], want_up, atol=1e-6)
     assert torch.allclose(qc[..., :median_idx], want_dn, atol=1e-6)
 
-    # strictly wider everywhere off median, by LESS than the 2*carry an additive carry would add.
     width0 = q0[..., -1] - q0[..., 0]
     widthc = qc[..., -1] - qc[..., 0]
     assert (widthc > width0).all(), "carry must strictly widen the 5-95 band"
@@ -373,9 +323,7 @@ def test_assemble_quantiles_carry_spread_widens_band():
 
 
 def test_assemble_quantiles_carry_spread_is_per_level():
-    """ONE offset PER LEVEL, laid out like the head's spread columns,
-    ``[.75 .9 .95 | .25 .1 .05]``; a scalar is that scalar in all six slots. One carry
-    shared by the levels is the roll-seam defect: it seeds .75 from .95's accumulation."""
+    """One carry shared by the levels seeds .75 from .95's accumulation: the roll-seam defect."""
     from utils import assemble_quantiles
     from config import QUANTILE_LEVELS, N_SPREADS
 
@@ -403,7 +351,6 @@ def test_assemble_quantiles_carry_spread_is_per_level():
     assert torch.allclose(qc[..., :median_idx], want_dn, atol=1e-6), (
         "lower edges must compose with their OWN carry")
 
-    # a scalar is the six-slot vector of that scalar
     q_scalar, _ = assemble_quantiles(head_raw, last_bg, carry_spread=0.37, tie_beta=1.0)
     q_vector, _ = assemble_quantiles(
         head_raw, last_bg, carry_spread=torch.full((2 * N_SPREADS,), 0.37), tie_beta=1.0)
@@ -413,9 +360,7 @@ def test_assemble_quantiles_carry_spread_is_per_level():
 
 
 def test_reshape_consistency_with_to_patch_major():
-    """``risk_loss._to_patch_major`` is the plain C-contiguous reshape, flat = p*S+s, so
-    DILATE's median term runs monotonically along time; a P/S transpose scrambles it with
-    no shape error."""
+    """Flat = p*S+s; a P/S transpose scrambles DILATE's median term along time, no shape error."""
     from risk_loss import _to_patch_major
     from config import PREDICTION_PATCHES, PATCH_SIZE
 
@@ -427,8 +372,6 @@ def test_reshape_consistency_with_to_patch_major():
     print("\n[DUMP] R3 reshape | delta.reshape(B,P*S) == _to_patch_major(delta) ✓")
 
 
-# ModelEMA finiteness guard: one NaN in live weights mustn't poison shadow (decay*NaN+.. stays NaN).
-
 class _TinyModel(torch.nn.Module):
     def __init__(self) -> None:
         super().__init__()
@@ -436,9 +379,7 @@ class _TinyModel(torch.nn.Module):
 
 
 def test_model_ema_skips_non_finite_update():
-    """ModelEMA.update skips a tensor whose incoming live weights are non-finite,
-    so a single transient NaN cannot fold into the shadow and persist forever
-    (decay·NaN + (1-decay)·x == NaN on every subsequent step)."""
+    """A NaN in the shadow persists: ``decay*NaN + (1-decay)*x`` is NaN on every later step."""
     from utils import ModelEMA
 
     torch.manual_seed(0)
@@ -446,17 +387,14 @@ def test_model_ema_skips_non_finite_update():
     ema = ModelEMA(model, decay=0.9)
     shadow_before = {k: v.clone() for k, v in ema.shadow.items()}
 
-    # Poison the live weights with a NaN, then update: the shadow must NOT absorb it.
     with torch.no_grad():
         model.lin.weight[0, 0] = float('nan')
     ema.update(model)
     for k, v in ema.shadow.items():
         assert torch.isfinite(v).all(), f"shadow tensor {k} absorbed a non-finite value"
-    # The poisoned tensor's shadow is unchanged (blend skipped entirely).
     assert torch.equal(ema.shadow['lin.weight'], shadow_before['lin.weight']), (
         "the NaN-carrying tensor's shadow must be left at its last good value")
 
-    # A subsequent CLEAN update resumes blending normally (the shadow is still alive).
     with torch.no_grad():
         model.lin.weight[0, 0] = 5.0
     ema.update(model)

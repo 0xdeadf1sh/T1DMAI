@@ -1,8 +1,7 @@
-"""Continuous Glucose-Error Grid Analysis (CG-EGA), vectorized numpy, mg/dL.
-Port of dotXem/CG-EGA (Kovatchev et al. 2004), not the published paper: deviates on three
-points, under-reporting danger, enumerated in ../T1DMCOMMON/SPEC/invariants.md §6.3.
-Region and every axis key off y_true — argument order is load-bearing, do not transpose.
-"""
+"""Continuous Glucose-Error Grid Analysis (CG-EGA), mg/dL.
+Port of dotXem/CG-EGA (Kovatchev et al. 2004), not the published paper; the deviations, some
+under-reporting danger, are enumerated in ../T1DMCOMMON/SPEC/invariants.md §6.3.
+Region and every axis key off y_true — argument order is load-bearing, do not transpose."""
 from __future__ import annotations
 
 import numpy as np
@@ -50,7 +49,6 @@ _REGION_FILTERS: dict[str, tuple[np.ndarray, np.ndarray]] = {
     "hyper": (_FILTER_AP_HYPER, _FILTER_BE_HYPER),
 }
 
-# Per-region AP/BE/EP over the full (8x5) grid: 0=AP, 1=BE, 2=EP (P-mark outside filters = EP).
 _LABEL_AP, _LABEL_BE, _LABEL_EP = 0, 1, 2
 
 
@@ -69,33 +67,25 @@ _LABEL_TABLE: dict[str, np.ndarray] = {
     r: _region_label_table(r) for r in ("hypo", "eu", "hyper")
 }
 
-# int8 region codes 0/1/2 ↔ their public string names
 _NAMES = np.array(["hypo", "eu", "hyper"])
 
 
 def cg_ega_rates(y: np.ndarray, last_bg: np.ndarray,
                  freq_min: float = 5.0) -> np.ndarray:
-    """Per-step rate of change dy (mg/dL/min), anchored at last_bg.
-
-    dy[:, t] = (y[:, t] - y[:, t-1]) / freq_min, with y[:, -1] := last_bg.
-    y (N,T) mg/dL; last_bg (N,) mg/dL; returns dy (N,T) mg/dL/min.
-    """
+    """Per-step rate of change dy (mg/dL/min) of y (N,T) mg/dL, anchored at last_bg (N,) mg/dL."""
     y = np.asarray(y, dtype=np.float64)
     last_bg = np.asarray(last_bg, dtype=np.float64)
     assert y.ndim == 2, f"expected (N, T) y, got shape {y.shape}"
     assert last_bg.shape == (y.shape[0],), (
         f"last_bg must be (N,) matching y, got {last_bg.shape} vs {y.shape}"
     )
-    prev = np.concatenate([last_bg[:, None], y[:, :-1]], axis=1)  # (N, T)
+    prev = np.concatenate([last_bg[:, None], y[:, :-1]], axis=1)
     return (y - prev) / freq_min
 
 
 def _p_ega_marks(y_true: np.ndarray, y_pred: np.ndarray,
                  dy_true: np.ndarray) -> np.ndarray:
-    """P-EGA single mark per point, argmax over [A,B,C,D,E] (first max wins).
-
-    y_true/y_pred (M,) mg/dL; dy_true (M,) mg/dL/min drives mod. Returns (M,) int in {0..4}.
-    """
+    """P-EGA mark per point, argmax over [A,B,C,D,E] (first max wins); y mg/dL, dy mg/dL/min."""
     # rate-of-change widening of the acceptance bands (mg/dL/min):
     mod = np.zeros_like(y_true)
     mod[((dy_true > -2) & (dy_true <= -1)) | ((dy_true >= 1) & (dy_true < 2))] = 10.0
@@ -116,15 +106,12 @@ def _p_ega_marks(y_true: np.ndarray, y_pred: np.ndarray,
 
     B = ~(A | C | D | E)
 
-    stack = np.stack([A, B, C, D, E], axis=0)  # (5, M)
+    stack = np.stack([A, B, C, D, E], axis=0)
     return np.argmax(stack, axis=0)
 
 
 def _r_ega_marks(dy_true: np.ndarray, dy_pred: np.ndarray) -> np.ndarray:
-    """R-EGA single mark per point, argmax over 8 marks (first max wins).
-
-    Mark order [A,B,uC,lC,uD,lD,uE,lE]. dy_true/dy_pred (M,) mg/dL/min; returns (M,) int {0..7}.
-    """
+    """R-EGA mark per point, argmax over [A,B,uC,lC,uD,lD,uE,lE] (first max wins); dy mg/dL/min."""
     A = (((dy_pred >= dy_true - 1) & (dy_pred <= dy_true + 1))
          | ((dy_pred <= dy_true / 2) & (dy_pred >= dy_true * 2))
          | ((dy_pred <= dy_true * 2) & (dy_pred >= dy_true / 2)))
@@ -142,17 +129,14 @@ def _r_ega_marks(dy_true: np.ndarray, dy_pred: np.ndarray) -> np.ndarray:
     uE = (dy_pred > 1) & (dy_true < -1)
     lE = (dy_pred < -1) & (dy_true > 1)
 
-    stack = np.stack([A, B, uC, lC, uD, lD, uE, lE], axis=0)  # (8, M)
+    stack = np.stack([A, B, uC, lC, uD, lD, uE, lE], axis=0)
     return np.argmax(stack, axis=0)
 
 
 def cg_ega_marks(y_true: np.ndarray, y_pred: np.ndarray, last_bg: np.ndarray,
                  freq_min: float = 5.0) -> dict:
-    """P-EGA and R-EGA marks + region for every (N,T) point, flattened to (N*T,).
-
-    Returns dict: p_mark int{0..4}->[A,B,C,D,E], r_mark int{0..7}->[A,B,uC,lC,uD,lD,uE,lE],
-    region str{hypo,eu,hyper}, region_code int8{0,1,2}, dy_true/dy_pred mg/dL/min.
-    """
+    """P-EGA/R-EGA marks per (N,T) point, flattened to (N*T,): p_mark indexes [A,B,C,D,E], r_mark
+    [A,B,uC,lC,uD,lD,uE,lE]; region_code 0/1/2 = hypo/eu/hyper; dy_* mg/dL/min."""
     y_true = np.asarray(y_true, dtype=np.float64)
     y_pred = np.asarray(y_pred, dtype=np.float64)
     last_bg = np.asarray(last_bg, dtype=np.float64)
@@ -181,10 +165,7 @@ def cg_ega_marks(y_true: np.ndarray, y_pred: np.ndarray, last_bg: np.ndarray,
 def cg_ega_counts(y_true: np.ndarray, y_pred: np.ndarray, last_bg: np.ndarray,
                   freq_min: float = 5.0) -> dict:
     """CG-EGA Accurate/Benign/Erroneous counts per glycemic region.
-
-    last_bg anchors dy_true/dy_pred at the step before t=0. Returns 9 ints:
-    {ap,be,ep}_{hypo,eu,hyper}.
-    """
+    Returns 9 ints: {ap,be,ep}_{hypo,eu,hyper}."""
     marks = cg_ega_marks(y_true, y_pred, last_bg, freq_min)
     p_mark = marks["p_mark"]
     r_mark = marks["r_mark"]
@@ -193,7 +174,7 @@ def cg_ega_counts(y_true: np.ndarray, y_pred: np.ndarray, last_bg: np.ndarray,
     counts: dict[str, int] = {}
     for code, reg in enumerate(("hypo", "eu", "hyper")):
         sel = region_code == code
-        labels = _LABEL_TABLE[reg][r_mark[sel], p_mark[sel]]  # (n_reg,) 0/1/2
+        labels = _LABEL_TABLE[reg][r_mark[sel], p_mark[sel]]
         counts[f"ap_{reg}"] = int((labels == _LABEL_AP).sum())
         counts[f"be_{reg}"] = int((labels == _LABEL_BE).sum())
         counts[f"ep_{reg}"] = int((labels == _LABEL_EP).sum())
@@ -201,11 +182,7 @@ def cg_ega_counts(y_true: np.ndarray, y_pred: np.ndarray, last_bg: np.ndarray,
 
 
 def cg_ega_fractions(counts: dict) -> dict:
-    """Per-region %AP/%BE/%EP from the 9 integer counts.
-
-    Fractions in [0, 1], NOT percent. A region with zero total points yields None for all
-    three of its keys.
-    """
+    """Per-region AP/BE/EP fractions in [0, 1], NOT percent; None for a region with no points."""
     out: dict[str, float | None] = {}
     for reg in ("hypo", "eu", "hyper"):
         ap = counts.get(f"ap_{reg}", 0)

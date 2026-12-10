@@ -1,7 +1,4 @@
-"""Forward-input fixtures for the forecast contract: forward(patches, attn_mask, anchor_bg) ->
-(q_tau, median). patches (B,T,PATCH_DIM); attn_mask (B,T,T) bool, T<=MAX_SEQ_LEN; anchor_bg (B,)
-mg/dL. Both fixtures withhold feat 0 on flagged patches and write the bg_masked bit into all
-PATCH_SIZE step-major columns, as ``data._build_sample`` does."""
+"""Forward-input fixtures (``anchor_bg`` in mg/dL); flagged patches match ``data._build_sample``."""
 
 from typing import Sequence
 
@@ -34,8 +31,7 @@ def right_edge_inputs(
     anchor_mgdl: float = 120.0, seed: int | None = None,
     all_true_mask: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """``(patches, attn_mask, anchor_bg)``; the horizon is the last ``PREDICTION_PATCHES``,
-    ``anchor_bg`` (B,) mg/dL."""
+    """``(patches, attn_mask, anchor_bg)``; the horizon is the last ``PREDICTION_PATCHES``."""
     return gap_inputs([[] for _ in range(B)], n_ctx, anchor_mgdl, seed, all_true_mask)
 
 
@@ -44,10 +40,7 @@ def gap_inputs(
     anchor_mgdl: float = 120.0, seed: int | None = None,
     all_true_mask: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """``(patches, attn_mask, anchor_bg)`` with CGM-gap context patches flagged per batch row.
-
-    A gap is bit-only context: withheld bg, no head row; the last context patch is never one.
-    """
+    """``(patches, attn_mask, anchor_bg)`` with flagged CGM-gap context: bit-only, no head row."""
     if n_ctx is None:
         n_ctx = MIN_CONTEXT_PATCHES
     B = len(gaps_per_row)

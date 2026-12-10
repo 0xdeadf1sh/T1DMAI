@@ -9,7 +9,6 @@ import math
 from typing import Any
 import numpy as np
 
-# Pool seed = master_seed + 1_000_000 + i; a training-seed collision is astronomically unlikely.
 from config import (
     INPUT_LAYOUT, INPUT_LAYOUTS,
     NORM_N_PATIENTS, NORM_STATS_FILE,
@@ -22,7 +21,6 @@ CHANNEL_NAMES = list(INPUT_LAYOUTS[INPUT_LAYOUT])
 
 N_CHANNELS = len(CHANNEL_NAMES)
 
-# Pinned per layout: a changed count invalidates every checkpoint and stats file of that layout.
 assert N_CHANNELS == {'curves': 3, 'events': 9}[INPUT_LAYOUT], (
     f"layout {INPUT_LAYOUT!r} has {N_CHANNELS} normalized channels; the count is pinned"
 )
@@ -54,11 +52,10 @@ def log_ratio(x: np.ndarray, ref: float) -> np.ndarray:
 def _forward_transform(x: np.ndarray, name: str) -> np.ndarray:
     """The pre-normalization transform of one channel; dense channels pass through."""
     if name in RISK_SPACE_CHANNELS:
-        # kovatchev_f_np clamps raw bg internally, so f is always well-defined; no smoothing needed.
+        # kovatchev_f_np clamps raw bg internally, so f is always defined.
         from utils import kovatchev_f_np
         return kovatchev_f_np(x)
     if name in SPARSE_LOG1P_CHANNELS:
-        # max(x, 0) absorbs tiny negative float drift.
         return np.log1p(np.maximum(x, 0.0))
     if name in LOG_RATIO_REFS:
         return log_ratio(x, LOG_RATIO_REFS[name])
@@ -68,11 +65,7 @@ def _forward_transform(x: np.ndarray, name: str) -> np.ndarray:
 def _welford_batch_update(
     counts: np.ndarray, means: np.ndarray, M2s: np.ndarray, c: int, vals: np.ndarray,
 ) -> None:
-    """Merge a batch of channel-``c`` values into the running Welford accumulators.
-
-    Chan et al.'s parallel-variance formula, mutating ``counts``/``means``/``M2s``
-    in place at index ``c``.  ``vals`` may be any shape.
-    """
+    """Merge ``vals`` into channel ``c``'s Welford accumulators in place (Chan et al.)."""
     n_b = vals.size
     if n_b == 0:
         return
@@ -91,8 +84,7 @@ def _finalize_welford_stats(
 ) -> dict[str, dict[str, float]]:
     """The Welford accumulators as ``{name: {mean, std}}``.
 
-    Std is the sample standard deviation ``sqrt(M2 / (n - 1))``; the denominator
-    clamp guards a zero-observation channel.
+    ``std = sqrt(M2 / (n - 1))``; the denominator clamp guards a zero-observation channel.
     """
     denom = np.maximum(counts - 1, 1)
     stds = np.sqrt(M2s / denom)
@@ -108,10 +100,9 @@ def compute_normalization_stats(
     patient_uniform_sample_prob: float = PATIENT_UNIFORM_SAMPLE_PROB,
     simulator_warmup_hours: float = SIMULATOR_WARMUP_HOURS,
 ) -> dict[str, dict[str, float]]:
-    """
-    Per-channel ``{name: {mean, std}}`` from ``n_patients`` rows off T1DMSIM's row builder.
+    """Per-channel ``{name: {mean, std}}`` from ``n_patients`` rows.
 
-    Fitted over each row's context and all four tails, the span a sample draws from.
+    Fitted over each row's context and all four tails.
     """
     # float64: sums tens of millions of values; float32 accumulates visible rounding error here.
     counts = np.zeros(N_CHANNELS, dtype=np.float64)
@@ -155,10 +146,10 @@ def compute_normalization_stats_from_cache(
     sample_rows: int | None = None,
     batch_rows: int = 4096,
 ) -> dict[str, dict[str, float]]:
-    """
-    Per-channel ``{name: {mean, std}}`` read directly from a simulator_cache pool (exact, no resim).
+    """Per-channel ``{name: {mean, std}}`` read from a simulator_cache pool, no resimulation.
 
-    sample_rows=None reads every row exactly; an int samples the leading i.i.d. block.
+    Covers the context and all four tails. ``sample_rows=None`` reads every row; an int samples
+    the leading i.i.d. block.
     """
     import os
     # Lazy: dodges the data ↔ normalization circular import.
@@ -216,14 +207,13 @@ def compute_normalization_stats_from_cache(
 
     for start in range(0, n_rows, batch_rows):
         stop = min(start + batch_rows, n_rows)
-        # Context and all four tails, the span a sample draws from.
         for c, name in enumerate(CHANNEL_NAMES):
             src = needed[c]
             block = np.concatenate([
                 np.asarray(arrays[src][start:stop], dtype=np.float64).ravel(),
                 np.asarray(arrays[f'tail_{src}'][start:stop], dtype=np.float64).ravel(),
             ])
-            # Transformed with no smoothing, matching data._build_sample's space.
+            # Same transform as data._build_sample.
             _welford_batch_update(counts, means, M2s, c, _forward_transform(block, name))
 
         if start == 0 or stop % (batch_rows * 25) < batch_rows or stop == n_rows:
@@ -293,7 +283,6 @@ def normalize(
     """
     if channel_names is None:
         channel_names = CHANNEL_NAMES
-    # Copied so the caller's array isn't mutated; float32 to match the model/DataLoader.
     result = data.copy().astype(np.float32)
     for c, name in enumerate(channel_names):
         mean = stats[name]['mean']
@@ -330,7 +319,6 @@ def denormalize(
         raise ValueError(f"denormalize: no inverse for dose-descriptor channels {lossy}")
 
     if isinstance(data, torch.Tensor):
-        # Cloned so the caller's tensor isn't mutated; fp32 regardless of upstream autocast dtype.
         result = data.clone().float()
         for c, name in enumerate(channel_names):
             mean = stats[name]['mean']

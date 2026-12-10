@@ -1,7 +1,4 @@
-"""Fit a zoo model, fill the leaderboard template, score it, and rebuild the zoo leaderboard.
-
-python -m zoo.run MODEL --cache DIR --template template.parquet --truth test.parquet
-"""
+"""Fit a zoo model, fill the leaderboard template, score it, and rebuild the zoo leaderboard."""
 from __future__ import annotations
 
 import argparse

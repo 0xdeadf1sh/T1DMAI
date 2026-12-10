@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Score forecast files with zoo/paper_metrics.py and render the README's tables and figures.
 
-python leaderboard.py MANIFEST.json [--out results] [--figures screenshots]
 MANIFEST: {"cost"?, "figures", "tracks": {NAME: {"title", "truth", "time_gain", "cache"?,
 "entries": [{"key", "label", "family", "path", "bands"? (--quantiles), "dense"? (--dense)}]}}}."""
 from __future__ import annotations
@@ -84,7 +83,6 @@ def _color_ticks(labels, rows, th):
 
 
 def _model_ticks(ax, rows, th, axis='y'):
-    """Model names as tick labels; T1DMAI rows bold in the family color."""
     (ax.set_yticks if axis == 'y' else ax.set_xticks)(range(len(rows)), _model_names(rows))
     _color_ticks(ax.get_yticklabels() if axis == 'y' else ax.get_xticklabels(), rows, th)
 
@@ -606,7 +604,6 @@ def _save(fig, path_stem: str, theme: str):
 
 
 def fig_leaderboard(rows, title, stem, metric='rmse', xlabel='RMSE (mg/dL)', reverse=False):
-    """Dot plot, one row per model, markers at 30/60/120 min, sorted by the 60-min value."""
     import matplotlib.pyplot as plt
     rows = sorted(rows, key=lambda r: r['h'][60][metric], reverse=reverse)
     for theme, th in _themes():
@@ -653,7 +650,6 @@ def _published_rows(pub: dict, scored: dict[str, list[dict]]) -> list[dict]:
 
 
 def fig_published(pub, scored, shorts, title, stem):
-    """Two panels (30, 60 min): paper RMSE and ours per track, one row per published model."""
     import matplotlib.pyplot as plt
     by = {n: {r['key']: r for r in rows} for n, rows in scored.items()}
     rows = _published_rows(pub, scored)
@@ -720,7 +716,6 @@ def fig_horizon(rows, keys, metric, ylabel, title, stem, ylim=None):
 
 
 def fig_heatmap(rows, metric, title, stem, fmt='{:.0f}', higher_better=True):
-    """Models x horizons, one-hue sequential, values printed."""
     import matplotlib.pyplot as plt
     from matplotlib.colors import LinearSegmentedColormap
     rows = sorted(rows, key=lambda r: r['h'][60][metric] or 0, reverse=higher_better)
@@ -751,7 +746,6 @@ def fig_heatmap(rows, metric, title, stem, fmt='{:.0f}', higher_better=True):
 
 
 def fig_significance(rows, title, stem):
-    """Models x horizons: best, not significantly worse, significantly worse."""
     import matplotlib.pyplot as plt
     from matplotlib.colors import ListedColormap
     from matplotlib.patches import Patch
@@ -826,7 +820,6 @@ def _pick(rows, keys):
 
 
 def fig_hist(ds, title, stem):
-    """Test-CGM histogram with the 70 and 180 mg/dL lines."""
     import matplotlib.pyplot as plt
     th = THEMES[_THEME]
     h = np.array(ds[-1]['hist'], float)
@@ -852,7 +845,6 @@ def fig_hist(ds, title, stem):
 
 
 def fig_ci(rows, ex, title, stem):
-    """RMSE at 60 min with the 95% bootstrap interval, one row per model."""
     import matplotlib.pyplot as plt
     th = THEMES[_THEME]
     rows = sorted(rows, key=lambda r: r['h'][60]['rmse'])
@@ -873,7 +865,6 @@ def fig_ci(rows, ex, title, stem):
 
 
 def fig_spread(rows, ex, keys, title, stem):
-    """Box plot of 60-min RMSE per subject (or per day) for a few models."""
     import matplotlib.pyplot as plt
     th = THEMES[_THEME]
     sel = sorted(_pick(rows, keys), key=lambda r: np.median(ex['models'][r['key']]['spread60']))
@@ -903,7 +894,6 @@ def _model_ticks_at(ax, rows, th, start=0):
 
 
 def fig_strata(rows, ex, keys, title, stem):
-    """RMSE at 60 min split by glucose range, time of day and meals."""
     import matplotlib.pyplot as plt
     th = THEMES[_THEME]
     sel = _pick(rows, keys)
@@ -941,7 +931,6 @@ def fig_strata(rows, ex, keys, title, stem):
 
 
 def fig_calibration(rows, ex, title, stem, horizon=60):
-    """Observed share below each forecast quantile against the promised share."""
     import matplotlib.pyplot as plt
     th = THEMES[_THEME]
     best: dict[str, dict] = {}
@@ -1020,7 +1009,6 @@ def _dose_axis(ax, th, b, fs=6, unseen_after=None):
 
 
 def fig_traces(ex, title, stem):
-    """Example windows: CGM before and after, the forecast path, its scored 30-120 min points."""
     import matplotlib.pyplot as plt
     th = THEMES[_THEME]
     tr = ex.get('traces') or {}
@@ -1091,7 +1079,6 @@ _CLARKE_LETTERS = (('A', 30, 20), ('B', 380, 260), ('B', 290, 370), ('C', 165, 3
 
 
 def fig_clarke(ex, title, stem):
-    """Clarke error grid per horizon, sampled forecasts of the best T1DMAI run."""
     import matplotlib.pyplot as plt
     th = THEMES[_THEME]
     cl = ex.get('clarke')
@@ -1127,7 +1114,6 @@ def fig_clarke(ex, title, stem):
 
 
 def fig_days(ex, arch, block, title, stem):
-    """48 hours: CGM, one model's 2-hour forecasts with 50%/90% bands, logged doses."""
     import matplotlib.pyplot as plt
     th = THEMES[_THEME]
     blocks = ex.get('blocks', {}).get(arch)

@@ -1,23 +1,16 @@
-"""inference.py — standard, what-if and rolling prediction.
-``predict`` returns risk-space ``q_tau`` / ``median`` plus mg/dL
-``median_bg = f_inv(median)`` and ``bands = f_inv(q_tau)``. ``predict_rolling``
-re-feeds BG autoregressively only."""
+"""inference.py: risk-space ``q_tau`` / ``median``; mg/dL ``median_bg`` / ``bands``."""
 
 import numpy as np
 import torch
 
 
 def _make_context(n_ctx: int | None = None) -> torch.Tensor:
-    """Random normalized ``(n_ctx, PATCH_SIZE, N_INPUT_FEATURES)`` context.
-
-    feat 0 is held at z = 0 so its anchor decodes well inside the physical BG band;
-    a random N(0,1) bg slot can decode to a band edge.
-    """
+    """Random normalized context; feat 0 stays at z = 0 so its anchor decodes in the BG band."""
     from config import PATCH_SIZE, N_INPUT_FEATURES, MIN_CONTEXT_PATCHES
     if n_ctx is None:
         n_ctx = MIN_CONTEXT_PATCHES
     ctx = torch.randn(n_ctx, PATCH_SIZE, N_INPUT_FEATURES)
-    ctx[:, :, 0] = 0.0  # bg z=0 decodes to the channel mean, in band
+    ctx[:, :, 0] = 0.0
     ctx[:, :, -1] = 0.0  # the bg_masked bit: every context patch is observed
     return ctx
 
@@ -54,7 +47,6 @@ def test_standard_prediction():
     assert result['bands'].shape == (PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES)
 
     assert not torch.isnan(result['q_tau']).any()
-    # the headline forecast is f_inv(median), so it must sit inside the physical band
     mb = result['median_bg']
     assert torch.isfinite(mb).all()
     assert (mb >= bg_min - 1e-3).all() and (mb <= bg_max + 1e-3).all(), (
@@ -69,8 +61,7 @@ def test_standard_prediction():
 
 
 def test_what_if_prediction():
-    """The carb override routes to feat 1 through CHANNEL_TO_FEAT; the model is always
-    conditioned, so there are no mask bits."""
+    """The carb override routes to feat 1 through CHANNEL_TO_FEAT."""
     from inference import predict, predict_what_if
     from model import T1DMAI
     from config import PREDICTION_PATCHES, PATCH_SIZE
@@ -103,7 +94,7 @@ def test_what_if_prediction():
 
 
 def test_rolling_prediction():
-    """The re-feed is BG-autoregressive only, and stats are required."""
+    """The re-feed is BG-autoregressive only."""
     import pytest
     from inference import predict_rolling
     from model import T1DMAI
@@ -140,7 +131,6 @@ def test_rolling_prediction():
         f"rolled pred_bg out of band: [{pb.min():.2f}, {pb.max():.2f}]")
     assert not torch.isnan(result['q_tau']).any()
 
-    # risk-space fan carries across rolls: later roll's terminal-step half-width >= first's.
     bands = result['bands'].reshape(
         n_rolls, PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES)
     roll_end_halfwidth = [
@@ -167,7 +157,6 @@ def test_rolling_prediction():
     assert abs(float(decoded[2])) < 1e-3, (
         f"re-fed insulin baseline must decode to ~0 U, got {float(decoded[2]):.4f}")
     insulin_feat = CHANNEL_TO_FEAT[1]
-    # z=0 decodes to a nonzero phantom dose
     phantom = denormalize(
         np.zeros((1, N_INPUT_FEATURES), dtype=np.float32), stats)[0]
     assert float(phantom[1]) > 1e-3 or float(phantom[2]) > 1e-3, (
@@ -203,7 +192,6 @@ def test_bands_bracket_median():
     hi = bands[..., -1]
     mid = bands[..., 3]
     assert (lo <= mid + 1e-3).all() and (hi >= mid - 1e-3).all()
-    # the mg/dL band median, f_inv of the risk median, equals median_bg
     assert torch.allclose(mid, median_bg, atol=1e-2)
     print(f"\n[DUMP] bands | central-90% width @step0 = "
           f"{(hi[0, 0] - lo[0, 0]).item():.2f} mg/dL; median == band[...,3] ✓")
@@ -241,8 +229,7 @@ def test_predict_applies_the_stored_mondrian_delta():
 
 
 def test_predict_return_time_contract():
-    """``time_pred`` is raw logits, or ``None`` when the probe is off; the default call
-    omits the key entirely and leaves ``q_tau`` / ``median`` bit-identical."""
+    """``time_pred`` is raw logits, or ``None`` if the probe is off; the default call omits it."""
     from inference import predict
     from model import T1DMAI
     from config import PREDICTION_PATCHES, TIME_PROBE_N_BINS, TIME_PROBE_ENABLED
@@ -259,7 +246,6 @@ def test_predict_return_time_contract():
     assert 'time_pred' not in base, "default predict() must not add 'time_pred'"
     assert 'time_pred' in timed, "return_time=True must add 'time_pred'"
 
-    # the forecast VALUE is untouched by the opt-in
     assert torch.equal(base['q_tau'], timed['q_tau']), "q_tau drifted with return_time"
     assert torch.equal(base['median'], timed['median']), "median drifted with return_time"
 
@@ -326,7 +312,6 @@ def test_predict_rolling_return_time_contract():
     assert 'time_pred' not in base, "default predict_rolling() must not add 'time_pred'"
     assert 'time_pred' in timed, "return_time=True must add roll-0 'time_pred'"
 
-    # the rolling forecast VALUE is untouched by the opt-in
     for key in ('pred_bg', 'q_tau', 'bands'):
         assert torch.equal(base[key], timed[key]), f"{key} drifted with return_time"
 

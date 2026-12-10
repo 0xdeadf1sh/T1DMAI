@@ -1,8 +1,4 @@
-"""48 h day-figure machinery: tiled 2 h / 8 h forecast curves and ``plot_day``.
-Loader, sigma accumulation, per-day assembly, plotting; ``curves_sim.py`` drives it.
-Forecast protocol only, from ``metrics.protocols``, never derived from position.
-Runs on checkpoints/t1dmai_best.pt, GPU if available.
-"""
+"""48 h day-figure machinery: tiled 2 h / 8 h forecast curves and ``plot_day``."""
 from __future__ import annotations
 import os, sys, json
 from dataclasses import replace
@@ -39,16 +35,13 @@ import protocols as PR
 
 
 def smooth_bg_truth(bg_raw) -> np.ndarray:
-    """RAW BG, bg-clamped — the truth every metric and figure scores against.
-
-    No smoothing despite the name: scored truth is the raw CGM that produced the model input.
-    """
+    """RAW BG, bg-clamped, NOT smoothed: the truth every metric and figure scores against."""
     return np.clip(np.asarray(bg_raw, dtype=np.float64),
                    BG_CLAMP_MIN, BG_CLAMP_MAX).astype(float)
 
 PRED = PR.SPAN_STEPS                              # steps in one forecast horizon
-DAY_PATCHES = 48 * _PATCHES_PER_HOUR              # 48 h day window (fixed figure span)
-H8_PATCHES = FIGURE_HORIZON_HOURS * _PATCHES_PER_HOUR   # the rolled-figure span, in patches
+DAY_PATCHES = 48 * _PATCHES_PER_HOUR
+H8_PATCHES = FIGURE_HORIZON_HOURS * _PATCHES_PER_HOUR
 CTX = MAX_CONTEXT_PATCHES * PATCH_SIZE
 ANNOUNCE = (0, 1)                                 # carb, insulin
 
@@ -57,14 +50,14 @@ require_curves_layout('the day-curves evaluation')
 assert ANNOUNCE == tuple(CHANNEL_TO_FEAT), (
     f"announced set {ANNOUNCE} != announceable set {tuple(CHANNEL_TO_FEAT)}")
 
-# output channel → input feature: carb 0→1, insulin 1→2, off ``CHANNEL_TO_FEAT``
+# output channel → input feature: carb 0→1, insulin 1→2
 _ANNOUNCE_FEAT_IDX = {ch: CHANNEL_TO_FEAT[ch] for ch in ANNOUNCE}
 
 CKPT = os.path.join(ROOT, 'checkpoints', 't1dmai_best.pt')
 
 
 def load_model(device, path: str = CKPT):
-    """Load a checkpoint, build model to match the WEIGHTS it carries -> (model, stats, step)."""
+    """Load a checkpoint (EMA weights when present) -> (model, stats, step)."""
     ckpt = torch.load(path, map_location=device, weights_only=True)
     check_eval_checkpoint(ckpt, path)
     m = T1DMAI().to(device)
@@ -79,8 +72,7 @@ def _slice_seg(seg, a: int, b: int):
     """A sub-Segment over steps ``[a, b)``, ``t0`` advanced to match.
 
     Every length-N array must be named (curves included): ``replace`` copies an unnamed field
-    through at FULL length, misaligned against the sliced CGM.
-    """
+    through at FULL length."""
     return replace(
         seg, t0=seg.t0 + timedelta(minutes=GRID_MIN * a),
         cgm=seg.cgm[a:b], carb_grams=seg.carb_grams[a:b], bolus_units=seg.bolus_units[a:b],
@@ -92,10 +84,7 @@ def _slice_seg(seg, a: int, b: int):
 
 
 def _pick_day_start(seg) -> int | None:
-    """Day start, patch-aligned, nearest midnight; DAY_PATCHES ahead, MAX_CONTEXT_PATCHES behind.
-
-    ``None`` when the segment is too short.
-    """
+    """Day start, patch-aligned, nearest midnight; DAY_PATCHES ahead, MAX_CONTEXT_PATCHES behind."""
     Lp = len(seg) // PATCH_SIZE
     lo_p, hi_p = MAX_CONTEXT_PATCHES, Lp - DAY_PATCHES
     if hi_p <= lo_p:
@@ -110,9 +99,8 @@ def _make_night_overrides_fn(feats: np.ndarray, pred_start: int,
                              announce: tuple[int, ...], stats: dict):
     """Per-roll announced carb(0)/insulin(1) overrides for ``predict_rolling``.
 
-    Roll r masks the right-edge span advanced by one horizon, sliced normalized from ``feats``. Raw
-    half unused, returned zeroed; None once a roll runs past segment. Past roll 0, left neighbour
-    is the previous roll's own output — d = 1..PREDICTION_PATCHES again, but FABRICATED."""
+    Past roll 0, left neighbour is the previous roll's own output — d = 1..PREDICTION_PATCHES
+    again, but FABRICATED."""
     n = feats.shape[0]
 
     def fn(roll_idx: int, mu_np, abs_n_ctx: int):
@@ -138,10 +126,7 @@ def _onsets(x: np.ndarray) -> int:
 
 
 def _bg(out) -> np.ndarray:
-    """Headline BG of a ROLLED pass, flat mg/dL.
-
-    ``predict_rolling`` concatenates one span per roll, rolls contiguous, so this is step order.
-    """
+    """Headline BG of a ROLLED pass, flat mg/dL in step order."""
     pb = out['pred_bg'] if 'pred_bg' in out else out['median_bg']
     pb = pb.detach().cpu().numpy() if hasattr(pb, 'detach') else np.asarray(pb)
     return pb.flatten()
@@ -158,11 +143,7 @@ def _protocol_bg(out) -> np.ndarray:
 
 def _sigma_accumulate(model, stats, feats, cgm, horizon_patches, stride_steps, acc,
                       max_windows, report=None):
-    """Per-horizon squared error of the headline forecast, one trajectory, into ``acc``.
-
-    Always conditioned. ``horizon_patches`` covers ``nr`` rolls of the forecast; the envelope
-    bins on d WITHIN each roll. ``report`` counts the scored forecast windows.
-    """
+    """Per-horizon squared error of the headline forecast, one trajectory, into ``acc``."""
     H = horizon_patches * PATCH_SIZE
     nr = horizon_patches // PREDICTION_PATCHES
     n = (len(cgm) // PATCH_SIZE) * PATCH_SIZE
@@ -200,23 +181,18 @@ def _tile_band(curve: np.ndarray, sig: np.ndarray, horizon_patches: int):
 
 
 def day_curves(model, stats, seg, day_start: int, sig2=None, sig8=None) -> dict:
-    """True CGM plus tiled 2 h and 8 h conditioned forecasts.
-
-    Every origin is fed the full ``MAX_CONTEXT_PATCHES`` of REAL history, well past the
-    ``MIN_CONTEXT_PATCHES`` floor; ``context_window`` raises on a short context rather than
-    truncating quietly. Always conditioned on the true future doses."""
+    """True CGM plus tiled 2 h and 8 h forecasts, conditioned on the true future doses."""
     assert day_start >= CTX, (
         f"origin needs MAX_CONTEXT_PATCHES of context behind it; "
         f"day_start={day_start} < {CTX}")
     feats = build_feature_stack(seg, stats)
     T = DAY_PATCHES * PATCH_SIZE
-    # the plotted truth is the raw bg-clamped CGM; the event overlays below stay raw
     true = smooth_bg_truth(seg.cgm)[day_start:day_start + T]
     hod = seg.hour_of_day()
     hod0 = float(hod[day_start])
     hours = hod0 + np.arange(T) * (GRID_MIN / 60.0)
 
-    # probe read-out per 2 h tile origin, PREDICTION_PATCHES pass only; NaN with the probe off
+    # probe read-out per 2 h tile origin; NaN with the probe off
     tod: dict[str, list] = {'pred_hour': [], 'true_hour': [], 'R': [], 'bin_probs': []}
 
     def tile(horizon_patches):
@@ -282,7 +258,6 @@ def day_curves(model, stats, seg, day_start: int, sig2=None, sig8=None) -> dict:
 
 
 def _attach_bg_bands(spec: dict, sig2, sig8) -> None:
-    """Add ±1σ / ±2σ envelope keys for the conditioned BG curves to ``spec``, in place."""
     for key, sig, hp in (('p2', sig2, PREDICTION_PATCHES),
                          ('p8', sig8, H8_PATCHES)):
         if sig is None:
@@ -299,7 +274,6 @@ def _hhmm(x, _):
 
 
 def plot_day(spec, pretty, path):
-    """Two-panel 48 h BG figure: 2 h and 8 h tiled forecasts."""
     fig, axes = plt.subplots(2, 1, figsize=(22, 8), sharex=True)
     h = spec['hours']
     carb, bol = spec['carb_steps'], spec['bolus_steps']
@@ -307,7 +281,6 @@ def plot_day(spec, pretty, path):
     ci, bi = np.where(carb > 0)[0], np.where(bol > 0)[0]
     ev_max = max(120.0, float(carb.max()) if carb.size else 0.0)
 
-    # rows 0,1: BG forecasts (2 h, 8 h) with the logged-event overlay
     for ax, (tag, ck, tiles, hp) in zip(axes[:2], [
         ('2 h prediction windows (BG)', 'p2', 'tile2_h', PREDICTION_PATCHES),
         ('8 h prediction windows (BG)', 'p8', 'tile8_h', H8_PATCHES)]):
@@ -316,7 +289,6 @@ def plot_day(spec, pretty, path):
         ax.axhline(BG_HYPER_THRESHOLD, color='#e67e22', lw=0.7, ls=':')
         for tb in spec[tiles]:
             ax.axvline(tb, color='#bbbbbb', lw=0.5, zorder=1)
-        # empirical per-horizon error envelope, derived; see _sigma_accumulate
         if f'{ck}_lo1' in spec:
             ax.fill_between(h, spec[f'{ck}_lo2'], spec[f'{ck}_hi2'], color='#d62728',
                             alpha=0.10, zorder=2, label='±2σ (emp.)')
@@ -324,7 +296,6 @@ def plot_day(spec, pretty, path):
                             alpha=0.22, zorder=3, label='±1σ (emp.)')
         ax.plot(h, spec['true'], color='black', lw=2.0, label='true CGM', zorder=5)
         ax.plot(h, spec[ck], color='#d62728', lw=1.4, label='forecast (announced)', zorder=4)
-        # 2 h panel only: predicted origin clock per tile, by confidence R; absent with probe off.
         if ck == 'p2' and 'tile2_pred_hour' in spec:
             hsteps_tod = hp * PATCH_SIZE
             for c, (ph_c, R_c) in enumerate(zip(spec['tile2_pred_hour'], spec['tile2_R'])):
@@ -335,9 +306,9 @@ def plot_day(spec, pretty, path):
                 ax.text(xc, 350.0, f"{_hhmm(ph_c, None)} (R{R_c:.1f})", ha='center', va='top',
                         fontsize=5, color=col, zorder=6,
                         bbox=dict(boxstyle='round,pad=0.1', fc='white', ec='none', alpha=0.6))
-        # One clock per MASKED patch in a strip across tile top (ylim 40-360); count from the probe.
+        # One clock per MASKED patch in a strip across tile top (ylim 40-360).
         if ck == 'p2' and spec.get('tile2_time_probs') is not None:
-            tp_all = spec['tile2_time_probs']       # (n_tiles, P, TIME_PROBE_N_BINS)
+            tp_all = spec['tile2_time_probs']
             th = spec['tile2_h']
             for c in range(len(tp_all)):
                 x_lo, x_hi = th[c], th[c + 1]
@@ -353,7 +324,6 @@ def plot_day(spec, pretty, path):
         ax.set_title(title, fontsize=10, loc='left', pad=8)
         ax.set_ylabel('BG (mg/dL)'); ax.set_ylim(40, 360)
         ax.legend(loc='upper right', fontsize=8, ncol=2)
-        # mean IU/h per prediction window, grey numbers along the bottom; logged-event sources only
         if basal is not None:
             hsteps = hp * PATCH_SIZE
             for c in range(len(h) // hsteps):
@@ -361,7 +331,6 @@ def plot_day(spec, pretty, path):
                 if seg_b.size:
                     ax.text(h[c * hsteps + hsteps // 2], 43.5, f"{float(np.mean(seg_b)):.1f}",
                             ha='center', va='bottom', fontsize=5.5, color='#777777', zorder=3)
-        # Skipped when a source has no discrete events; each dose labelled under its marker.
         if ci.size or bi.size:
             ax2 = ax.twinx()
             # Negative lower bound lifts bolus lollipops off the edge, room for label underneath.
@@ -395,7 +364,6 @@ def plot_day(spec, pretty, path):
             ax.axvline(m, color='#777777', lw=0.9, alpha=0.55, zorder=1)
     axes[-1].set_xlabel('time of day (HH:MM)  ·  grey lines = midnight')
 
-    # Title ABOVE all content: reserves top margin, heading and caption clear of the first panel.
     bt = spec.get('basal_total')
     dose = (f"logged 48 h: {spec['carb_total']:.0f} g carb · {spec['bolus_total']:.1f} U bolus"
             + (f" · {bt:.1f} U basal" if bt is not None else ""))

@@ -36,7 +36,6 @@ def weights_present(size: str) -> bool:
 
 
 def download(size: str) -> str:
-    """Fetch ``config.json`` and ``model.safetensors`` once; returns the directory."""
     d = weights_dir(size)
     os.makedirs(d, exist_ok=True)
     for f in FILES:
@@ -49,7 +48,6 @@ def download(size: str) -> str:
 
 
 def read_safetensors(path: str) -> dict[str, torch.Tensor]:
-    """Header length (u64 LE), JSON header, then raw little-endian tensor bytes."""
     with open(path, 'rb') as f:
         n = struct.unpack('<Q', f.read(8))[0]
         header = json.loads(f.read(n))

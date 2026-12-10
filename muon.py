@@ -1,8 +1,6 @@
 """Muon: Nesterov momentum orthogonalized by Newton-Schulz.
-
 ndim >= 2 only — 1D parameters (norms, biases, embeddings) go to AdamW.
-``config.MUON_NS_ITERATIONS`` sets the iteration count.
-"""
+``config.MUON_NS_ITERATIONS`` sets the iteration count."""
 
 import torch
 
@@ -25,7 +23,7 @@ def newton_schulz(G: torch.Tensor, n_iter: int = 5) -> torch.Tensor:
     if transpose:
         X = X.T
     for _ in range(n_iter):
-        A = X @ X.T                # (min, min) Gram
+        A = X @ X.T
         B = b * A + c * (A @ A)
         X = a * X + B @ X
     if transpose:
@@ -35,10 +33,7 @@ def newton_schulz(G: torch.Tensor, n_iter: int = 5) -> torch.Tensor:
 
 
 class Muon(torch.optim.Optimizer):
-    """Muon for ``ndim >= 2`` matrices; route 1D parameters to AdamW.
-
-    Weight decay is decoupled and applied BEFORE the gradient step (AdamW convention).
-    """
+    """Weight decay is decoupled and applied BEFORE the gradient step (AdamW convention)."""
 
     def __init__(
         self,
@@ -92,7 +87,6 @@ class Muon(torch.optim.Optimizer):
 
                 # sqrt(max(1, fan_out/fan_in)) makes one lr mean the same step across aspect ratios.
                 m_dim, n_dim = grad_2d.shape
-                # Exactly 1.0 when square; skipping is bit-identical and preserves NaN/Inf.
                 scale = max(1.0, m_dim / n_dim) ** 0.5
                 if scale != 1.0:
                     update_2d = update_2d * scale

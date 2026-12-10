@@ -64,7 +64,7 @@ def _assert_mask_announced(patches: torch.Tensor) -> torch.Tensor:
     Run before EVERY forward: the bit must be 0.0/1.0 and uniform across PATCH_SIZE columns, the
     horizon must be flagged (else it is announced as observed), and the last context patch must
     be visible, since the anchor is read off it."""
-    bits = patches[..., BG_MASKED_FEAT::N_INPUT_FEATURES]        # (B, T, PATCH_SIZE)
+    bits = patches[..., BG_MASKED_FEAT::N_INPUT_FEATURES]
     assert bits.shape[-1] == PATCH_SIZE, (
         f"feat {BG_MASKED_FEAT} spans {bits.shape[-1]} columns, expected "
         f"PATCH_SIZE={PATCH_SIZE} — the row layout is not step-major"
@@ -76,7 +76,7 @@ def _assert_mask_announced(patches: torch.Tensor) -> torch.Tensor:
         f"the bg_masked bit is per PATCH — all {PATCH_SIZE} columns of feat "
         f"{BG_MASKED_FEAT} must agree"
     )
-    masked = bits[..., 0] > 0.5                                  # (B, T)
+    masked = bits[..., 0] > 0.5
     assert bool(masked[:, -PREDICTION_PATCHES:].all()), (
         f"feat {BG_MASKED_FEAT} leaves a horizon patch unflagged — it would be "
         f"announced as an observed reading"
@@ -101,8 +101,8 @@ def _build_patches_tensor(
     )
     n_ctx = context.shape[0]
 
-    # Flatten (PATCH_SIZE, N_INPUT_FEATURES) -> PATCH_DIM; feature values pass through verbatim.
-    ctx_patches = context.reshape(n_ctx, PATCH_SIZE * N_INPUT_FEATURES)  # (n_ctx, PATCH_DIM)
+    # Context features pass through verbatim, already z-space.
+    ctx_patches = context.reshape(n_ctx, PATCH_SIZE * N_INPUT_FEATURES)
 
     # bg stays 0 (predicted); MASKABLE_FEATS dose slots seed normalize(0), not z=0 (phantom dose).
     pred_features = torch.zeros(PREDICTION_PATCHES, PATCH_SIZE, N_INPUT_FEATURES)
@@ -114,7 +114,7 @@ def _build_patches_tensor(
             pred_features[:, :, feat_idx] = float(zero_raw[feat_idx])
     pred_patches = pred_features.reshape(PREDICTION_PATCHES, PATCH_SIZE * N_INPUT_FEATURES)
 
-    # CHANNEL_TO_FEAT routes ch_idx to its feature slot, same mapping data.py uses.
+    # Same ch_idx -> feat mapping as data.py.
     if overrides:
         for ch_idx, override_vals in overrides.items():
             if ch_idx not in CHANNEL_TO_FEAT:
@@ -126,7 +126,7 @@ def _build_patches_tensor(
                 pred_patches[:, flat_col] = override_vals[:, t]
 
     # ``cat`` allocates, so the writes below never reach back into the caller's context.
-    patches = torch.cat([ctx_patches, pred_patches], dim=0)  # (T, PATCH_DIM)
+    patches = torch.cat([ctx_patches, pred_patches], dim=0)
 
     # The bit spans PATCH_SIZE step-major cols; unwritten, the horizon announces as observed.
     patches[n_ctx:, BG_MASKED_FEAT::N_INPUT_FEATURES] = 1.0
@@ -157,11 +157,11 @@ def _run_forward(
     patches, attn_mask = _build_patches_tensor(
         context, overrides=overrides, normalization_stats=anchor_stats,
     )
-    patches = patches.unsqueeze(0).to(device)    # (1, T, PATCH_DIM)
-    attn_mask = attn_mask.to(device)             # (T, T)
+    patches = patches.unsqueeze(0).to(device)
+    attn_mask = attn_mask.to(device)
 
     # The anchor is the last step of the last context patch, visible by the assert above.
-    anchor_bg = last_bg_mgdl_from_context(context, anchor_stats).to(device).float()  # (1,)
+    anchor_bg = last_bg_mgdl_from_context(context, anchor_stats).to(device).float()
     last_bg = float(anchor_bg.item())
 
     if grad:
@@ -214,14 +214,13 @@ def predict(
                 "stats file)."
             ) from exc
 
-    # overrides announce prediction-zone doses; unset dose slots take normalize(0), never z=0.
     out = _run_forward(
         model, context, anchor_stats, overrides=overrides,
         device=device, return_time=return_time,
     )
 
-    q_tau = out['q_tau']                         # (P, PATCH_SIZE, N_QUANTILES)
-    median = out['median']                       # (P, PATCH_SIZE)
+    q_tau = out['q_tau']
+    median = out['median']
     last_bg = out['last_bg']
     assert q_tau.shape == (PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES), (
         f"q_tau shape {tuple(q_tau.shape)} != "
@@ -239,8 +238,8 @@ def predict(
 
     if normalization_stats is not None:
         # (c)->(b): f_inv is the SOLE risk->mg/dL bridge, clamped to [BG_CLAMP_MIN, BG_CLAMP_MAX].
-        result['median_bg'] = kovatchev_f_inv(median).flatten()   # (P*S,)
-        bands = kovatchev_f_inv(q_tau)                             # (P, S, N_QUANTILES) mg/dL
+        result['median_bg'] = kovatchev_f_inv(median).flatten()
+        bands = kovatchev_f_inv(q_tau)  # mg/dL
         if conformal_delta is not None:
             # Recalibrate band edges (median untouched); delta fit on held-out data, None = raw.
             bands = _apply_conformal(bands, conformal_delta)
@@ -256,11 +255,9 @@ def predict_origin_hour(
     normalization_stats: dict[str, dict[str, float]] | None = None,
     device: torch.device | None = None,
 ) -> tuple[float, float]:
-    """Decode the auxiliary time-of-day probe at the forecast origin.
-    Shares predict's forward chokepoint (_run_forward); row 0 of the per-patch bin logits is
-    the first horizon patch. normalization_stats=None
-    falls back to the on-disk file, raising if absent. Returns (hour, R) in [0,24)x[0,1], or
-    (nan, nan) when TIME_PROBE_ENABLED is False."""
+    """Decode the time-of-day probe at the forecast origin: row 0 of the per-patch bin logits.
+    ``normalization_stats=None`` falls back to the on-disk file, raising if absent. Returns
+    (hour, R) in [0,24)x[0,1], or (nan, nan) when TIME_PROBE_ENABLED is False."""
     if device is None:
         device = next(model.parameters()).device
 
@@ -281,7 +278,7 @@ def predict_origin_hour(
         model, context, anchor_stats, overrides=None,
         device=device, return_time=True,
     )
-    time_pred = out['time_pred']                 # (P, TIME_PROBE_N_BINS) or None
+    time_pred = out['time_pred']
 
     if time_pred is None:  # TIME_PROBE_ENABLED is False ⇒ probe head not built
         return float('nan'), float('nan')
@@ -302,11 +299,8 @@ def predict_what_if(
     return_time: bool = False,
 ) -> dict[str, torch.Tensor]:
     """What-if prediction: announce the dose channels in the prediction zone.
-    overrides must already be NORMALIZED (normalization.normalize), routed to the dose feats via
-    CHANNEL_TO_FEAT; BG is never overrideable. normalization_stats is REQUIRED for the
-    mg/dL last_bg anchor and median_bg/bands. Returns the same as predict, reflecting the
-    conditioned channels."""
-    # predict already routes overrides and owns risk->mg/dL; this is just a conditioned call.
+    ``overrides`` must already be NORMALIZED, routed to the dose feats via CHANNEL_TO_FEAT; BG is
+    never overrideable. ``normalization_stats`` is REQUIRED (mg/dL anchor, median_bg, bands)."""
     return predict(
         model, context,
         patient_seed=patient_seed,
@@ -367,7 +361,7 @@ def predict_rolling(
     roll_inputs: list[dict[str, Any]] = []
 
     for roll_idx in range(n_rolls):
-        # Patch index where this roll's prediction zone starts; hoisted so it isn't duplicated.
+        # Patch index where this roll's prediction zone starts.
         abs_n_ctx = n_ctx_orig + roll_idx * PREDICTION_PATCHES
         # Resolve overrides before the forward; base_mu is a zero placeholder for legacy callbacks.
         overrides_norm: dict[int, np.ndarray] | None = None
@@ -411,11 +405,11 @@ def predict_rolling(
         if roll_return_time:
             time_pred_roll0 = result.get('time_pred')
 
-        q_tau = result['q_tau']            # (PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES) risk
-        pred_bg_roll = result['median_bg'].to(device)  # (PREDICTION_PATCHES * PATCH_SIZE,)
+        q_tau = result['q_tau']  # risk space
+        pred_bg_roll = result['median_bg'].to(device)
 
         # Native per-level terminal spread, risk space, measured pre-carry (else compounds).
-        native_last = q_tau[-1, -1]        # (N_QUANTILES,) native risk quantiles
+        native_last = q_tau[-1, -1]
         native_med = native_last[_MEDIAN_IDX]
         native = torch.cat([
             (native_last[_MEDIAN_IDX + 1:] - native_med).clamp_min(0.0),          # .75/.9/.95
@@ -430,7 +424,7 @@ def predict_rolling(
             dn_off = (m_col - q_tau[..., :_MEDIAN_IDX]).clamp_min(0.0)
             q_tau[..., _MEDIAN_IDX + 1:] = m_col + torch.hypot(carry_spread[:N_SPREADS], up_off)
             q_tau[..., :_MEDIAN_IDX] = m_col - torch.hypot(carry_spread[N_SPREADS:].flip(0), dn_off)
-        bands = kovatchev_f_inv(q_tau)     # (PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES) mg/dL
+        bands = kovatchev_f_inv(q_tau)  # mg/dL
         if conformal_delta is not None:
             # Recalibrate this roll's bands atop the carry widening; None = raw, bit-identical.
             bands = _apply_conformal(bands, conformal_delta)
@@ -442,10 +436,9 @@ def predict_rolling(
         all_bands.append(bands)
         all_pred_bgs.append(pred_bg_roll)
 
-        # Dose feats default to the zero-RAW baseline, not 0.0 — log1p inverts z=0 to a dose.
-
-        # The bit stays 0.0 here; correct, since next roll's builder rewrites it wholesale.
+        # The bit stays 0.0 here; next roll's builder rewrites it wholesale.
         new_ctx_patches = torch.zeros(PREDICTION_PATCHES, PATCH_SIZE, N_INPUT_FEATURES)
+        # Dose feats default to the zero-RAW baseline, not 0.0 — log1p inverts z=0 to a dose.
         for feat_idx, feat_baseline_z in baseline_z.items():
             new_ctx_patches[:, :, feat_idx] = feat_baseline_z
 
@@ -527,7 +520,6 @@ if __name__ == '__main__':
 
     norm_stats = ckpt.get('normalization_stats') or load_normalization_stats()
 
-    # Generate a context window from the simulator.
     from T1DMSIM.simulator import T1DMSimulator
     from data import simulate_discard_warmup
 
@@ -541,16 +533,14 @@ if __name__ == '__main__':
     carb = np.maximum(raw['total_carb'], 0.0).astype(np.float32)
     insulin = np.maximum(raw['total_insulin'], 0.0).astype(np.float32)
 
-    # Stack order: [bg_absolute, carb_intake, insulin_combined].
-
-    # Count is len(CHANNEL_NAMES), not N_INPUT_FEATURES — bg_masked is a bit, appended below.
+    # Stack order [bg_absolute, carb_intake, insulin_combined]; bg_masked is a bit, appended below.
     assert len(CHANNEL_NAMES) == BG_MASKED_FEAT, (
         f"CHANNEL_NAMES has {len(CHANNEL_NAMES)} entries but bg_masked sits at "
         f"feat {BG_MASKED_FEAT}: {list(CHANNEL_NAMES)}"
     )
     raw_features = np.stack(
         [bg_obs, carb, insulin], axis=-1
-    )                                             # (N, len(CHANNEL_NAMES))
+    )
     assert raw_features.shape[-1] == len(CHANNEL_NAMES), (
         f"raw signal stack has {raw_features.shape[-1]} columns but "
         f"CHANNEL_NAMES has {len(CHANNEL_NAMES)}"
@@ -560,13 +550,12 @@ if __name__ == '__main__':
     # bg_masked column starts all-visible; _build_patches_tensor rewrites it per masked set.
     features = np.concatenate(
         [features, np.zeros((len(features), 1), dtype=np.float32)], axis=-1,
-    )                                             # (N, N_INPUT_FEATURES)
+    )
     assert features.shape[-1] == N_INPUT_FEATURES, (
         f"feature stack has {features.shape[-1]} columns but "
         f"N_INPUT_FEATURES={N_INPUT_FEATURES}"
     )
 
-    # Trim to a multiple of PATCH_SIZE so reshape() is clean.
     N = (len(features) // PATCH_SIZE) * PATCH_SIZE
     features = features[:N]
     context_t = torch.from_numpy(features).reshape(-1, PATCH_SIZE, N_INPUT_FEATURES)

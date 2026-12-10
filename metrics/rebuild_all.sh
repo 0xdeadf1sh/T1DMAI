@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # set -e is load-bearing: a failing step would leave the PREVIOUS run's stats.json looking current.
 set -eu
-cd "$(dirname "$0")/.."                       # repo root
+cd "$(dirname "$0")/.."
 # Bare `python` is the distro python with no torch; override with PYTHON=... elsewhere.
 PY="${PYTHON:-$PWD/venv/bin/python}"
 [ -x "$PY" ] || PY=python

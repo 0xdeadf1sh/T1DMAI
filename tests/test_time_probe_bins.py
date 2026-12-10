@@ -1,8 +1,4 @@
-"""The categorical per-patch time-of-day bin probe.
-
-The jump and cross-window tests pick ``n_bins = 12`` with ``advance = 2 h`` so one
-bin is exactly one horizon of advance.
-"""
+"""The categorical per-patch time-of-day bin probe."""
 
 import math
 
@@ -16,7 +12,6 @@ def _onehot_logits(bins: torch.Tensor, n_bins: int, hot: float = 20.0) -> torch.
 
 
 def _forward_inputs(B: int = 2):
-    """``(patches, attn_mask, anchor_bg)``; the probe emits one row per horizon patch."""
     from tests.forward_inputs import right_edge_inputs
 
     return right_edge_inputs(B, all_true_mask=True)
@@ -26,7 +21,7 @@ def test_bin_target_rows_sum_to_one():
     from utils import time_of_day_bin_target
 
     n_bins = 12
-    hours = torch.arange(0.0, 24.0, 0.5)          # (48,)
+    hours = torch.arange(0.0, 24.0, 0.5)
     tgt = time_of_day_bin_target(hours, n_bins, 0.75)
     assert tgt.shape == (hours.numel(), n_bins), f"shape {tuple(tgt.shape)}"
     sums = tgt.sum(dim=-1)
@@ -41,7 +36,7 @@ def test_bin_target_onehot_when_no_smooth():
     n_bins = 12
     centers = time_of_day_bin_centers(n_bins)
     for k in range(n_bins):
-        row = time_of_day_bin_target(centers[k], n_bins, 0.0)      # (n_bins,)
+        row = time_of_day_bin_target(centers[k], n_bins, 0.0)
         assert row.shape == (n_bins,)
         assert float(row.sum()) == pytest.approx(1.0)
         nz = int((row > 0).sum())
@@ -67,8 +62,8 @@ def test_bin_target_peak_at_correct_bin():
 def test_bin_target_circular_wrap():
     from utils import time_of_day_bin_target
 
-    n_bins = 12                                    # 2 h bins
-    row = time_of_day_bin_target(torch.tensor(23.9), n_bins, 0.75)   # (n_bins,)
+    n_bins = 12
+    row = time_of_day_bin_target(torch.tensor(23.9), n_bins, 0.75)
     top2 = set(int(i) for i in torch.topk(row, 2).indices.tolist())
     print(f"\n[DUMP] bin_target | hour=23.9 top-2 bins={sorted(top2)} "
           f"p[0]={float(row[0]):.4f} p[11]={float(row[11]):.4f} p[6]={float(row[6]):.4f}")
@@ -84,7 +79,7 @@ def test_decode_bins_roundtrip_and_confidence():
 
     n_bins = 12
     centers = time_of_day_bin_centers(n_bins)
-    logits = _onehot_logits(torch.arange(n_bins), n_bins)          # (n_bins, n_bins)
+    logits = _onehot_logits(torch.arange(n_bins), n_bins)
     hours, R = time_of_day_decode_bins(logits, n_bins)
     assert hours.shape == (n_bins,) and R.shape == (n_bins,)
     max_err = float(circular_hour_error(hours, centers).max())
@@ -101,7 +96,7 @@ def test_decode_bins_roundtrip_and_confidence():
 
 def _ramp_and_jump(n_bins: int, P: int) -> "tuple[torch.Tensor, torch.Tensor]":
     """``(ramp_logits, jump_logits)``, each ``(B, P, n_bins)``."""
-    base = torch.tensor([0, 4])                                    # (B,)
+    base = torch.tensor([0, 4])
     steps = torch.arange(P)
     ramp_bins = (base[:, None] + steps[None, :]) % n_bins          # +1 bin/patch
     scramble = torch.tensor([0, 5, 2, 9, 3, 11])[:P]
@@ -116,7 +111,7 @@ def test_inter_patch_jump_ramp_vs_jump():
     adv = 24.0 / n_bins
     ramp, jump = _ramp_and_jump(n_bins, P)
 
-    jr = time_inter_patch_jump_hours(ramp, n_bins, adv)            # (B,)
+    jr = time_inter_patch_jump_hours(ramp, n_bins, adv)
     jj = time_inter_patch_jump_hours(jump, n_bins, adv)
     assert jr.shape == (ramp.shape[0],) and jj.shape == (jump.shape[0],)
     print(f"\n[DUMP] jump | ramp mean|dev|={float(jr.mean()):.3e} h  "
@@ -168,8 +163,7 @@ def test_cross_window_jump_hours():
 
 
 def test_model_forward_bin_logits_shape_and_disable(monkeypatch):
-    """Probe presence leaves ``(q_tau, median)`` bit-identical: its init draws under a
-    saved RNG state, so the forecast weights are probe-neutral."""
+    """The probe's init draws under a saved RNG state, so the forecast weights are probe-neutral."""
     import config
     import model as model_mod
     from config import PREDICTION_PATCHES, TIME_PROBE_N_BINS
@@ -205,8 +199,7 @@ def test_model_forward_bin_logits_shape_and_disable(monkeypatch):
 
 
 def test_within_window_penalty_retired():
-    """The cross-window knobs carry the penalty; the within-window witness stays
-    unpenalized."""
+    """The cross-window knobs carry the penalty; the within-window witness stays unpenalized."""
     import config
     import utils
 

@@ -25,7 +25,7 @@ def _apply_checkpoint_dims(ckpt: dict) -> None:
     sd = ckpt.get("model_ema_state_dict") or ckpt["model_state_dict"]
     tc = ckpt.get("training_config", {})
 
-    # An unstamped checkpoint predates the events layout.
+    # An unstamped checkpoint is the curves layout.
     config.set_input_layout(ckpt.get("input_layout", "curves"))
     os.environ[config.INPUT_LAYOUT_ENV] = config.INPUT_LAYOUT
     d_model, patch_dim = sd["patch_embed.weight"].shape
@@ -394,7 +394,6 @@ def main() -> None:
     if args.adam_lr is None:
         args.adam_lr = 3e-4 if ckpt is not None else ADAM_LR
 
-    # Seed before construction so a random init is reproducible.
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
 

@@ -60,8 +60,7 @@ def _devices():
 
 
 def test_grid_inputs_give_the_same_features_on_every_device_and_dtype():
-    """Flat stretches give a response of exactly 0 against a bias of 0: float noise must not
-    decide that comparison."""
+    """Flat stretches respond exactly 0 against a bias of 0; float noise must not decide that."""
     rng = np.random.default_rng(5)
     x = rng.normal(size=(64, 3, 72)) * np.array([1.0, 0.3, 0.2])[:, None]
     x[:, 1:, 10:50] = -0.137  # flat basal, no carbs
@@ -164,7 +163,7 @@ def test_fit_is_per_step_ridge_on_measured_rows(fitted):
 
 
 def test_alpha_is_the_best_grid_point_on_validation(fitted):
-    """The path is fit on windows measured at every step; alpha minimizes validation RMSE."""
+    """The path is fit on windows measured at every step."""
     m, w, val, _ = fitted
     F = m._raw(w, np.arange(len(w)))[:, 1:].numpy()
     y = w.target.astype(np.float64) - w.bg[:, -1:]

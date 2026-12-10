@@ -1,6 +1,4 @@
-"""The risk-space training stack: pinball, soft-DTW/DILATE, Kendall-Gal weighting,
-risk_total_loss, loop plumbing; BG forecast is one quantile head trained by pinball+DILATE+MSE.
-"""
+"""The risk-space training stack: pinball, soft-DTW/DILATE, Kendall-Gal, loop plumbing."""
 
 import math
 
@@ -17,49 +15,40 @@ def _get_stats():
 
 
 def test_pinball_rho_tau_values():
-    """ρ_τ(a,b) = (a-b)·(τ - 1[a<b]), over- and under-prediction, asymmetry tracking τ."""
+    """ρ_τ(a,b) = (a-b)·(τ - 1[a<b])."""
     from risk_loss import pinball_loss
 
     # one patch, one step, one τ level, so the mean IS the per-element ρ
-    a = torch.tensor([[[2.0]]])                  # (B,P,S) target
-    b_over = torch.tensor([[[[3.0]]]])           # (B,P,S,1)
+    a = torch.tensor([[[2.0]]])
+    b_over = torch.tensor([[[[3.0]]]])
     b_under = torch.tensor([[[[1.0]]]])
 
     for tau in (0.1, 0.5, 0.9):
         lo = float(pinball_loss(b_over, a, (tau,)))
-        # a-b = -1, a<b True => ρ = (-1)*(τ-1) = 1-τ
         assert abs(lo - (1.0 - tau)) < 1e-6, f"over-pred ρ wrong at τ={tau}: {lo}"
         hi = float(pinball_loss(b_under, a, (tau,)))
-        # a-b = +1, a<b False => ρ = (1)*(τ-0) = τ
         assert abs(hi - tau) < 1e-6, f"under-pred ρ wrong at τ={tau}: {hi}"
-    # the check loss is non-negative everywhere
     assert float(pinball_loss(b_over, a, (0.5,))) >= 0.0
     print("\n[DUMP] pinball | ρ_τ matches (1-τ) over-pred, τ under-pred ✓")
 
 
 def test_pinball_gradients():
-    """Over-prediction at high τ pulls down, under-prediction at low τ pulls up; the
-    gradient stays inside the check-loss subgradient band [-1, 1]."""
+    """Over-prediction at high τ pulls down; the gradient stays in the subgradient band [-1, 1]."""
     from risk_loss import pinball_loss
 
     a = torch.tensor([[[0.0]]])
-    q = torch.tensor([[[[1.0]]]], requires_grad=True)   # over-prediction
+    q = torch.tensor([[[[1.0]]]], requires_grad=True)
     loss = pinball_loss(q, a, (0.9,))
     loss.backward()
     g = float(q.grad)
     assert math.isfinite(g)
     assert -1.0 - 1e-6 <= g <= 1.0 + 1e-6, f"pinball grad out of subgradient band: {g}"
-    # At tau=0.9: d/dq (a-q)(tau-1) = 1-tau = 0.1 > 0, so positive gradient pushes it DOWN.
     assert g > 0.0, f"over-prediction must have positive grad (push down): {g}"
     print(f"\n[DUMP] pinball grad | over-pred @τ=0.9 grad={g:.3f} (push down) ✓")
 
 
 def test_soft_dtw_grads_and_gamma_sweep():
-    """Differentiable and finite across a gamma sweep, even at the worst-case risk pair
-    f(BG_CLAMP_MIN) vs f(BG_CLAMP_MAX) over a 24-step horizon.
-
-    That pair is derived through the transform, never a numeral, so it follows the clamp.
-    """
+    """Finite and differentiable over a gamma sweep and at the worst-case risk pair."""
     from dilate import SoftDTWBatch, _pairwise_sq_cost
     from config import DILATE_GAMMA
 
@@ -70,7 +59,7 @@ def test_soft_dtw_grads_and_gamma_sweep():
 
     for gamma in (0.1, DILATE_GAMMA, 1.0, 5.0):
         cost = _pairwise_sq_cost(x, y)
-        val = SoftDTWBatch.apply(cost, float(gamma))     # (B,)
+        val = SoftDTWBatch.apply(cost, float(gamma))
         assert val.shape == (B,)
         assert torch.isfinite(val).all(), f"sDTW value non-finite at γ={gamma}"
         g, = torch.autograd.grad(val.sum(), x, retain_graph=False)
@@ -97,8 +86,7 @@ def test_soft_dtw_grads_and_gamma_sweep():
 
 
 def test_dilate_divergence_zero_at_match():
-    """The shape term is the DIVERGENCE ``sDTW(m,y) - ½sDTW(m,m) - ½sDTW(y,y)``, so it
-    and its gradient vanish at m == y; a plain ``sDTW(x,x)`` would not."""
+    """The shape term is the DIVERGENCE ``sDTW(m,y) - ½sDTW(m,m) - ½sDTW(y,y)``, zero at m == y."""
     from dilate import dilate_loss
     from config import DILATE_ALPHA, DILATE_GAMMA
 
@@ -110,15 +98,13 @@ def test_dilate_divergence_zero_at_match():
     loss, shape, tdi = dilate_loss(m, y, alpha=DILATE_ALPHA, gamma=float(DILATE_GAMMA))
     shape_val = float(shape.detach())
     assert abs(shape_val) < 1e-3, f"divergence shape must be ≈0 at m==y, got {shape_val}"
-    # at m == y the TDI aligns on the diagonal, so ~0 off-diagonal mass
     g, = torch.autograd.grad(shape, m, retain_graph=True)
     assert g.abs().max() < 1e-2, f"shape grad must vanish at m==y, got {g.abs().max():.3e}"
     print(f"\n[DUMP] dilate | divergence shape={shape_val:.3e}, grad≈0 at m==y ✓")
 
 
 def test_dilate_flatten_order_sensitive():
-    """A P/S transpose must change the loss, which is what pins the
-    patch-major/step-minor flatten order."""
+    """A P/S transpose must change the loss, which pins the patch-major flatten order."""
     from dilate import dilate_loss
     from risk_loss import _to_patch_major
     from config import DILATE_ALPHA, DILATE_GAMMA
@@ -127,16 +113,13 @@ def test_dilate_flatten_order_sensitive():
     # a time-monotone ramp in risk space, distinct per (p, s)
     base = torch.arange(P * S, dtype=torch.float32).reshape(1, P, S) * 0.1
     target = base.clone()
-    # the forecast is the target shifted one step in TRUE time order
     pred = base.clone()
     pred[:, :, :] = base[:, :, :] + 0.3
 
-    # the correct patch-major flatten is time-monotone
     m_pm = _to_patch_major(pred)
     y_pm = _to_patch_major(target)
     loss_pm, _, _ = dilate_loss(m_pm, y_pm, alpha=DILATE_ALPHA, gamma=float(DILATE_GAMMA))
 
-    # WRONG order: transposing P/S before flattening scrambles the time axis
     m_wrong = pred.transpose(1, 2).reshape(B, P * S)
     y_wrong = target.transpose(1, 2).reshape(B, P * S)
     loss_wrong, _, _ = dilate_loss(m_wrong, y_wrong, alpha=DILATE_ALPHA, gamma=float(DILATE_GAMMA))
@@ -161,11 +144,7 @@ def test_to_patch_major_rejects_transpose():
 
 
 def test_kendall_gal_weighting_combine():
-    """risk_total_loss combines 0.5*exp(-2*sQ)*L_Q + sQ + 0.5*exp(-2*sD)*L_DR + sD, where
-    L_DR = (1-MSE_ALPHA)*L_D + MSE_ALPHA*L_M.
-
-    At KENDALL_LOGVAR_INIT==0 that reduces to 0.5*L_Q + 0.5*L_DR; log_sigma_* echo the params.
-    """
+    """0.5*exp(-2*sQ)*L_Q + sQ + 0.5*exp(-2*sD)*L_DR + sD, L_DR = (1-α)·L_D + α·L_M."""
     from risk_loss import risk_total_loss, KendallGalWeighting
     from config import (PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES, MSE_ALPHA,
                         CURVATURE_LAMBDA)
@@ -182,7 +161,6 @@ def test_kendall_gal_weighting_combine():
     weighting = KendallGalWeighting()  # inits at KENDALL_LOGVAR_INIT == 0.0
     total, comp = risk_total_loss(q_tau, median, true_bg, weighting)
 
-    # at log-σ == 0: 0.5·exp(0)·L_Q + 0 + 0.5·exp(0)·L_DR + 0 == 0.5(L_Q + L_DR)
     slot = (1.0 - MSE_ALPHA) * comp['loss_D'] + MSE_ALPHA * comp['loss_M']
     expected = 0.5 * comp['loss_Q'] + 0.5 * slot + CURVATURE_LAMBDA * comp['loss_C']
     assert torch.allclose(total, expected, rtol=1e-5, atol=1e-6), (
@@ -192,7 +170,6 @@ def test_kendall_gal_weighting_combine():
         "log-σ components must be present under the learned weighting"
     assert abs(float(comp['log_sigma_Q'])) < 1e-6 and abs(float(comp['log_sigma_D'])) < 1e-6
 
-    # Bumping sigma_Q down-weights L_Q (0.5*exp(-2*sigma) shrinks) and adds the +sigma_Q barrier.
     with torch.no_grad():
         weighting.log_sigma_Q.add_(1.0)
     total2, comp2 = risk_total_loss(q_tau, median, true_bg, weighting)
@@ -207,9 +184,7 @@ def test_kendall_gal_weighting_combine():
 
 @pytest.mark.parametrize("alpha", [0.0, 0.5, 1.0])
 def test_mse_alpha_mixes_dilate_and_mse(monkeypatch, alpha):
-    """``MSE_ALPHA`` weights the Kendall-Gal D slot ``(1−α)·L_D + α·L_M``: 0 skips the
-    MSE (``loss_M == 0``), 1 skips the soft-DTW (``loss_D`` and both its parts == 0),
-    and ``loss_M`` is the hand-computed risk-space MSE of the median."""
+    """MSE_ALPHA weights the D slot (1−α)·L_D + α·L_M; loss_M is the median's risk-space MSE."""
     import config
     from risk_loss import risk_total_loss, KendallGalWeighting
     from utils import assemble_quantiles, kovatchev_f_target
@@ -251,10 +226,7 @@ def test_mse_alpha_mixes_dilate_and_mse(monkeypatch, alpha):
 
 @pytest.mark.parametrize("alpha", [0.0, 1.0])
 def test_curvature_lambda_penalises_the_median_second_difference(monkeypatch, alpha):
-    """``CURVATURE_LAMBDA`` adds ``λ·L_C`` OUTSIDE the Kendall fusion, at every ``MSE_ALPHA``.
-
-    ``L_C`` is the median's mean squared second difference per span, patch-major; λ=0 leaves
-    the total bit-identical, and a kinked median scores above a straight one."""
+    """``CURVATURE_LAMBDA`` adds ``λ·L_C`` OUTSIDE the Kendall fusion, at every ``MSE_ALPHA``."""
     import config
     from risk_loss import risk_total_loss, KendallGalWeighting
     from utils import assemble_quantiles
@@ -281,7 +253,6 @@ def test_curvature_lambda_penalises_the_median_second_difference(monkeypatch, al
         f"λ·L_C must ride outside the fusion: {float(total)} != {float(base)} + "
         f"{lam}·{float(comp['loss_C'])}")
 
-    # A sawtooth median is the shape the penalty exists to price out.
     kinked = median.clone()
     kinked[:, -1, ::2] += 0.5
     _, comp_k = risk_total_loss(q_tau, kinked, true_bg, KendallGalWeighting())
@@ -292,8 +263,7 @@ def test_curvature_lambda_penalises_the_median_second_difference(monkeypatch, al
 
 
 def test_risk_total_loss_f_applied_once_and_finite():
-    """The target arrives as mg/dL, NOT f-transformed; ``kovatchev_f_target`` is applied
-    exactly once inside."""
+    """The target is mg/dL, NOT f-transformed; kovatchev_f_target is applied once inside."""
     from risk_loss import risk_total_loss, KendallGalWeighting
     from config import (PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES, QUANTILE_LEVELS)
     from utils import assemble_quantiles
@@ -301,12 +271,10 @@ def test_risk_total_loss_f_applied_once_and_finite():
 
     B, P, S = 2, PREDICTION_PATCHES, PATCH_SIZE
     torch.manual_seed(0)
-    # Genuine ascending quantiles off a head_raw + anchor, so q_tau/median are self-consistent.
     head_raw = torch.randn(B, P, S, 1 + 2 * ((N_QUANTILES - 1) // 2), requires_grad=True)
     last_bg = torch.full((B,), 120.0)
     q_tau, median = assemble_quantiles(head_raw, last_bg, tie_beta=1.0)
 
-    # mg/dL target inside the physical band, not f'd
     true_bg = torch.full((B, P, S), 130.0)
     true_bg[:, : P // 2] = 70.0
     assert (true_bg >= sim.BG_CLAMP_MIN).all(), "target must be mg/dL"
@@ -342,11 +310,10 @@ def test_risk_total_loss_lower_when_matched():
             true_bg[:, p, s] = 120.0 + 1.0 * (p * S + s)
 
     n_spread = (N_QUANTILES - 1) // 2
-    anchor = kovatchev_f(last_bg)  # (B,)
+    anchor = kovatchev_f(last_bg)
 
     def _loss_for(delta_sign: float) -> float:
         head = torch.zeros(B, P, S, 1 + 2 * n_spread)
-        # Per-step median delta = sign * (f(true_step) - f(last)): +1 tracks truth, -1 anti-tracks.
         for p in range(P):
             for s in range(S):
                 tgt_risk = kovatchev_f(true_bg[:, p, s])
@@ -362,13 +329,12 @@ def test_risk_total_loss_lower_when_matched():
 
 
 def test_excursion_target_declines_with_horizon():
-    """``max(floor, base - slope*(h/30-1))``, the display-only colouring rule for the
-    Excursions-by-Horizon rows."""
+    """max(floor, base - slope*(h/30-1)), the display-only colouring rule for excursion rows."""
     from train import _excursion_target, _excursion_bucket_horizons, PREDICTION_PATCHES
 
-    assert _excursion_target((90.0, 13.0, 50.0), 30) == 90.0    # base @30
-    assert _excursion_target((90.0, 13.0, 50.0), 60) == 77.0    # one 30-min step
-    assert _excursion_target((90.0, 13.0, 50.0), 120) == 51.0   # three steps
+    assert _excursion_target((90.0, 13.0, 50.0), 30) == 90.0
+    assert _excursion_target((90.0, 13.0, 50.0), 60) == 77.0
+    assert _excursion_target((90.0, 13.0, 50.0), 120) == 51.0
     assert _excursion_target((90.0, 13.0, 50.0), 1800) == 50.0  # floor clamps far horizon
 
     hs = _excursion_bucket_horizons(PREDICTION_PATCHES)
@@ -559,9 +525,7 @@ def test_training_100_steps_loss_trend():
 
 
 def test_weight_decay_schedule_correction():
-    """AdamC (arXiv 2506.02285): the normalized Muon matrices have their weight decay
-    rescaled by gamma_t/gamma_max each step, so the effective decay is
-    gamma_t^2/gamma_max * lambda. The output-head, AdamW and Kendall groups are untouched."""
+    """AdamC (arXiv 2506.02285): normalized Muon weight decay is scaled by gamma_t/gamma_max."""
     from model import T1DMAI
     from risk_loss import KendallGalWeighting
     from train import _build_optimizers, _update_lr
@@ -572,7 +536,6 @@ def test_weight_decay_schedule_correction():
     muon_opt, adam_opt = _build_optimizers(
         model, weighting, muon_lr=0.02, adam_lr=0.003, muon_momentum=0.95)
 
-    # locate the corrected (normalized) and output Muon groups by their flag
     corrected_group = next(g for g in muon_opt.param_groups if g.get('wd_corrected', False))
     output_group = next(g for g in muon_opt.param_groups if not g.get('wd_corrected', False))
 
@@ -588,7 +551,6 @@ def test_weight_decay_schedule_correction():
     assert _in(corrected_group, model.patch_embed.weight)
     assert not _in(output_group, model.patch_embed.weight)
 
-    # the AdamW groups: the decayed embedding/1D one and the wd=0 Kendall one
     adam_decayed = next(g for g in adam_opt.param_groups if g['weight_decay'] != 0.0)
     kendall_group = next(g for g in adam_opt.param_groups if g['weight_decay'] == 0.0)
 
@@ -609,11 +571,9 @@ def test_weight_decay_schedule_correction():
         eff = corrected_group['lr'] * corrected_group['weight_decay']
         print(f"[DUMP] wd_correction | step={step:6d} ratio={r:.6f} "
               f"corrected_wd={wd:.6e} eff_decay={eff:.6e}")
-        # weight_decay scaled to base*ratio.
         assert math.isclose(wd, MUON_WEIGHT_DECAY * r, rel_tol=1e-9, abs_tol=1e-12)
         # Effective decay lr*wd = peak*lambda*ratio^2 = gamma_t^2/gamma_max*lambda (Alg 1 line 12).
         assert eff == pytest.approx(0.02 * MUON_WEIGHT_DECAY * r * r, rel=1e-9, abs=1e-15)
-        # Excluded groups keep their constant decay.
         assert output_group['weight_decay'] == MUON_WEIGHT_DECAY
         assert adam_decayed['weight_decay'] == ADAM_WEIGHT_DECAY
         assert kendall_group['weight_decay'] == 0.0
@@ -627,7 +587,7 @@ def test_weight_decay_schedule_correction():
     # Drive the group to a drifted tail value with no intervening ratio==1 reset first.
     _update_lr(muon_opt, adam_opt, 99000, 0.02, 0.003, warmup_steps, total_steps,
                lr_min_ratio, wd_correction=True)
-    assert corrected_group['weight_decay'] < MUON_WEIGHT_DECAY   # drifted below base
+    assert corrected_group['weight_decay'] < MUON_WEIGHT_DECAY
     _update_lr(muon_opt, adam_opt, 99000, 0.02, 0.003, warmup_steps, total_steps,
                lr_min_ratio, wd_correction=False)
     assert corrected_group['weight_decay'] == MUON_WEIGHT_DECAY
@@ -636,11 +596,7 @@ def test_weight_decay_schedule_correction():
 
 
 def test_csv_header_and_row_same_length():
-    """Header and row writer stay element-for-element aligned.
-
-    Both come from one (name, decimals) spec. The checkpoint's val_record is a THIRD
-    surface, deliberately not compared: it carries keys no CSV column has and misses others.
-    """
+    """Header and row share one spec; the checkpoint's val_record (other keys) is not compared."""
     import csv
     import io
 
@@ -683,11 +639,7 @@ def test_val_log_has_no_dead_alias():
 
 
 def test_val_log_bins_the_fan_scores_on_d():
-    """Every fan-score family is reported per ``d``, and none is pooled over the horizon.
-
-    Axes come from metrics.protocols; the forecast is the only protocol and no infill
-    column survives.
-    """
+    """Every fan-score family is reported per ``d``, and none is pooled over the horizon."""
     from config import PREDICTION_PATCHES
     from metrics.protocols import FORECAST, PROTOCOLS, column, reachable_d
     from train import _val_log_columns, _excursion_bucket_horizons
@@ -697,7 +649,6 @@ def test_val_log_bins_the_fan_scores_on_d():
     fc_d = reachable_d(FORECAST)
     assert PROTOCOLS == (FORECAST,)
 
-    # the forecast horizons and its d bins are one axis, one for one
     assert len(eh) == len(fc_d) == PREDICTION_PATCHES
 
     for h in eh:
@@ -706,7 +657,6 @@ def test_val_log_bins_the_fan_scores_on_d():
     with pytest.raises(ValueError):
         column(FORECAST, 'crps', 1)
 
-    # sharpness sits beside coverage everywhere coverage is reported
     for col in [c for c in names if c.startswith('coverage90@')]:
         assert col.replace('coverage90@', 'sharp90@') in names, (
             f"{col} has no sharpness companion")

@@ -1,8 +1,7 @@
 """Shared figure chrome for the top-level ``metrics/`` probes: one palette, one look.
 COHORT = identity, never reassigned; DOSE_CARB/DOSE_INS = ordinal, light→dark; PAIR =
 before→after, one hue two shades. Palette passes the dataviz validator's CVD/contrast
-gates (trio worst CVD ΔE 9.2; Aqua 2.74:1 needs direct value labels). Thresholds are
-dashed muted rules, not status red — a clinical boundary, not series state."""
+gates (trio worst CVD ΔE 9.2; Aqua 2.74:1 needs direct value labels)."""
 from __future__ import annotations
 
 import os
@@ -30,7 +29,7 @@ DOSE_CARB = ('#86b6ef', '#5598e7', '#2a78d6', '#1c5cab', '#104281')
 DOSE_INS = ('#f2905f', '#eb6834', '#cc5321', '#a03f18', '#752d11')
 # Density may recede into the surface at its light end, unlike an ordinal ladder — extra pale step.
 SEQ = ('#cde2fb', '#9ec5f4', '#6da7ec', '#3987e5', '#256abf', '#104281')
-PAIR = ('#5598e7', '#104281')                  # before → after, one hue two shades
+PAIR = ('#5598e7', '#104281')
 REFERENCE = MUTED                              # the simulator, drawn as a reference rule
 
 
@@ -74,7 +73,6 @@ def style() -> None:
 
 
 def cohort_color(ds: str) -> str:
-    """The hue that identifies ``ds`` everywhere in this directory."""
     return COHORT.get(ds, MUTED)
 
 
@@ -93,15 +91,13 @@ def threshold(ax, y: float, text: str, side: str = 'right') -> None:
 
 
 def zeroline(ax) -> None:
-    """The baseline a signed response is read against."""
     ax.axhline(0.0, color=AXIS, lw=1.0, zorder=1)
 
 
 def bar_labels(ax, bars, fmt: str = '{:.2f}', dy: float = 2.0, tops=None) -> None:
-    """Value at the cap of every column — the relief the aqua contrast warning needs.
+    """Value at the cap of every column.
 
-    ``tops`` overrides where the label anchors, so a column carrying an error bar
-    labels above the whisker rather than under it.
+    ``tops`` overrides the label anchor, so a column with an error bar labels above the whisker.
     """
     for k, b in enumerate(bars):
         h = b.get_height()
@@ -114,18 +110,16 @@ def bar_labels(ax, bars, fmt: str = '{:.2f}', dy: float = 2.0, tops=None) -> Non
 
 
 def ygrid(ax) -> None:
-    """Horizontal rules only — a vertical grid through categorical bars is noise."""
     ax.grid(axis='y'); ax.grid(axis='x', visible=False)
 
 
 def legend(ax, **kw):
-    """``ax.legend`` with the text held in ink, never in the series colour."""
     kw.setdefault('labelcolor', INK2)
     return ax.legend(**kw)
 
 
 def pair_legend(host, before: str, after: str, **kw):
-    """Key for a before→after panel: the two shades, named. Host is an Axes or a Figure."""
+    """Key for a before→after panel. Host is an Axes or a Figure."""
     from matplotlib.lines import Line2D
     handles = [Line2D([], [], marker='o', linestyle='none', markersize=7, markerfacecolor=c,
                       markeredgecolor=SURFACE, markeredgewidth=2, label=t)
@@ -147,13 +141,11 @@ def rows(ax, labels: list[str]) -> None:
 
 
 def density_cmap():
-    """One-hue light→dark ramp for a count density (hexbin). Never a rainbow."""
     from matplotlib.colors import LinearSegmentedColormap
     return LinearSegmentedColormap.from_list('t1dm_seq', SEQ)
 
 
 def cohort_legend(fig, dss, y: float = 0.975):
-    """One figure-level cohort key, so no panel has to give up space to a legend box."""
     from matplotlib.patches import Patch
     handles = [Patch(facecolor=cohort_color(d), edgecolor=SURFACE, label=label(d)) for d in dss]
     return fig.legend(handles=handles, loc='upper right', bbox_to_anchor=(0.995, y),
@@ -164,9 +156,7 @@ def dumbbell_rows(ax, labels: list[str], before: list[float], after: list[float]
                   fmt: str = '{:.2f}') -> None:
     """Before→after rows: one hue in two shades, joined, values direct-labelled.
 
-    A row whose two ends nearly coincide gets ONE combined ``a → b`` label past the
-    outer end instead of two overprinting labels — decided once, on the panel's span,
-    not guessed per row."""
+    A row whose two ends nearly coincide gets ONE combined ``a → b`` label past the outer end."""
     vals = [v for v in list(before) + list(after) if v is not None]
     span = (max(vals) - min(vals)) or 1.0
     for y, (a, b) in enumerate(zip(before, after)):

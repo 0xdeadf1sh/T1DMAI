@@ -1,8 +1,5 @@
 """What-if effectiveness: does an announced dose move the forecast the way physiology requires?
-
-Every number is a response against the model's own baseline, not a ground truth -- a
-physiologic characterization. Four blocks: carb and insulin ladders, empty_future, null_rail.
-"""
+Every number is a response against the model's own baseline, not a ground truth."""
 from __future__ import annotations
 import argparse, os, sys, json
 from datetime import datetime
@@ -13,7 +10,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 sys.path.insert(0, HERE)                              # day_curves (load_model)
-sys.path.insert(0, os.path.join(HERE, 'sim'))         # sim_data (Segment-shaped simulator source)
+sys.path.insert(0, os.path.join(HERE, 'sim'))         # sim_data
 torch.set_num_threads(8)
 
 from config import (PATCH_SIZE, PREDICTION_PATCHES, MAX_CONTEXT_PATCHES,
@@ -28,18 +25,15 @@ from metrics.core import run_eval
 from data import require_curves_layout
 from day_curves import load_model
 from inference import predict
-import sim_data                                       # metrics/sim, the sim source
+import sim_data
 import figstyle as F
 from figstyle import plt
 
 F.style()
 
-# FORECAST protocol: one masked span at the last patch; slot j sits at d=j+1, one-sided.
-
-# 30/60/120 min rows ARE d=1/2/4; arms compared at equal d, never pooled across it.
 PRED = PREDICTION_PATCHES * PATCH_SIZE
 CTX = MAX_CONTEXT_PATCHES * PATCH_SIZE
-SIM_DATASET = 'sim'                        # fresh T1DMSIM patients: the source
+SIM_DATASET = 'sim'
 DATASETS = (SIM_DATASET,)
 STRIDE = 8 * PATCH_SIZE
 CAP = 40                                   # windows/segment
@@ -55,16 +49,16 @@ INSULIN_DOSES = tuple(f * CF_INSULIN_BOLUS_U for f in LADDER)
 REF_IDX = LADDER.index(1.0)
 QUIET_CTX_MIN = 180                        # trailing context with no events, for a 'quiet' window
 QUIET_STEPS = QUIET_CTX_MIN // GRID_MIN
-TURN_MIN_MGDL = 2.0                        # retracement a reversal must exceed to count as a turn
+TURN_MIN_MGDL = 2.0
 TURN_HIST_MAX = 4                          # turning-point histogram bins 0..MAX-1, then MAX+
 ONSET_EPS = 5.0                            # mg/dL a response must reach to count as begun
 RESCUE_LAG_MIN = 30                        # a dose cannot act before this; rescue scored after it
 RESCUE_LAG = RESCUE_LAG_MIN // GRID_MIN
-TERM = HORIZON_IDX[HORIZONS[-1]]           # terminal forecast step (120 min at default geometry)
+TERM = HORIZON_IDX[HORIZONS[-1]]           # terminal forecast step
 KERNEL_MASS = {'carb': float(CARB_KERNEL[:PRED].sum()),
                'insulin': float(BOLUS_KERNEL[:PRED].sum())}
 
-# Why an arm didn't run, carried in JSON so a zero never reads as a measurement; from segments.
+# Why an arm didn't run, carried in JSON so a zero never reads as a measurement.
 NO_EVENTS_TO_STRIP = (
     "no segment carries raw carb/bolus events — this source supplies pre-resolved "
     "channels only, so an emptied future would be the null arm relabelled"
@@ -82,17 +76,14 @@ def _renorm(raw: np.ndarray, stats: dict, name: str) -> torch.Tensor:
     """Raw per-step ``(PRED,)`` sparse channel -> normalized ``(P, S)`` override tensor.
 
     Mirrors ``build_feature_stack``'s log1p+z branch, so the zero-dose arm reproduces the override
-    sliced from the feature stack.
-    """
+    sliced from the feature stack."""
     z = (np.log1p(np.maximum(raw, 0.0)) - stats[name]['mean']) / (stats[name]['std'] + 1e-8)
     return torch.from_numpy(z.reshape(PREDICTION_PATCHES, PATCH_SIZE).astype(np.float32))
 
 
 def _turning_points(y: np.ndarray) -> int:
     """Direction reversals retracing more than ``TURN_MIN_MGDL`` from the running extreme.
-
-    A per-step sign flip would count wiggle far below CGM noise as a turn.
-    """
+    A per-step sign flip would count wiggle far below CGM noise as a turn."""
     turns, direction = 0, 0
     hi = lo = float(y[0])
     for v in y[1:]:
@@ -114,10 +105,7 @@ def _reversal(y: np.ndarray) -> float:
 
 def _latency(delta: np.ndarray, sign: int) -> tuple[float | None, float]:
     """``(onset, peak)`` minutes of the INTENDED-direction response.
-
-    Both read ``sign * delta``, not ``|delta|``: a wrong-way push must not count as onset.
-    ``onset`` is None where the response never reaches ``ONSET_EPS``.
-    """
+    Both read ``sign * delta``, not ``|delta|``: a wrong-way push must not count as onset."""
     signed = sign * delta
     hit = np.nonzero(signed >= ONSET_EPS)[0]
     onset = float((hit[0] + 1) * GRID_MIN) if hit.size else None
@@ -134,7 +122,6 @@ def _frac(hits: int, n: int) -> float | None:
 
 def events_are_recorded(segs: list) -> bool:
     """True if any segment carries raw carb/bolus events — the empty-future arm's admission test.
-
     A source of pre-resolved channels only leaves these at zero, indistinguishable from "nothing".
     """
     return any(bool(np.any(s.carb_grams > 0.0) or np.any(s.bolus_units > 0.0))
@@ -145,11 +132,7 @@ def run(model, stats: dict, device, segs: list,
         stride: int = STRIDE, cap: int = CAP,
         carb_kernel: np.ndarray | None = None,
         bolus_kernel: np.ndarray | None = None) -> dict:
-    """Probe every strided window of segs -> the source's summary dict.
-
-    Every figure is a FRACTION over windows -- a sign rate off nine windows moves in steps of
-    0.11. The empty-future arm is admitted or refused from the segments themselves.
-    """
+    """Probe every strided window of segs -> the source's summary dict."""
     # Supplied kernel replaces the default for DOSE arms; empty-future deconvolves with it too.
     ck = CARB_KERNEL if carb_kernel is None else carb_kernel
     bk = BOLUS_KERNEL if bolus_kernel is None else bolus_kernel
@@ -182,9 +165,8 @@ def run(model, stats: dict, device, segs: list,
             def _fc(carb_t: torch.Tensor, ins_t: torch.Tensor, ov=ov) -> np.ndarray:
                 """Forecast with both dosed channels replaced.
 
-                Dict passed whole, then overwritten key by key: only writing perturbed channels
-                would SILENTLY drop other announcements (unannounced slots take normalize(0)).
-                """
+                Dict passed whole: only writing perturbed channels would SILENTLY drop other
+                announcements (unannounced slots take normalize(0))."""
                 out = predict(model, ctx, normalization_stats=stats, device=device,
                               overrides={**ov, 0: carb_t, 1: ins_t})
                 return out['median_bg'].detach().cpu().numpy().astype(np.float64)
@@ -228,19 +210,16 @@ def run(model, stats: dict, device, segs: list,
 def _side(deltas: list[np.ndarray], doses: tuple[float, ...], nulls: list[np.ndarray],
           sign: int, thr: float, unit: str, rule: str) -> dict:
     """Summarize one dose ladder.
-
-    ``sign`` is the direction the announcement must move the forecast: +1 carb, -1 insulin.
-    It is the whole of the sign gate; ``sign_gate`` records the rule beside the numbers.
-    """
+    ``sign`` is the direction the announcement must move the forecast: +1 carb, -1 insulin."""
     n = len(deltas)
     if n == 0:
         return {'n': 0}
     D = np.stack(deltas)                                     # (N, L, PRED)
     dose_arr = np.asarray(doses[1:])
-    resp = D[:, 1:, TERM]                                    # (N, L-1) terminal response
+    resp = D[:, 1:, TERM]
     slopes = (resp @ dose_arr) / float(dose_arr @ dose_arr)
 
-    mono_step = np.diff(D, axis=1) * sign                    # (N, L-1, PRED)
+    mono_step = np.diff(D, axis=1) * sign
     term_ok = np.all(mono_step[:, :, TERM] >= -1e-6, axis=1)
     point_ok = np.all(mono_step >= -1e-6, axis=(1, 2))
     inversions = np.count_nonzero(mono_step[:, :, TERM] < -1e-6, axis=1)
@@ -253,7 +232,6 @@ def _side(deltas: list[np.ndarray], doses: tuple[float, ...], nulls: list[np.nda
             onsets.append(o); peaks.append(p)
     adverse = np.maximum(-sign * D[:, REF_IDX, :], 0.0).max(axis=1)
 
-    # A dose can't act instantly; scoring the whole horizon fails windows whose nadir precedes it.
     N = np.stack(nulls)[:, RESCUE_LAG:]
     Dr = D[:, :, RESCUE_LAG:]
     exc = (N.min(axis=1) < thr) if sign > 0 else (N.max(axis=1) > thr)
@@ -262,7 +240,7 @@ def _side(deltas: list[np.ndarray], doses: tuple[float, ...], nulls: list[np.nda
         arms = N[exc][:, None, :] + Dr[exc]                  # (M, L, PRED') absolute forecasts
         beyond = (arms < thr) if sign > 0 else (arms > thr)
         cleared = ~beyond.any(axis=2)
-        minutes = beyond.sum(axis=2) * GRID_MIN              # (M, L) time beyond the threshold
+        minutes = beyond.sum(axis=2) * GRID_MIN
         rescue = {'frac_by_dose': [round(float(c), 3) for c in cleared.mean(axis=0)],
                   'minutes_beyond_by_dose': [round(float(m), 1) for m in minutes.mean(axis=0)]}
     else:
@@ -351,7 +329,6 @@ def _report(ds: str, r: dict) -> None:
     for side in ('carb', 'insulin'):
         b = r[side]
         if not b['n']:
-            # a refused arm says so, here as in the JSON
             if 'not_probed' in b:
                 print(f"  {side:7} NOT PROBED — {b['not_probed']}")
             continue
@@ -394,7 +371,7 @@ def _panel_curves(ax, block: dict, ramp: tuple[str, ...], unit: str, title: str,
     for j in range(1, len(block['doses'])):
         y = np.asarray(block['mean_dbg_curve'][j])
         ax.plot(t, y, color=ramp[j], label=f"{block['doses'][j]:g} {unit}")
-        if j == len(block['doses']) - 1:       # direct-label the top rung only
+        if j == len(block['doses']) - 1:
             ax.annotate(f"{block['doses'][j]:g} {unit}", xy=(t[-1], y[-1]), xytext=(4, 0),
                         textcoords='offset points', va='center', fontsize=8, color=F.INK2)
     ax.set_title(title)
@@ -403,7 +380,7 @@ def _panel_curves(ax, block: dict, ramp: tuple[str, ...], unit: str, title: str,
     F.legend(ax, loc=loc, ncol=2)
 
 
-# One identity per arm across panels, fixed slots; ARM_RESCUE: carb clears hypo, others hyper.
+# One identity per arm across panels, fixed slots.
 ARMS = (('carb', F.SERIES[0], 'carbohydrate'),
         ('insulin', F.SERIES[1], 'insulin'))
 ARM_RESCUE = {'carb': 'hypo', 'insulin': 'hyper'}
@@ -429,10 +406,7 @@ def _panel_ladder(ax, r: dict) -> None:
 
 
 def _panel_sign(ax, r: dict) -> None:
-    """Fraction of windows moving the clinically correct way, by horizon — the sign gate, drawn.
-
-    The legend states each arm's own ``sign_gate.rule``, so the panel never restates a direction.
-    """
+    """Fraction of windows moving the clinically correct way, by horizon — the sign gate, drawn."""
     for _k, block, color, _name in _drawable(r):
         y = [block['correct_sign_frac'][str(h)][REF_IDX] for h in HORIZONS]
         ax.plot(HORIZONS, y, color=color, marker='o', markersize=6,
@@ -495,7 +469,6 @@ def _panel_empty(ax, r: dict) -> None:
 
 
 def _wrap(text: str, width: int) -> list[str]:
-    """Greedy word wrap; figure annotations only."""
     lines, cur = [], ''
     for w in text.split():
         if cur and len(cur) + 1 + len(w) > width:
@@ -527,11 +500,7 @@ def _fig_cohort(ds: str, r: dict, step) -> str:
 
 
 def _parse_args() -> "argparse.Namespace":
-    """CLI; every default reproduces the no-argument behaviour exactly.
-
-    The flags point the probe at a checkpoint other than the live best, so two runs can be compared
-    on the same windows. Nothing about the probe changes.
-    """
+    """CLI; every default reproduces the no-argument behaviour exactly."""
     p = argparse.ArgumentParser(description="What-if dose-response probe.")
     p.add_argument('--checkpoint', default=None,
                    help="checkpoint to probe (default: the live checkpoints/t1dmai_best.pt)")

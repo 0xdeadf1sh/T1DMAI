@@ -1,7 +1,6 @@
 """Read-only attribution for one forecast: attention rollout, and per-channel grad ⊙ input.
-
-The bg_masked feat has no channel column. rollout is a heuristic (Abnar & Zuidema 2020), not
-causal. model.forward detaches the anchor, so a bare backward gets the BG row's sign wrong.
+rollout is a heuristic, not causal. model.forward detaches the anchor, so a bare backward gets
+the BG row's sign wrong.
 """
 
 from __future__ import annotations
@@ -26,7 +25,6 @@ from inference import _run_forward
 @dataclass
 class Attribution:
     """What the forecast read, over the ``T`` patches of its own window.
-
     ``channels`` is signed: positive raises the span's median risk, negative lowers it. It is 0
     on ``masked_patches`` because feat 0 is a literal 0.0 there, whatever the gradient.
     """
@@ -47,7 +45,6 @@ class Attribution:
 @contextmanager
 def capture_attention(model: T1DMAI) -> Generator[list[list[torch.Tensor]], None, None]:
     """Arm every block's attention tap; disarmed on the way out, exception or not.
-
     Yields one list per layer, layer order, each holding the ``(B, H, T, T)`` weights of
     every forward run inside the block.
     """
@@ -64,7 +61,6 @@ def capture_attention(model: T1DMAI) -> Generator[list[list[torch.Tensor]], None
 
 def rollout(head_mean: Sequence[torch.Tensor]) -> torch.Tensor:
     """Compose per-layer attention into one patch→patch flow map (Abnar & Zuidema 2020).
-
     ``head_mean``: ``L`` × ``(T, T)``, layer order, head-averaged, row-stochastic. Multiplied in
     layer order so the last layer alone never gets sole credit. Returns ``(T, T)`` row-stochastic.
     """
@@ -87,7 +83,6 @@ def channel_saliency(
     grad: torch.Tensor, patches: torch.Tensor,
 ) -> torch.Tensor:
     """Fold a ``(T, PATCH_DIM)`` gradient back onto the channel axis, sign intact.
-
     ``grad`` is ∂target/∂patches at ``patches``, step-major so feat ``f`` owns stride
     ``[:, f::N_INPUT_FEATURES]``. Returns ``(T, len(CHANNEL_NAMES))`` signed; the bit has no column.
     """
@@ -113,7 +108,6 @@ def _anchor_term(
     patches: torch.Tensor, n_ctx: int, last_bg: float, normalization_stats: dict,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """The anchor as a live function of the ``(1, T, PATCH_DIM)`` ``patches`` leaf.
-
     Returns ``(live, const)`` — the 0-d anchor rebuilt from the leaf and the 0-d risk-space
     anchor the forward actually used.
     """
@@ -135,7 +129,6 @@ def explain(
     window_offset: int = 0,
 ) -> Attribution:
     """Explain the forecast of one forward: where it read, and from which channels.
-
     ``span=None`` is the whole horizon ``(n_ctx, PREDICTION_PATCHES)``; a ``span`` narrows it,
     in window coords, and raises ``ValueError`` if it leaves the horizon.
     """
@@ -169,7 +162,6 @@ def explain(
     where = rollout(head_mean)[rows].mean(dim=0)
     per_layer = torch.stack([layer[rows].mean(dim=0) for layer in head_mean])
 
-    # One scalar to differentiate: the median risk pooled over the span's own patches.
     patches = out['patches']
     target = out['median'][start - n_ctx:start - n_ctx + length].mean()
     anchor_live, anchor_const = _anchor_term(
@@ -210,7 +202,6 @@ _SHARE_RAMP_FLOOR = 0.001
 
 def share_ramp(mass: np.ndarray, lo: int, hi: int) -> np.ndarray:
     """Map an attention row onto [0, 1] by its multiple of an even share, logarithmically.
-
     ``mass`` ``(T,)`` sums to 1; ``[lo, hi)`` are the visible patches, setting the scale's top —
     never below an even share. Reference is ``1/T``, not zero; a linear ramp reads as black.
     """
@@ -230,7 +221,6 @@ def share_ramp(mass: np.ndarray, lo: int, hi: int) -> np.ndarray:
 
 def signed_ramp(values: np.ndarray, scale: float) -> np.ndarray:
     """Map signed saliency onto [-1, 1]; ``scale`` is the magnitude mapping to ±1, beyond it clips.
-
     Channels share one scale so "which channel" stays comparable; BG outweighs the sparse dose
     rows enough that a linear ramp goes blank, so the square root keeps sign while lifting them.
     """

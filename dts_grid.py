@@ -7,7 +7,6 @@ from __future__ import annotations
 import numpy as np
 
 import config  # noqa: F401  puts T1DMSIM on sys.path, which its padova import needs
-# the suite's physical BG floor, imported rather than restated; feeds the units tripwire below
 from T1DMSIM.simulator import BG_CLAMP_MIN
 
 __all__ = [
@@ -26,11 +25,10 @@ __all__ = [
 # below this the panel treated every glucose as one value; a RECONSTRUCTION, see module docstring
 DTS_LOW_CLAMP_MGDL: float = 50.0
 
-# The two limbs of the risk function. Overestimates are penalised harder.
 DTS_OVERESTIMATE_COEFF: float = 2.75
 DTS_UNDERESTIMATE_COEFF: float = 2.25
 
-# |Risk| upper edges of zones A-D, ascending; above the last is E; each edge is CLOSED (lower zone)
+# |Risk| upper edges of zones A-D, ascending; above the last is E
 DTS_ZONE_EDGES: tuple[float, ...] = (0.5, 1.5, 2.5, 3.5)
 
 ZONE_NAMES: tuple[str, ...] = ("a", "b", "c", "d", "e")
@@ -66,11 +64,7 @@ def _as_mgdl(x: np.ndarray, name: str) -> np.ndarray:
 
 
 def dts_risk(y_true: np.ndarray, y_pred: np.ndarray) -> np.ndarray:
-    """SIGNED DTS risk of each (reference, monitor) pair — float64, input shape.
-
-    y_true is the reference (true BG here), y_pred the monitor (the prediction), mg/dL, same
-    shape. Positive where prediction overestimates; zones take |value|, sign kept for direction.
-    """
+    """SIGNED DTS risk, positive where y_pred overestimates y_true; both mg/dL, same shape."""
     ref = _as_mgdl(y_true, "y_true")
     mon = _as_mgdl(y_pred, "y_pred")
     assert ref.shape == mon.shape, (
@@ -82,21 +76,15 @@ def dts_risk(y_true: np.ndarray, y_pred: np.ndarray) -> np.ndarray:
 
 
 def dts_zones(y_true: np.ndarray, y_pred: np.ndarray) -> np.ndarray:
-    """Zone INDEX of each pair: 0 = A .. 4 = E — the risk ordering, indexing ``ZONE_NAMES``.
-
-    ``y_true`` reference mg/dL, ``y_pred`` monitor mg/dL; int8, input shape.
-    """
+    """Zone INDEX of each pair: 0 = A .. 4 = E — the risk ordering, indexing ``ZONE_NAMES``."""
     risk = np.abs(dts_risk(y_true, y_pred))
     # side='left' makes each edge CLOSED: |Risk| of exactly 0.5 stays in A, not bumped up a zone
     return np.searchsorted(np.asarray(DTS_ZONE_EDGES), risk, side="left").astype(np.int8)
 
 
 def dts_zone_counts(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, float]:
-    """``{'a'..'e': count, 'total': count}`` as floats, both arguments mg/dL.
-
-    Counts rather than shares: a validation pass sums these over batches of
-    unequal size and divides once at the end.
-    """
+    """``{'a'..'e': count, 'total': count}`` as floats. Counts rather than shares: a validation pass
+    sums these over batches of unequal size and divides once at the end."""
     zones = dts_zones(y_true, y_pred)
     out = {name: float((zones == i).sum()) for i, name in enumerate(ZONE_NAMES)}
     out["total"] = float(zones.size)
@@ -105,10 +93,7 @@ def dts_zone_counts(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, float]:
 
 def dts_zone_fractions(counts: dict[str, float]) -> dict[str, float | None]:
     """``{'a'..'e': fraction}`` in [0, 1] from :func:`dts_zone_counts`, summed or not.
-
-    Every value is None at zero total — a zone share over no points is unmeasured,
-    not 0%.
-    """
+    Every value is None at zero total — a zone share over no points is unmeasured, not 0%."""
     total = float(counts.get("total", 0.0))
     if total <= 0.0:
         return {name: None for name in ZONE_NAMES}

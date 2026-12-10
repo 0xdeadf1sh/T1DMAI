@@ -1,7 +1,6 @@
-"""T1DMAI — encoder-only transformer for risk-space BG forecasting.
+"""T1DMAI — encoder-only transformer for risk-space BG forecasting, fp32-native.
 
-A masked patch withholds feat 0 (CGM in Kovatchev RISK space); the trailing bg_masked feat
-announces it. forward returns (q_tau, median) risk space; fp32-native, no bf16 autocast.
+A masked patch withholds feat 0 (CGM, risk space); the trailing bg_masked feat announces it.
 """
 
 import math
@@ -24,15 +23,11 @@ from utils import assemble_quantiles, forecast_step_weights, step_states
 
 
 class RMSNorm(nn.Module):
-    """RMS layer normalization without mean subtraction or bias, fp32-native.
-
-    ``x / sqrt(mean(x², dim=-1) + eps) * weight``.
-    """
+    """``x / sqrt(mean(x², dim=-1) + eps) * weight``; no mean subtraction, no bias."""
 
     def __init__(self, dim: int, eps: float = 1e-6) -> None:
         super().__init__()
         self.eps = eps
-        # Init 1.0, so the block starts as the identity.
         self.weight = nn.Parameter(torch.ones(dim))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -48,18 +43,12 @@ def build_rope_cache(
     device: torch.device | None = None,
     dtype: torch.dtype = torch.float32,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """RoPE cosine and sine tables, both ``(seq_len, head_dim)``.
-
-    Built once per forward at the model level, shared across layers; ``head_dim`` must be
-    even. ``base`` defaults to ``ROPE_BASE``.
-    """
+    """RoPE cos and sin tables, each ``(seq_len, head_dim)``; ``head_dim`` must be even."""
     half = head_dim // 2
-    # Geometric series of inverse frequencies — RoPE's signature.
     inv_freq = 1.0 / (base ** (torch.arange(0, half, device=device).float() / half))
     positions = torch.arange(seq_len, device=device).float()
-    freqs = torch.outer(positions, inv_freq)           # (T, head_dim/2)
-    # Duplicated so the (T, head_dim) table multiplies Q/K element-wise.
-    emb = torch.cat([freqs, freqs], dim=-1)            # (T, head_dim)
+    freqs = torch.outer(positions, inv_freq)
+    emb = torch.cat([freqs, freqs], dim=-1)
     return emb.cos().to(dtype), emb.sin().to(dtype)
 
 
@@ -68,16 +57,14 @@ def apply_rope(
     cos: torch.Tensor,
     sin: torch.Tensor,
 ) -> torch.Tensor:
-    """Rotary position embedding on Q or K; same shape in and out.
+    """RoPE on Q or K, shape kept.
 
-    Splits the head dim in half, rotates each pair by an angle growing geometrically with
-    dim index, linearly with position. x: (B, n_heads, T, head_dim); cos/sin: (T, head_dim).
+    x: ``(B, n_heads, T, head_dim)``; cos/sin: ``(T, head_dim)``.
     """
     B, H, T, D = x.shape
     half = D // 2
     x1 = x[..., :half]
     x2 = x[..., half:]
-    # Rotation companion [-x2, x1]: with the multiply below this is [cos -sin; sin cos].
     x_rot = torch.cat([-x2, x1], dim=-1)
     c = cos.unsqueeze(0).unsqueeze(0)
     s = sin.unsqueeze(0).unsqueeze(0)
@@ -87,20 +74,15 @@ def apply_rope(
 def attention_weights(
     q: torch.Tensor, k: torch.Tensor, attn_mask: torch.Tensor,
 ) -> torch.Tensor:
-    """Softmax attention weights ``(B, H, T, T)``, each row a distribution over T keys.
-
-    SDPA forms this distribution internally, never returns it; this is the single copy,
-    called by TemporalSelfAttention.forward on the tensors it hands to SDPA.
-    """
+    """Softmax attention weights ``(B, H, T, T)``, recomputed because SDPA never returns them."""
     logits = (q @ k.transpose(-2, -1)) / math.sqrt(q.shape[-1])
     return torch.softmax(logits.masked_fill(~attn_mask, float('-inf')), dim=-1)
 
 
 class TemporalSelfAttention(nn.Module):
-    """Multi-head self-attention over the temporal (patch) axis.
+    """Multi-head self-attention over the patch axis.
 
-    QK-norm bounds attention logits through the N_LAYERS-deep stack; RoPE supplies relative
-    position with no learned embedding. (B, T, D_MODEL) in and out.
+    QK-norm bounds the logits through the deep stack; RoPE supplies relative position.
     """
 
     def __init__(self) -> None:
@@ -111,7 +93,7 @@ class TemporalSelfAttention(nn.Module):
         self.w_o = nn.Linear(D_MODEL, D_MODEL, bias=False)
         self.q_norm = RMSNorm(HEAD_DIM)
         self.k_norm = RMSNorm(HEAD_DIM)
-        # Diagnostic tap, off by default; None is a static branch so export/training are unaffected.
+        # Diagnostic tap, off by default; None keeps export and training unaffected.
         self.attn_sink: list[torch.Tensor] | None = None
 
     def forward(
@@ -121,16 +103,16 @@ class TemporalSelfAttention(nn.Module):
         rope_sin: torch.Tensor | None,
         attn_mask: torch.Tensor,
     ) -> torch.Tensor:
-        """``(B, T, D_MODEL)`` → ``(B, T, D_MODEL)``.
+        """``(B, T, D_MODEL)`` in and out.
 
-        rope_cos/sin: ``(T, HEAD_DIM)`` tables, or None to build here. attn_mask: bool, True =
-        attend — ``(T, T)`` shared or ``(B, 1, T, T)`` per sample, shaped once in T1DMAI.forward.
+        attn_mask: bool, True = attend; ``(T, T)`` shared or ``(B, 1, T, T)`` per sample.
+        rope_cos/sin: ``(T, HEAD_DIM)``, or None to build here.
         """
         B, T, D = x.shape
         assert D == D_MODEL, f"Expected D_MODEL={D_MODEL}, got {D}"
 
-        # (B, H, T, head_dim): SDPA wants the head axis ahead of T.
-        q = self.w_q(x).view(B, T, N_HEADS, HEAD_DIM).transpose(1, 2)  # (B, H, T, head_dim)
+        # SDPA wants the head axis ahead of T: (B, H, T, head_dim).
+        q = self.w_q(x).view(B, T, N_HEADS, HEAD_DIM).transpose(1, 2)
         k = self.w_k(x).view(B, T, N_HEADS, HEAD_DIM).transpose(1, 2)
         v = self.w_v(x).view(B, T, N_HEADS, HEAD_DIM).transpose(1, 2)
 
@@ -138,7 +120,6 @@ class TemporalSelfAttention(nn.Module):
         q = self.q_norm(q)
         k = self.k_norm(k)
 
-        # model.forward always passes precomputed tables; this is the fallback.
         if rope_cos is None or rope_sin is None:
             cos, sin = build_rope_cache(T, HEAD_DIM, device=x.device, dtype=x.dtype)
         else:
@@ -153,35 +134,28 @@ class TemporalSelfAttention(nn.Module):
         )
         if self.attn_sink is not None:
             self.attn_sink.append(attention_weights(q, k, attn_mask))
-        out = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask)  # (B, H, T, head_dim)
+        out = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask)
         out = out.transpose(1, 2).contiguous().view(B, T, D_MODEL)
         return self.w_o(out)
 
 
 class SwiGLUFFN(nn.Module):
-    """SwiGLU feed-forward network, fp32-native, no biases.
-
-    ``output = (SiLU(x @ W1) ⊙ (x @ W3)) @ W2``; ``(B, T, D_MODEL)`` in and out.
-    """
+    """SwiGLU FFN, no biases: ``(SiLU(x @ W1) ⊙ (x @ W3)) @ W2``; ``(B, T, D_MODEL)`` in and out."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.w1 = nn.Linear(D_MODEL, FFN_DIM, bias=False)  # gate projection
-        self.w3 = nn.Linear(D_MODEL, FFN_DIM, bias=False)  # value projection
-        self.w2 = nn.Linear(FFN_DIM, D_MODEL, bias=False)  # output projection
+        self.w1 = nn.Linear(D_MODEL, FFN_DIM, bias=False)
+        self.w3 = nn.Linear(D_MODEL, FFN_DIM, bias=False)
+        self.w2 = nn.Linear(FFN_DIM, D_MODEL, bias=False)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """``(B, T, D_MODEL)`` → ``(B, T, D_MODEL)``."""
         gate = F.silu(self.w1(x))
         value = self.w3(x)
         return self.w2(gate * value)
 
 
 class TransformerBlock(nn.Module):
-    """One pre-norm block: ``x + attn(norm1(x))`` then ``x + ffn(norm2(x))``.
-
-    Two residual writes per block. ``(B, T, D_MODEL)`` in and out.
-    """
+    """Pre-norm block: ``x + attn(norm1(x))`` then ``x + ffn(norm2(x))``; two residual writes."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -197,18 +171,15 @@ class TransformerBlock(nn.Module):
         rope_sin: torch.Tensor | None,
         attn_mask: torch.Tensor,
     ) -> torch.Tensor:
-        """``(B, T, D_MODEL)`` → ``(B, T, D_MODEL)``; mask shapes as in
-        ``TemporalSelfAttention.forward``.
-        """
         x = x + self.attn(self.norm1(x), rope_cos, rope_sin, attn_mask)
         x = x + self.ffn(self.norm2(x))
         return x
 
 class T1DMAI(nn.Module):
-    """Transformer for type-1 diabetes BG forecasting in Kovatchev RISK space.
+    """BG forecaster in Kovatchev RISK space; it never leaves risk space, inference emits mg/dL.
 
-    bg_head emits a median risk delta plus spreads per masked-patch timestep; assemble_quantiles
-    anchors at f(anchor_bg). mg/dL is recovered by inference; the model never leaves risk space.
+    bg_head emits a median delta plus spreads per horizon step; assemble_quantiles anchors them
+    at f(anchor_bg).
     """
 
     def __init__(self) -> None:
@@ -221,9 +192,7 @@ class T1DMAI(nn.Module):
 
         self.final_norm = RMSNorm(D_MODEL)
 
-        # One MLP per step; FROZEN column layout, the graph cut point downstream.
-
-        # col 0 = median delta; cols 1..N = tau>.5 spreads; cols N+1.. = tau<.5 spreads.
+        # FROZEN layout (graph cut): col 0 = median delta, 1..N = tau>.5 spreads, N+1.. = tau<.5.
         self.bg_head = nn.Sequential(
             nn.Linear(D_MODEL, BG_HEAD_HIDDEN), nn.SiLU(),
             nn.Linear(BG_HEAD_HIDDEN, BG_HEAD_HIDDEN), nn.SiLU(),
@@ -252,11 +221,7 @@ class T1DMAI(nn.Module):
         self._init_weights()
 
     def _init_weights(self) -> None:
-        """Width-aware init std with a residual-aware rescale.
-
-        ``base_std`` scales as ``1/sqrt(d_model)``, anchored at GPT-2's ``0.02`` for
-        ``d_model=512``, so resize_model.py doesn't land in a too-hot SwiGLU regime.
-        """
+        """``base_std`` is GPT-2's 0.02 at d_model=512 and scales as ``1/sqrt(d_model)``."""
         # sqrt(1.0) is exactly 1.0 in IEEE 754: bit-identical to the literal 0.02 at d_model=512.
         base_std = 0.02 * math.sqrt(512.0 / D_MODEL)
         time_modules = set(self.time_head.modules()) if self.time_head is not None else set()
@@ -268,11 +233,11 @@ class T1DMAI(nn.Module):
                 if module.bias is not None:
                     nn.init.zeros_(module.bias)
 
-        # Residual write TWICE per block, so rescale is 1/sqrt(2*N_LAYERS); else Muon explodes it.
+        # Two residual writes per block, so the rescale is 1/sqrt(2*N_LAYERS); else Muon explodes.
         residual_init_std = base_std / math.sqrt(2 * N_LAYERS)
         for block in self.blocks:
-            nn.init.normal_(block.attn.w_o.weight, mean=0.0, std=residual_init_std)  # pyright: ignore[reportAttributeAccessIssue, reportArgumentType]
-            nn.init.normal_(block.ffn.w2.weight, mean=0.0, std=residual_init_std)  # pyright: ignore[reportAttributeAccessIssue, reportArgumentType]
+            nn.init.normal_(block.attn.w_o.weight, mean=0.0, std=residual_init_std)  # type: ignore
+            nn.init.normal_(block.ffn.w2.weight, mean=0.0, std=residual_init_std)  # type: ignore
 
         # Tiny final weight, zero bias -> median delta ~0 at step 0; init median is f(persistence).
         final = self.bg_head[-1]  # pyright: ignore[reportIndexIssue]
@@ -311,19 +276,16 @@ class T1DMAI(nn.Module):
             "anchor_bg below BG_CLAMP_MIN — non-mg/dL value routed into the anchor"
         )
 
-        x = self.patch_embed(patches)                    # (B, T, D_MODEL)
+        x = self.patch_embed(patches)
 
-        # RoPE depends only on (T, head_dim), so build once and pass to every block.
         rope_cos, rope_sin = build_rope_cache(T, HEAD_DIM, device=x.device, dtype=x.dtype)
-
-        # SDPA consumes the bool mask directly; nothing additive materialized for backward.
 
         # A per-sample (B,T,T) mask gains the head axis here, else B lands on the head axis.
         assert attn_mask.dtype == torch.bool, (
             f"attn_mask must be bool (True = attend), got {attn_mask.dtype}"
         )
         if attn_mask.dim() == 3:
-            attn_mask = attn_mask.unsqueeze(1)                              # (B, 1, T, T)
+            attn_mask = attn_mask.unsqueeze(1)
             assert attn_mask.dim() == 4, (
                 f"per-sample mask must be (B, 1, T, T), got {tuple(attn_mask.shape)}"
             )
@@ -331,7 +293,7 @@ class T1DMAI(nn.Module):
         for block in self.blocks:
             x = block(x, rope_cos, rope_sin, attn_mask)
 
-        x = self.final_norm(x)                           # (B, T, D_MODEL)
+        x = self.final_norm(x)
 
         # The collate left-pads, so the horizon is the last P patches of every row.
         h_steps = step_states(x, self.step_weight)       # (B, P, PATCH_SIZE, D_MODEL)
@@ -348,6 +310,6 @@ class T1DMAI(nn.Module):
         if self.time_head is not None:
             # Every horizon patch's state, no mean-pool, forces it to encode the absolute clock.
             pred = x[:, T - P:]
-            h = pred if not TIME_PROBE_DETACH else pred.detach()  # (B, P, D_MODEL)
-            time_pred = self.time_head(h)                         # (B, P, TIME_PROBE_N_BINS)
+            h = pred if not TIME_PROBE_DETACH else pred.detach()
+            time_pred = self.time_head(h)
         return q_tau, median, time_pred

@@ -1,8 +1,4 @@
-"""The exported ``HeadRawForward`` wrapper and the head side file, RUN against the real model.
-
-A stale reading position never raises, so every test here executes the wrapper. Lowering,
-serialization and on-device numerics are NOT covered.
-"""
+"""The exported ``HeadRawForward`` wrapper and the head side file, run against the real model."""
 
 import pytest
 import torch
@@ -28,7 +24,6 @@ GAP = list(range(C // 2, C // 2 + 4))
 
 @pytest.fixture(scope="module")
 def model() -> T1DMAI:
-    """Module-scoped: the trunk is not free."""
     torch.manual_seed(0)
     m = T1DMAI().eval()
     # Off the B-spline, so a consumer that rebuilt the spline instead of reading the file fails.
@@ -51,14 +46,12 @@ def stats():
 
 @pytest.fixture(scope="module")
 def forecast(stats):
-    """The gap-free forecast window, built by the exporter's own builder so the modified
-    and stock paths cannot describe different windows."""
+    """The gap-free forecast window, from the exporter's builder so both paths see one window."""
     return build_representative_input(stats, seq_len=T)
 
 
 @pytest.fixture(scope="module")
 def gap(stats):
-    """The same window with a CGM gap flagged mid-context."""
     return build_representative_input(stats, seq_len=T, gaps=GAP)
 
 
@@ -115,9 +108,7 @@ def test_time_logits_match_the_stock_probe(model, forecast):
 @pytest.mark.parametrize("name", ["forecast", "gap"])
 def test_head_file_reproduces_head_raw_from_the_graph_hidden(
         model, head_file, name, request):
-    """The adapter seam: the side file's MLP over the last P + 1 rows of ``hidden``, with
-    the same B-spline weights, must reproduce the graph's own ``head_raw``. Disagreement
-    means the head file and the graph are different heads."""
+    """The side file's MLP over the last P + 1 rows of ``hidden`` must equal ``head_raw``."""
     w = request.getfixturevalue(name)
     path, block = head_file
     wrapper = HeadRawForward(model).eval()
@@ -133,8 +124,6 @@ def test_head_file_reproduces_head_raw_from_the_graph_hidden(
 
 
 def test_head_raw_reads_the_trailing_patches(model, forecast):
-    """The head must be the step states of the window's last P + 1 patches, and the same
-    nodes shifted one patch left must NOT reproduce it, or the parity above proves nothing."""
     w = forecast
     wrapper = HeadRawForward(model).eval()
 
@@ -154,8 +143,6 @@ def test_head_raw_reads_the_trailing_patches(model, forecast):
 
 
 def test_a_context_gap_is_blocked_and_flagged(model, forecast, gap):
-    """A gap patch carries the bit, no visible row attends it, the horizon still reads its
-    doses, and ``head_raw`` keeps its shape."""
     from data import BG_MASKED_FEAT
     bit = gap.patches[0, :, BG_MASKED_FEAT::cfg.N_INPUT_FEATURES]
     flagged = (bit[:, 0] > 0.5).nonzero().flatten().tolist()
@@ -177,9 +164,7 @@ def test_a_context_gap_is_blocked_and_flagged(model, forecast, gap):
 
 
 def test_struct_mask_is_the_additive_form_of_the_stock_bool_mask():
-    """``build_struct_mask`` is a second construction of ``create_attention_mask``'s
-    pattern; unpadded they must agree entry for entry or the graph ships a mask the model
-    was never trained under."""
+    """A second construction of the stock mask; a mismatch ships a mask never trained under."""
     struct = build_struct_mask(C, dtype=torch.float32)
     stock_bool = create_attention_mask(C, P)
     expected = torch.where(
@@ -193,8 +178,7 @@ def test_struct_mask_is_the_additive_form_of_the_stock_bool_mask():
 
 
 def test_padding_never_reaches_a_prediction_token(model, stats):
-    """Pad columns are blocked and a pad patch is never a decoder node, so whatever the
-    caller left in one cannot move ``head_raw``."""
+    """Pad columns are blocked and a pad patch is never a decoder node."""
     n_ctx = cfg.MIN_CONTEXT_PATCHES
     pad0 = C - n_ctx
     w = build_representative_input(stats, n_ctx=n_ctx, seq_len=T)

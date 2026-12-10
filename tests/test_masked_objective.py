@@ -1,8 +1,4 @@
-"""The forecast objective: every (patch, step) of the horizon is supervised exactly once.
-
-There are no padded head rows and no span buckets, so the loss reduces over the dense
-``(B, PREDICTION_PATCHES, PATCH_SIZE)`` block and DILATE is one call at ``H = P * S``.
-"""
+"""The forecast objective: every (patch, step) of the horizon is supervised exactly once."""
 
 import torch
 
@@ -37,7 +33,7 @@ def test_every_horizon_step_carries_gradient():
     total.backward()
     grad = q_tau.grad
     assert grad is not None and torch.isfinite(grad).all()
-    per_step = grad.abs().sum(dim=-1)                    # (B, P, S)
+    per_step = grad.abs().sum(dim=-1)
     assert (per_step > 0).all(), "a horizon step received no gradient"
     assert not any(k.startswith(('loss_D_L', 'n_spans', 'n_masked')) for k in comps), (
         f"span-bucket components survive: {sorted(comps)}")
@@ -101,7 +97,6 @@ def test_mse_exact_fit_is_exact_zero_with_a_finite_gradient(monkeypatch):
 
 
 def test_dilate_runs_once_over_the_whole_horizon(monkeypatch):
-    """One ``dilate_loss`` call per loss, on ``(B, P*S)`` patch-major inputs."""
     import config
     import risk_loss
     monkeypatch.setattr(config, 'MEDIAN_LOSS', 'dilate')

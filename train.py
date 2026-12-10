@@ -87,9 +87,7 @@ _TAU_INNER_HI_IDX = QUANTILE_LEVELS.index(0.75)
 _HYPO_BAND_IDX = QUANTILE_LEVELS.index(HYPO_ALARM_QUANTILE_TAU)
 _HYPER_BAND_IDX = QUANTILE_LEVELS.index(HYPER_ALARM_QUANTILE_TAU)
 
-# (base@30min, slope_per_30min, floor) per excursion row; DISPLAY-ONLY, never loss/CSV/selection.
-
-# Bar declines with horizon: near-term is fixed by insulin-on-board, far horizon is info-limited.
+# (base@30min, slope_per_30min, floor); DISPLAY-ONLY, never loss/CSV/selection. Falls with horizon.
 EXCURSION_TARGET_HYPO_RECALL = (90.0, 10.0, 50.0)
 EXCURSION_TARGET_HYPO_PRECISION = (75.0, 8.0, 45.0)
 EXCURSION_TARGET_HYPER_RECALL = (85.0, 8.0, 55.0)
@@ -129,8 +127,7 @@ def setup_determinism(seed: int) -> None:
 
 
 def _worker_init_fn(worker_id: int) -> None:
-    """Seed a DataLoader worker's global numpy + random RNGs. ``torch.initial_seed()`` is
-    already per-worker, so deriving from it keeps the workers distinct."""
+    """Seed a worker's numpy + random RNGs from ``torch.initial_seed()``, already per-worker."""
     s = torch.initial_seed() % 2 ** 31
     np.random.seed(s + worker_id)
     random.seed(s + worker_id)
@@ -154,7 +151,7 @@ import dts_grid
 LOSS_EMA_ALPHA = 0.98
 
 # One patch = 30min, step = 5min; fallback when batched bg_formula_data has no dt_minutes.
-STEP_MINUTES = 30.0 / PATCH_SIZE  # == 5.0
+STEP_MINUTES = 30.0 / PATCH_SIZE
 
 
 def _dt_minutes(bg_formula_data: dict[str, Any]) -> float:
@@ -175,7 +172,6 @@ def _within_horizon(minutes: tuple[int, ...]) -> tuple[int, ...]:
 BG_HORIZONS_MIN: tuple[int, ...] = _within_horizon((30, 60, 120, 240, 480))
 # Where Clarke-A and MARD are reported un-pooled, to read against single-horizon SOTA bars.
 EVALFIX_CLARKE_MARD_HORIZONS_MIN: tuple[int, ...] = _within_horizon((30, 60, 120, 240, 480))
-# MARGINAL per-(h,tau) coverage of the central 90% band, per-step not joint.
 COVERAGE_HORIZONS_MIN: tuple[int, ...] = _within_horizon((30, 60, 90, 120, 240, 480))
 
 # Two slices of one forward: the first 2 h unsuffixed, the whole horizon under LONG_SUFFIX.
@@ -227,42 +223,39 @@ def _assert_mask_is_this_window(patches: torch.Tensor, attn_mask: torch.Tensor,
     attn_mask (B,T,T) bool blocks a masked column from every visible row. Paired windows
     share n_ctx and mask SHAPE, so a swapped mask raises nothing, only reads withheld evidence.
     """
-    masked = patches[..., BG_MASKED_FEAT::N_INPUT_FEATURES][..., 0] > 0.5   # (B, T)
+    masked = patches[..., BG_MASKED_FEAT::N_INPUT_FEATURES][..., 0] > 0.5
     assert not bool((attn_mask & masked.unsqueeze(1) & ~masked.unsqueeze(2)).any()), (
         f"{where}: a visible row attends a masked column — the attention mask is "
         f"not the one this window's patches announce"
     )
 
 
-# Excursion-amplitude diagnostic: over/under-dispersion the per-patch trend_amp_ratio misses.
-
-# Counted only when |dev| > EXC_AMP_MIN_MGDL; exc_amp_ratio = std(pred)/std(true), target 1.
+# Excursion amplitude counts only |dev| > EXC_AMP_MIN_MGDL; exc_amp_ratio = std(pred)/std(true).
 EXC_AMP_MIN_MGDL = 15.0
 EXC_AMP_OVERSHOOT_RATIO = 1.25
 EXC_AMP_UNDERSHOOT_RATIO = 0.75
 
 
 def _excursion_bucket_horizons(active_patches: int) -> list[int]:
-    """Disjoint per-patch bucket END-horizons in minutes: patch ``p`` covers
-    ``[p·30, (p+1)·30)`` at the 5-min step and is labelled ``(p+1)·30``. Shared by the metric
-    emitter and the finalizer so the ``@{h}`` count keys line up."""
+    """Disjoint per-patch bucket END-horizons in minutes; patch ``p`` is labelled ``(p+1)·30``.
+
+    Shared by the metric emitter and the finalizer so the ``@{h}`` count keys line up."""
     return [(p + 1) * PATCH_SIZE * 5 for p in range(active_patches)]
 
 
 def _excursion_target(spec: tuple[float, float, float], horizon_min: int) -> float:
-    """Per-horizon excursion-detection DISPLAY target, in percent:
-    ``max(floor, base - slope * (horizon_min/30 - 1))`` from a
-    ``(base@30min, slope_per_30min, floor)`` spec. Colours rows only — never the loss or
-    checkpoint selection."""
+    """DISPLAY target in percent: ``max(floor, base - slope * (horizon_min/30 - 1))``.
+
+    From a ``(base@30min, slope_per_30min, floor)`` spec; colours rows, never loss or selection."""
     base, slope, floor = spec
     return max(floor, base - slope * (horizon_min / 30.0 - 1.0))
 
 
 def _median_to_mgdl(median_risk: torch.Tensor) -> torch.Tensor:
-    """RISK-space per-step median ``(B, P, S)`` -> mg/dL ``(B, P*S)``, the SOLE risk->mg/dL
-    crossing for the headline forecast and the SOLE ``pred_bg`` every BG metric reads.
-    ``kovatchev_f_inv`` clamps the risk input, exps, then clamps the output to
-    ``[BG_CLAMP_MIN, BG_CLAMP_MAX]``."""
+    """RISK-space median ``(B, P, S)`` -> mg/dL ``(B, P*S)``.
+
+    The SOLE risk->mg/dL crossing for the headline forecast, and the SOLE ``pred_bg`` every BG
+    metric reads."""
     B, P, S = median_risk.shape
     pred_bg = kovatchev_f_inv(median_risk.reshape(B, P * S))
     assert bool(((pred_bg >= BG_CLAMP_MIN - 1e-3) & (pred_bg <= BG_CLAMP_MAX + 1e-3)).all()), (
@@ -291,9 +284,9 @@ def compute_learning_metrics(
     P = active_patches
     S = PATCH_SIZE
     dt = _dt_minutes(bg_formula_data)
-    last_bg = bg_formula_data['last_bg'].float()                       # (B,)
-    true_bg = bg_formula_data['true_bg_trajectory'][:, :P * S].float()  # (B, P*S)
-    last_bg_col = last_bg.unsqueeze(1)                                  # (B, 1)
+    last_bg = bg_formula_data['last_bg'].float()
+    true_bg = bg_formula_data['true_bg_trajectory'][:, :P * S].float()
+    last_bg_col = last_bg.unsqueeze(1)
     total_steps_h = P * S
 
     # tir/tbr/tar, roc, excursion, bgcurve and CG-EGA reduce over a whole forecast: no step subset.
@@ -304,11 +297,9 @@ def compute_learning_metrics(
     _mf = None if _m is None else _m.float()
 
     def _wsum(t: torch.Tensor) -> torch.Tensor:
-        """Sum of a (B, P*S) float tensor over masked steps."""
         return t.sum() if _mf is None else (t * _mf).sum()
 
     def _bsum(t: torch.Tensor) -> torch.Tensor:
-        """Count of a (B, P*S) bool tensor over masked steps."""
         return t.sum() if _m is None else (t & _m).sum()
 
     def _col_n(h_idx: int) -> float:
@@ -317,9 +308,7 @@ def compute_learning_metrics(
 
     out: dict[str, float] = {}
 
-    # Stage every reduction as 0-dim, flush with ONE torch.stack.tolist(), not ~90 .item() calls.
-
-    # Bit-identical; count sums cast to fp32 (counts << 2**24, exact) to stack with the rest.
+    # Stage 0-dim fp32 reductions (counts < 2**24, exact); flush with ONE torch.stack.tolist().
     _g: dict[str, torch.Tensor] = {}
 
     def _stage(key: str, t: torch.Tensor) -> None:
@@ -363,9 +352,8 @@ def compute_learning_metrics(
     _stage('tbr_err_sum', (pred_below - true_below).abs().sum())
     _stage('tar_err_sum', (pred_above - true_above).abs().sum())
 
-    # Detectors key off BAND EDGES: hypo tau=HYPO, hyper tau=HYPER; truth is true bg.
-    pred_lo = q_mgdl['hypo_lo']    # (B, P*S) mg/dL, τ=HYPO_ALARM_QUANTILE_TAU lower band edge
-    pred_hi = q_mgdl['hyper_hi']   # (B, P*S) mg/dL, τ=HYPER_ALARM_QUANTILE_TAU upper band edge
+    pred_lo = q_mgdl['hypo_lo']    # mg/dL, τ=HYPO_ALARM_QUANTILE_TAU
+    pred_hi = q_mgdl['hyper_hi']   # mg/dL, τ=HYPER_ALARM_QUANTILE_TAU
     assert bool(((pred_lo >= BG_CLAMP_MIN - 1e-3) & (pred_lo <= BG_CLAMP_MAX + 1e-3)).all()), (
         f"pred_lo out of physical clamp band [{BG_CLAMP_MIN}, {BG_CLAMP_MAX}]"
     )
@@ -392,7 +380,6 @@ def compute_learning_metrics(
     _stage('hyper_recall_hit', _bsum(hyper_tp))
     _stage('hyper_prec_hit', _bsum(pred_hyper & (true_hyper | close_prec_hyper)))
 
-    # Per-horizon (disjoint 30-min patch buckets) excursion counts.
     for _p, _h in enumerate(_excursion_bucket_horizons(P)):
         _s0, _s1 = _p * S, (_p + 1) * S
         _bm = None if _m is None else _m[:, _s0:_s1]
@@ -425,10 +412,8 @@ def compute_learning_metrics(
     for _ck, _cv in cg.items():
         out[f'cgega_{_ck}'] = float(_cv)
 
-    # DTS Error Grid (Klonoff 2024), a SECOND grid beside Clarke: penalises overestimate harder.
-
-    # true_bg FIRST — nothing catches a transpose, both args are legal mg/dL; per zone, never A+B.
-    _dts_zones = dts_grid.dts_zones(_true_np, _pred_np)          # (B, P*S) 0..4
+    # DTS Error Grid (Klonoff 2024): true_bg FIRST (a transpose raises nothing); never A+B.
+    _dts_zones = dts_grid.dts_zones(_true_np, _pred_np)
     _m_np = None if _m is None else _m.detach().cpu().numpy()
     for _zi, _zn in enumerate(dts_grid.ZONE_NAMES):
         _hit = (_dts_zones == _zi)
@@ -455,9 +440,7 @@ def compute_learning_metrics(
         _stage(f'clarke_{_z}', _bsum(_zm))
     out['clarke_total'] = float(in_A.numel()) if _m is None else float(_m.sum())
 
-    # Per-horizon zone shares (both grids, MARD): pooled mixes a 5-min error with a 2-hour one.
-
-    # @{h} is the SINGLE step at that horizon, every zone — else A-for-B at 30min hides in the pool.
+    # Per-horizon zone shares (both grids, MARD) at a SINGLE step; pooling hides A-for-B at 30min.
     for h_min in EVALFIX_CLARKE_MARD_HORIZONS_MIN:
         h_idx = (h_min // int(dt)) - 1
         _live = 0 <= h_idx < total_steps_h
@@ -488,12 +471,12 @@ def compute_learning_metrics(
             out[f'evalfix_mard@{h_min}_cnt'] = 0.0
 
     # roc/trend on per-patch (30min) delta-BG; five-sum, finalized later.
-    pred_patch_end = pred_bg.reshape(B, P, S)[:, :, -1]      # (B, P)
-    true_patch_end = true_bg.reshape(B, P, S)[:, :, -1]      # (B, P)
-    pred_patch_anchored = torch.cat([last_bg_col, pred_patch_end], dim=1)  # (B, P+1)
-    true_patch_anchored = torch.cat([last_bg_col, true_patch_end], dim=1)  # (B, P+1)
-    x = pred_patch_anchored[:, 1:] - pred_patch_anchored[:, :-1]  # (B, P)
-    y = true_patch_anchored[:, 1:] - true_patch_anchored[:, :-1]  # (B, P)
+    pred_patch_end = pred_bg.reshape(B, P, S)[:, :, -1]
+    true_patch_end = true_bg.reshape(B, P, S)[:, :, -1]
+    pred_patch_anchored = torch.cat([last_bg_col, pred_patch_end], dim=1)
+    true_patch_anchored = torch.cat([last_bg_col, true_patch_end], dim=1)
+    x = pred_patch_anchored[:, 1:] - pred_patch_anchored[:, :-1]
+    y = true_patch_anchored[:, 1:] - true_patch_anchored[:, :-1]
     _stage('roc_sq_sum', ((x - y).pow(2)).sum())
     out['roc_cnt'] = float(x.numel())
     _stage('roc_sum_x', x.sum())
@@ -503,13 +486,11 @@ def compute_learning_metrics(
     _stage('roc_sum_xy', (x * y).sum())
 
     # Excursion amplitude: NET peak deviation from last_bg, missed by per-patch trend_amp_ratio.
-
-    # Peak = argmax|true-last_bg|; real excursions only (|true_exc|>EXC_AMP_MIN_MGDL).
-    pred_dev_h = pred_bg - last_bg_col              # (B, P*S)
-    true_dev_h = true_bg - last_bg_col              # (B, P*S)
-    peak_idx = true_dev_h.abs().argmax(dim=1, keepdim=True)  # (B, 1)
-    true_exc = true_dev_h.gather(1, peak_idx).squeeze(1)     # (B,)
-    pred_exc = pred_dev_h.gather(1, peak_idx).squeeze(1)     # (B,)
+    pred_dev_h = pred_bg - last_bg_col
+    true_dev_h = true_bg - last_bg_col
+    peak_idx = true_dev_h.abs().argmax(dim=1, keepdim=True)
+    true_exc = true_dev_h.gather(1, peak_idx).squeeze(1)
+    pred_exc = pred_dev_h.gather(1, peak_idx).squeeze(1)
     exc_mask = true_exc.abs() > EXC_AMP_MIN_MGDL
     if bool(exc_mask.any()):
         te = true_exc[exc_mask]
@@ -582,7 +563,6 @@ def compute_learning_metrics(
             out[f'inner50_cov@{h_min}_hit'] = 0.0
             out[f'inner50_cov@{h_min}_cnt'] = 0.0
 
-    # Single batched host transfer for every staged on-device reduction.
     if _g:
         _keys = list(_g)
         _vals = torch.stack([_g[k] for k in _keys]).tolist()
@@ -734,18 +714,13 @@ def _render_validation_table(
 
     def _absent_row(metric: str, prev_key: str | None, prev_scale: float,
                     fmt: str, unit: str, target: str) -> None:
-        """An empty bin renders "-", never dropped and never 0.
-
-        A vanished row reads as uncomputed, 0 as measured. The previous figure renders beside
-        it, showing whether the bin has just emptied.
-        """
+        """An empty bin renders "-" (0 would read as measured), beside the previous figure."""
         rows.append((metric, _absent_cell(),
                      _prev_cell(prev_key, prev_scale, fmt, unit),
                      '', target, ''))
 
     def _pct(v: float | None) -> float | None:
-        """A [0, 1] fraction as a percentage; None stays None, since an unmeasured bin is not
-        a measurement of zero."""
+        """A [0, 1] fraction as a percentage; None stays None (an unmeasured bin is not zero)."""
         return None if v is None else v * 100.0
 
     _auto = object()
@@ -913,8 +888,6 @@ def _render_validation_table(
                          target='no published bar', prev_key=_key, show_absent=True)
     _blank()
 
-    # Every coverage carries its band width beside it; alone, coverage is bought by widening.
-
     # Below is binned on d, the horizon patch number; @30/60/90/120 IS d=1..4.
     _fan_eh = _excursion_bucket_horizons(PREDICTION_PATCHES)
 
@@ -948,15 +921,11 @@ def _render_validation_table(
              pair_key=f'sign_balance@{_HORIZON_MIN}' if LONG_VALIDATION else None)
 
 
-    # CRPS/Winkler/per-d cov-sharp CSV-only: fixing d=1 deficit moves Winkler -1.7%, CRPS -0.3%.
-
-    # joint90 stays: whole path in-band AT ONCE, bounded by smallest marginal, fell 0.69->0.58/6k.
+    # CRPS, Winkler and per-d cov-sharp are CSV-only; joint90 is the whole path in-band AT ONCE.
     _joint_h = _SHORT_MIN if _fan_eh else None
     if _joint_h is not None:
         _j = val_metrics.get(f'joint_cov90@{_joint_h}')
-        # trend='higher', unlike other rows: 70-92 acceptable but midpoint 81 isn't the aim.
-
-        # Bounded above by the smallest marginal, so 82->88 is recovery; vs 81 renders a red arrow.
+        # trend='higher': bounded above by the smallest marginal, so the midpoint is not the aim.
         cov_sharp_row(f'joint90 whole path ≤{_joint_h}m'
                       + (f' / ≤{_HORIZON_MIN}m' if LONG_VALIDATION else ''),
                       (_j * 100.0) if _j is not None else None,
@@ -1031,8 +1000,6 @@ def _render_validation_table(
     _blank()
 
     # Raw vs region-binned split-conformal at excursion PEAKS, held-out 40% of val windows.
-
-    # conf_hypo_esc is a WIDTH figure: half-width sweep takes it 0.250->0.079 as cov 0.888->0.981.
     _conf_n = val_metrics.get('conf_n')
     _section(f"Conformal Probe @ excursion peaks"
              f"{f' ({int(_conf_n)} windows)' if _conf_n else ''}")
@@ -1044,6 +1011,7 @@ def _render_validation_table(
                   val_metrics.get('conf_width_cal'), 85.0, 95.0,
                   prev_key='conf_cov90_cal', target='≈ 90% + width',
                   pair_keys=('conf_cov90_cal' + LONG_SUFFIX, 'conf_width_cal' + LONG_SUFFIX))
+    # conf_hypo_esc is a WIDTH figure: widening the band lowers it.
     band_row('conf hypo-escape raw', _pct(val_metrics.get('conf_hypo_esc_raw')),
              5.0, 15.0, fmt='{:.2f}', unit='%', warn_pad=5.0,
              prev_key='conf_hypo_esc_raw', prev_scale=100.0)
@@ -1088,9 +1056,7 @@ def _render_validation_table(
                          show_absent=True)
     _blank()
 
-    # Klonoff 2024, kept whole not reduced to one row: zones are contours, so SHAPE is the reading.
-
-    # UNCOLOURED, no acceptance threshold; pZA 90%~MARD 10% rides in zone A's target. No A+B row.
+    # Klonoff 2024 kept whole (zones are contours, SHAPE is the reading); UNCOLOURED, no A+B row.
     _section('Clinical Error Grid Analysis (DTS)')
     _DTS_ROWS = (
         ('a', 'pZA — no risk', 'pZA 90% ≈ MARD 10% (no threshold published)'),
@@ -1103,7 +1069,6 @@ def _render_validation_table(
         _zv = val_metrics.get(f'dts_{_zn}_pct')
         info_row(_label, _zv, fmt='{:.2f}', unit='%', target=_target,
                  prev_key=f'dts_{_zn}_pct', direction='none', show_absent=True)
-    # Per horizon, same axis as Clarke: pooled shares mix a 5-min error with a 2-hour one.
     for _h in EVALFIX_CLARKE_MARD_HORIZONS_MIN:
         for _zn in dts_grid.ZONE_NAMES:
             info_row(f'  ↳ dts_{_zn.upper()} @{_h}m',
@@ -1112,10 +1077,9 @@ def _render_validation_table(
                      prev_key=f'dts_{_zn}@{_h}', direction='none', show_absent=True)
     _blank()
 
-    # Kept whole: only thing scoring RATE OF CHANGE by region (Clarke/roc_corr don't).
-
-    # At VALIDATION_N_PATIENTS=100 that bin held ~11 units; 1 unit moved cgega_ap_hypo 0.09.
+    # Kept whole: the only rows scoring RATE OF CHANGE by region (Clarke/roc_corr don't).
     _section('Clinical Accuracy (CG-EGA)')
+    # The hypo bin holds few units, so cgega_ap_hypo moves in coarse steps.
     for _reg, _ap_sota in (('hypo', 80.0), ('eu', 90.0), ('hyper', 85.0)):
         _ap = val_metrics.get(f'cgega_ap_{_reg}')
         higher_row(f'cgega_AP @{_reg}',
@@ -1139,7 +1103,7 @@ def _render_validation_table(
     _blank()
 
     _section('Longitudinal Excursions & TIR')
-    # pred_tir / true_tir are CSV-only: tir_abs_err is their difference and the figure that moves.
+    # pred_tir / true_tir are CSV-only; tir_abs_err is their difference.
     tir_e = val_metrics.get('tir_err')
     lower_row('tir_abs_err', (tir_e * 100.0) if tir_e is not None else None,
               5.0, fmt='{:.2f}', unit='%', warn_mult=2.0,
@@ -1169,8 +1133,6 @@ def _render_validation_table(
                prev_key='hyper_precision', prev_scale=100.0)
 
     # Per horizon, DISJOINT 30-min buckets: pooled pair hides a 30-min hit missed at 120-min.
-
-    # Bar DECLINES with horizon (_excursion_target): near fixed by IOB, far horizon info-limited.
     for _h in _excursion_bucket_horizons(PREDICTION_PATCHES):
         _hn = val_metrics.get(f'hypo_n_steps@{_h}')
         higher_row(f'  ↳ hypo_recall @{_h}m'
@@ -1199,9 +1161,7 @@ def _render_validation_table(
                    prev_key=f'hyper_precision@{_h}', prev_scale=100.0, show_absent=True)
     _blank()
 
-    # BOTH sides: nocturnal hypo is the roll's use case, low-everywhere trades away hyper.
-
-    # Night RMSEs live in rolled @180+; night_clarke/mard/cgega duplicate on a subset, CSV-only.
+    # Both sides: low-everywhere trades away hyper; other night_* rows are CSV-only.
     _section('Nocturnal Validation Metrics')
     night_hr = val_metrics.get('night_hypo_recall')
     higher_row(f"night_hypo_recall({val_metrics.get('night_hypo_n_steps', 0)}st)",
@@ -1279,16 +1239,13 @@ def _render_validation_table(
         _blank()
 
     # Diagnostic, co-trains trunk, feeds no loss; thresholds are clock-usability, not external SOTA.
-
-    # Chance at random phase: mae 6h, acc +-1h 8%, +-2h 17%, 4-bin 25%; can't split bias/std/miss.
     _section('Time-of-day probe (diagnostic)')
+    # Chance at random phase: mae 6h, acc +-1h 8%, +-2h 17%, 4-bin 25%; can't split bias/std/miss.
     lower_row('tod mae', val_metrics.get('tod_mae_h'), 1.5,
               fmt='{:.2f}', unit=' h', warn_mult=2.0, prev_key='tod_mae_h')
     lower_row('  ↳ mae @high confidence', val_metrics.get('tod_mae_hiconf'), 1.0,
               fmt='{:.2f}', unit=' h', warn_mult=2.0, prev_key='tod_mae_hiconf')
-    # tod_acc_*/tod_gross_rate are ALREADY percentages (_run_validation scales); no _pct/prev_scale.
-
-    # Either would double-scale: a 16.3% clock would render 1630.00% and tier GREEN above 60% bar.
+    # tod_acc_*/tod_gross_rate are ALREADY percentages: _pct or prev_scale would double-scale them.
     higher_row('tod acc ±1h', val_metrics.get('tod_acc_1h'),
                60.0, fmt='{:.2f}', unit='%', warn_gap=20.0,
                prev_key='tod_acc_1h')
@@ -1513,15 +1470,13 @@ def _build_optimizers(
     (bg_head[-1]/time_head[-1]) keeps constant decay. Kendall-Gal log-sigma own an AdamW
     group at wd=0, off model so the EMA never touches them.
     """
-    # No norm follows output projections, so AdamC's <g,x>=0 analysis excludes them (sec 6).
-
-    # Identified by object identity; everything else 2D is a normalized matrix.
+    # No norm follows output projections, so AdamC excludes them (sec 6); other 2D are normalized.
     output_weight_ids = {id(model.bg_head[-1].weight)}
     if getattr(model, "time_head", None) is not None:
         output_weight_ids.add(id(model.time_head[-1].weight))
 
-    muon_normalized = []   # normalized matrices — get the gamma_t/gamma_max decay correction
-    muon_output = []       # output projections — plain (uncorrected) decay
+    muon_normalized = []
+    muon_output = []
     adam_params = []
     # The step map is 2D but no weight matrix: Muon would orthogonalise it and decay pulls it to 0.
     step_params = [model.step_weight]
@@ -1544,9 +1499,7 @@ def _build_optimizers(
         )
         kendall_params.append(param)
 
-    # Normalized group carries base_weight_decay+wd_corrected so _update_lr can rescale each step.
-
-    # Correction off: both equal MUON_WEIGHT_DECAY, same as one group (momentum bufs are per-param).
+    # _update_lr rescales the wd_corrected group; with correction off both groups act as one.
     muon_groups = [
         {"params": muon_normalized, "weight_decay": MUON_WEIGHT_DECAY,
          "base_weight_decay": MUON_WEIGHT_DECAY, "wd_corrected": True},
@@ -1688,9 +1641,7 @@ def _write_training_summary(
 
 VAL_BATCH_SIZE = 8
 
-# Output channels every eval path announces; a strict subset evaluates a plan never trained under.
-
-# An un-announced maskable slot reads as normalize(0), a legal value, so nothing raises.
+# Every eval path announces these; an un-announced slot reads as normalize(0), so nothing raises.
 _ANNOUNCE_CHANNELS = tuple(sorted(CHANNEL_TO_FEAT))
 
 
@@ -1792,9 +1743,7 @@ def _run_counterfactual_probe(
             n_ctx = int(sample['n_context_patches'])
             bf = sample['bg_formula_data']
             icr = float(sample['icr'])
-            # Baseline/perturbed arms share context; a masked patch moves both by one fake value.
-
-            # No length floor (unlike rolling): a two-arm diff shifts together, not compounding.
+            # Arms share the context, so no length floor (unlike rolling); a diff cancels the shift.
             context = _reconstruct_context_from_patch(
                 sample['patches'], n_ctx, min_patches=1)
             if context is None:
@@ -1817,7 +1766,7 @@ def _run_counterfactual_probe(
             ins_true_t = torch.from_numpy(
                 ins_norm.reshape(PREDICTION_PATCHES, PATCH_SIZE))
 
-            baseline = _forecast(carb_true_t, ins_true_t)     # (P*S,)
+            baseline = _forecast(carb_true_t, ins_true_t)
 
             carb_d = [_forecast(_renorm(carb_raw + c, carb_m, carb_s), ins_true_t)
                       - baseline for c in carb_curves]
@@ -2049,9 +1998,7 @@ def _forecast_fan_columns(
             if curve is not None:
                 point = _alarm_point_at_tau(curve, tau)
                 if point is None:
-                    # Band edge at tau never dipped below threshold: zero det/fa are measurements,
-
-                    # lead time of an alarm that never fired is not, and stays absent.
+                    # Never fired: det/fa of 0 are measured, lead time is absent.
                     det = 0.0 if curve.deployed.n_events > 0 else None
                     fa = 0.0 if observed_days else None
                 else:
@@ -2090,13 +2037,13 @@ def _slot_cross_window_loss(
     """
     pk = torch.softmax(logits_k[:, 0, :], dim=-1)
     pn = torch.softmax(logits_next[:, 0, :], dim=-1)
-    rk = time_of_day_resultant(pk, TIME_PROBE_N_BINS)                      # (B, 2)
-    rn = time_of_day_resultant(pn, TIME_PROBE_N_BINS)                      # (B, 2)
-    dtheta = advance_hours.to(rk.dtype) * (2.0 * math.pi / 24.0)           # (B,)
+    rk = time_of_day_resultant(pk, TIME_PROBE_N_BINS)
+    rn = time_of_day_resultant(pn, TIME_PROBE_N_BINS)
+    dtheta = advance_hours.to(rk.dtype) * (2.0 * math.pi / 24.0)
     cos_d, sin_d = torch.cos(dtheta), torch.sin(dtheta)
     rc = rk[:, 0] * cos_d - rk[:, 1] * sin_d
     rs = rk[:, 0] * sin_d + rk[:, 1] * cos_d
-    per = (rc - rn[:, 0]) ** 2 + (rs - rn[:, 1]) ** 2                      # (B,)
+    per = (rc - rn[:, 0]) ** 2 + (rs - rn[:, 1]) ** 2
     vf = valid.to(per.dtype)
     return (per * vf).sum() / vf.sum().clamp(min=1.0)
 
@@ -2380,12 +2327,11 @@ def _accumulate_validation_view(
         .float().reshape(-1, n_p, PATCH_SIZE)
     )
 
-    # pred_bg: the SOLE headline forecast.
-    pred_bg = _median_to_mgdl(median)                            # (B_fc, P*S)
+    pred_bg = _median_to_mgdl(median)
 
     # Median roughness (risk space): mean |delta^2| over the flat horizon + last patch.
-    m_flat = median.reshape(B_fc, -1)                           # (B_fc, P*S) patch-major
-    d2 = m_flat[:, 2:] - 2.0 * m_flat[:, 1:-1] + m_flat[:, :-2]  # (B, P*S-2)
+    m_flat = median.reshape(B_fc, -1)
+    d2 = m_flat[:, 2:] - 2.0 * m_flat[:, 1:-1] + m_flat[:, :-2]
     agg['median_rough_abs_sum'] = agg.get('median_rough_abs_sum', 0.0) + float(d2.abs().sum())
     agg['median_rough_cnt'] = agg.get('median_rough_cnt', 0.0) + float(d2.numel())
     _far0 = (n_p - 1) * PATCH_SIZE - 1                     # first delta^2 in last patch
@@ -2395,12 +2341,11 @@ def _accumulate_validation_view(
     agg['median_rough_far_cnt'] = agg.get('median_rough_far_cnt', 0.0) + float(d2_far.numel())
 
     # Band edges in mg/dL: f_inv is elementwise, so invert the whole fan ONCE and index.
-    conf_full = kovatchev_f_inv(q_tau)                           # (B_fc, P, S, 7) mg/dL
+    conf_full = kovatchev_f_inv(q_tau)
     q_lo = conf_full[..., _TAU_LO_IDX].reshape(B_fc, -1)
     q_hi = conf_full[..., _TAU_HI_IDX].reshape(B_fc, -1)
     q_inner_lo = conf_full[..., _TAU_INNER_LO_IDX].reshape(B_fc, -1)
     q_inner_hi = conf_full[..., _TAU_INNER_HI_IDX].reshape(B_fc, -1)
-    # Clinical hypo/hyper ALARM band edges (τ=HYPO/HYPER_ALARM_QUANTILE_TAU lower/upper).
     q_hypo_lo = conf_full[..., _HYPO_BAND_IDX].reshape(B_fc, -1)
     q_hyper_hi = conf_full[..., _HYPER_BAND_IDX].reshape(B_fc, -1)
     q_mgdl = {'lo': q_lo, 'hi': q_hi,
@@ -2482,9 +2427,7 @@ def _run_validation(
     # Materialized val samples reused by the counterfactual probe (avoids re-running the simulator).
     val_samples_ordered: list[dict] = []
 
-    # Time-of-day probe, over the WHOLE val set: needs the full residual distribution.
-
-    # tod_* decode the first horizon patch, scored vs that patch's own true hour.
+    # Time-of-day probe over the WHOLE val set: tod_* score the first horizon patch's own hour.
     tod_adv = _PATCH_HOURS                            # phase advance per patch
     tod_pred_hours: list[torch.Tensor] = []
     tod_true_hours: list[torch.Tensor] = []
@@ -2512,19 +2455,15 @@ def _run_validation(
             median = median.float()
             B_batch = median.shape[0]
 
-            # Time-of-day probe (diagnostic, never in loss/selection).
-
-            # Decodes the first horizon patch to hour+confidence R, scored vs its true hour.
+            # Diagnostic, never in loss/selection: hour and confidence R of the first horizon patch.
             if time_pred is not None:
-                hours0, R0 = time_of_day_decode_bins(time_pred[:, 0, :], TIME_PROBE_N_BINS)  # (B,)
+                hours0, R0 = time_of_day_decode_bins(time_pred[:, 0, :], TIME_PROBE_N_BINS)
                 tod_pred_hours.append(hours0.detach().cpu())
                 tod_true_hours.append(slot_hour[:, 0].detach().cpu())
                 tod_conf_vals.append(R0.detach().cpu())
                 tod_jump_vals.append(time_inter_patch_jump_hours(
                     time_pred, TIME_PROBE_N_BINS, tod_adv).detach().cpu())
-                # Cross-window no-jump witness: 2nd forward on window k+1 (teacher-forced),
-
-                # measures |clock diff - true gap|; shares n_ctx/padding, runs under k+1's OWN mask.
+                # Cross-window no-jump witness: 2nd forward on window k+1 under k+1's OWN mask.
                 if TIME_PROBE_CROSS_WINDOW_WEIGHT > 0.0:
                     _nw = batch.get('next_window')
                     if _nw is not None and bool(_nw['valid'].any()):
@@ -2538,13 +2477,12 @@ def _run_validation(
                         _, _, _time_pred_next = model(
                             _nw_patches, _nw_attn, _nw_anchor, return_time=True)
                         # A boundary row pairs backward; the true gap comes off shipped clocks.
-
-                        # BOTH clock diffs: needs a SECOND wrap; +11.9h/-11.9h is 0.2h, not 23.8h.
                         _adv = circular_hour_residual(_nw_hour[:, 0], slot_hour[:, 0])
                         _hk, _ = time_of_day_decode_bins(time_pred[:, 0, :], TIME_PROBE_N_BINS)
                         _hn, _ = time_of_day_decode_bins(_time_pred_next[:, 0, :], TIME_PROBE_N_BINS)
+                        # BOTH clock diffs: needs a SECOND wrap; +11.9h/-11.9h is 0.2h, not 23.8h.
                         _xwin = circular_hour_residual(
-                            circular_hour_residual(_hn, _hk), _adv).abs()         # (B,)
+                            circular_hour_residual(_hn, _hk), _adv).abs()
                         tod_xwin_vals.append(_xwin[_nw_valid].detach().cpu())
             n_samples += B_batch
             for st, n_p in zip(states, _VALIDATION_VIEWS):
@@ -2707,13 +2645,11 @@ def _finalize_validation_view(st: dict[str, Any], n_p: int) -> dict[str, Any]:
         result[f'evalfix_mard@{h_min}'] = (
             100.0 * agg.get(f'evalfix_mard@{h_min}_sum', 0.0) / m_cnt if m_cnt > 0 else None)
 
-    # Marginal per-(h, τ) coverage of the 90% band.
     for h_min in COVERAGE_HORIZONS_MIN:
         c_cnt = agg.get(f'coverage90@{h_min}_cnt', 0.0)
         result[f'coverage90@{h_min}'] = (
             agg.get(f'coverage90@{h_min}_hit', 0.0) / c_cnt if c_cnt > 0 else None)
 
-    # Diagnostics: sign_balance (target 0.5) and inner50_cov (target 0.5).
     for h_min in COVERAGE_HORIZONS_MIN:
         s_cnt = agg.get(f'sign_balance@{h_min}_cnt', 0.0)
         result[f'sign_balance@{h_min}'] = (
@@ -2741,9 +2677,7 @@ def _finalize_validation_view(st: dict[str, Any], n_p: int) -> dict[str, Any]:
         result['trend_gain_beta'] = None
         result['trend_amp_ratio'] = None
 
-    # Excursion-magnitude amplitude: exc_amp_ratio=std(pred)/std(true) at true peak (target 1.0),
-
-    # exc_gain_beta=slope of pred on true (target 1.0); over/under fractions trade off on re-centre.
+    # exc_amp_ratio = std(pred)/std(true) at the true peak; exc_gain_beta = slope of pred on true.
     exc_n = agg.get('exc_cnt', 0.0)
     if exc_n > 0:
         s_pe = agg.get('exc_sum_pe', 0.0)
@@ -2770,23 +2704,18 @@ def _finalize_validation_view(st: dict[str, Any], n_p: int) -> dict[str, Any]:
 
     if conf_bands_list:
         # One decoded mg/dL fan over the forecast protocol, read twice.
-        fan_mgdl = np.concatenate(conf_bands_list, axis=0)         # (W, P*S, K)
-        fan_true = np.concatenate(conf_true_list, axis=0)          # (W, P*S)
+        fan_mgdl = np.concatenate(conf_bands_list, axis=0)
+        fan_true = np.concatenate(conf_true_list, axis=0)
 
-        # Conformal coverage probe (raw-vs-calibrated band coverage on a held-out val split).
         result.update(_conformal_val_probe(
             fan_mgdl, fan_true, np.concatenate(conf_last_list, axis=0)))
 
-        # Fan reshaped onto metrics.scoring's unit: one row per MASKED PATCH, (N,S,K), d+window.
-
-        # Protocol lays exactly one patch at each d=1..n_p per window: every bin fills.
+        # Rows are MASKED PATCHES (N,S,K): one per d=1..n_p per window, so every bin fills.
         P, S, K = n_p, PATCH_SIZE, N_QUANTILES
         q_fan = fan_mgdl.reshape(-1, P, S, K)
         t_fan = fan_true.reshape(-1, P, S)
         n_win = q_fan.shape[0]
-        # OBSERVED DAYS: false-alarm denominator, never a default. One decision per window over
-
-        # its whole zone, so exposure is n_win zones; an ISSUANCE rate at 5-min cadence issues more.
+        # OBSERVED DAYS, the false-alarm denominator: one decision per window over its whole zone.
         observed_days = n_win * (P * S * STEP_MINUTES / 60.0) / 24.0
         per_d_days = n_win * (min(P, _SHORT_PATCHES) * S * STEP_MINUTES / 60.0) / 24.0
         result.update(_forecast_fan_columns(
@@ -2853,7 +2782,6 @@ def _finalize_validation_view(st: dict[str, Any], n_p: int) -> dict[str, Any]:
     for _k, _v in cg_ega.cg_ega_fractions(_night_cgega_counts).items():
         result[f'night_cgega_{_k}'] = _v
 
-    # Tail-arm breakdown of the same forecast forward.
     result.update(_finalize_arm_groups(st['arm_sums'], st['arm_ns'], st['arm_counts']))
     return result
 
@@ -2992,9 +2920,7 @@ def _restore_weights(
     return ckpt
 
 
-# Each log has ONE column list, shared by header and row writer, so a metric can't shift the rest.
-
-# val_record (checkpoint) is a THIRD surface, not built from this list; extended by hand.
+# One column list per log, shared by header and writer; val_record is a THIRD, hand-kept surface.
 
 
 def _alarm_curve_taus() -> "list[float]":
@@ -3093,15 +3019,10 @@ def _val_log_columns() -> "list[tuple[str, int]]":
         ('tod_bias_h', 4), ('tod_std_h', 4), ('tod_p90_h', 4), ('tod_gross_rate', 4),
         ('tod_mae_hiconf', 4),
         ('tod_jump_h', 4), ('tod_xwin_jump_h', 4),
-        # fc_n counts the forecast windows scored.
         ('fc_n', 4),
-        # Strictly-proper scoring per d (=eh): crps mg/dL; winkler90 = interval score at alpha=.10.
-
-        # sharp90/sharp50 = mean band width, mg/dL; joint_cov90 = SIMULTANEOUS, below marginal.
+        # Per d (=eh): crps mg/dL, winkler90 = interval score at alpha=.10, sharp* = width mg/dL.
         *[(f'{fam}@{h}', 4) for fam in FAN_SCORE_FAMILIES for h in eh],
-        # Hypo alarm curve, swept over tau: det=fraction alarmed, fa_day=false alarms/day,
-
-        # lead_min=MEDIAN lead (mean tail-dominated); pooled (max over zone) + per-d (own counts).
+        # Hypo alarm over tau: det fraction alarmed, fa_day false alarms/day, lead_min MEDIAN lead.
         ('alarm_hypo_n_events', 4),
         *[(f'alarm_hypo_det@{_tau_tag(t)}', 4) for t in at],
         *[(f'alarm_hypo_fa_day@{_tau_tag(t)}', 4) for t in at],
@@ -3110,7 +3031,6 @@ def _val_log_columns() -> "list[tuple[str, int]]":
         *[(f'alarm_hypo_det@{_tau_tag(t)}@{h}', 4) for t in at for h in eh],
         *[(f'alarm_hypo_fa_day@{_tau_tag(t)}@{h}', 4) for t in at for h in eh],
         *[(f'alarm_hypo_lead_min@{_tau_tag(t)}@{h}', 2) for t in at for h in eh],
-        # Per-horizon excursion buckets.
         *[(f'hypo_recall@{h}', 4) for h in eh],
         *[(f'hypo_precision@{h}', 4) for h in eh],
         *[(f'hypo_n_steps@{h}', 4) for h in eh],
@@ -3352,7 +3272,6 @@ def train(
     with open(os.path.join(log_dir, 'resolved_config.json'), 'w') as f:
         json.dump(training_config, f, indent=2)
 
-    # Training log CSV — header and row from the one shared column spec.
     _train_columns = _train_log_columns()
     train_log_path = os.path.join(log_dir, 'training_log.csv')
     # A run always starts fresh, so always write a fresh header.
@@ -3362,10 +3281,8 @@ def train(
     if not train_log_exists:
         train_log_writer.writerow([name for name, _ in _train_columns])
 
-    # Validation log CSV.
     val_log_path = os.path.join(log_dir, 'validation_log.csv')
     _val_columns = _val_log_columns()
-    # A run always starts fresh, so always write a fresh header.
     val_log_exists = False
     val_log_file = open(val_log_path, 'a' if val_log_exists else 'w', newline='')
     val_log_writer = csv.writer(val_log_file)
@@ -3406,10 +3323,9 @@ def train(
             k: (v.to(device, non_blocking=True) if isinstance(v, torch.Tensor) else v)
             for k, v in batch['bg_formula_data'].items()
         }
-        # The horizon: anchor, per-patch true hour, and raw mg/dL targets.
         anchor_bg = bg_formula['last_bg'].float()                     # (B,) mg/dL
         slot_hour = bg_formula['slot_hour'].float()                   # (B, P) hours
-        targets = batch['targets'].to(device, non_blocking=True).float()   # (B, P, S)
+        targets = batch['targets'].to(device, non_blocking=True).float()   # (B, P, S) mg/dL
 
         # Cross-window probe input (window k+1), probe-only overhead, skipped when penalty is off.
         next_window = None
@@ -3468,7 +3384,6 @@ def train(
 
         # Wrapped so a non-finite loss or exception (CUDA fault from NaN) routes to skip/restore.
         try:
-            # Forward (fp32-native — no autocast).
             q_tau, median, time_pred = model(patches, attn_mask, anchor_bg, return_time=True)
             q_tau = q_tau.float()
             median = median.float()
@@ -3476,9 +3391,7 @@ def train(
             # f is applied to the target once, in the loss.
             loss_total, parts = risk_total_loss(q_tau, median, targets, weighting)
 
-            # TOD probe loss, on BACKWARD tensor only; loss_total/selection stay on BG accuracy.
-
-            # Target: each horizon patch's TRUE hour; loss_tod is a witness, nothing gates on it.
+            # TOD probe loss rides the BACKWARD tensor only; loss_total and selection ignore it.
             _tod_extra = loss_total.new_zeros(())
             _tod_loss_val = float('nan')    # per-patch CE (logged as loss_tod)
             _tod_xwin_val = float('nan')    # cross-window penalty alone (logged as loss_tod_xwin)
@@ -3489,11 +3402,7 @@ def train(
                 )
                 _tod_loss_val = float(_tod_ce.detach())
                 _tod_loss = _tod_ce
-                # Cross-window phase-advance penalty: 2nd forward on k+1 couples two INDEPENDENT
-
-                # clocks; the advance is per SAMPLE, negative where the pair shifts backward.
-
-                # Rides _tod_extra only, masked+subsampled; inside try, so a non-finite propagates.
+                # Cross-window penalty: forward on k+1, per-SAMPLE advance (negative if backward).
                 if (next_window is not None
                         and TIME_PROBE_CROSS_WINDOW_WEIGHT > 0.0
                         and bool(next_window['valid'].any())):
@@ -3502,9 +3411,7 @@ def train(
                              else max(1, math.ceil(TIME_PROBE_CROSS_WINDOW_FRACTION * B_nw)))
                     nw_valid_s = next_window['valid'][:n_sub]
                     if bool(nw_valid_s.any()):
-                        # k+1's own mask, not k's: share n_ctx (mask SHAPE), not the masked set.
-
-                        # This grad reaches trunk: wrong mask trains it to read withheld patches.
+                        # k+1's own mask: a wrong one trains the trunk to read withheld patches.
                         nw_mask = next_window['attn_mask'][:n_sub]
                         _assert_mask_is_this_window(
                             next_window['patches'][:n_sub], nw_mask,
@@ -3571,7 +3478,6 @@ def train(
         else:
             loss_ema = LOSS_EMA_ALPHA * loss_ema + (1.0 - LOSS_EMA_ALPHA) * loss_val
 
-        # ---- Logging ----
         if step % log_interval == 0:
             cur_lr_muon = muon_opt.param_groups[0]['lr']
             cur_lr_adam = adam_opt.param_groups[0]['lr']
@@ -3653,9 +3559,7 @@ def train(
             def _r(x: float | None, n: int = 4) -> float | None:
                 return round(x, n) if isinstance(x, (int, float)) else None
 
-            # THIRD SURFACE: in every checkpoint's val_history, NOT built from _val_log_columns().
-
-            # Keeps native ints where CSV rounds; extended BY HAND alongside every CSV addition.
+            # THIRD SURFACE, not built from _val_log_columns(); extend BY HAND with each CSV column.
             val_record = {
                 'step': step,
                 'val_loss_total': round(val_metrics['val_loss_total'], 6),
@@ -3736,7 +3640,6 @@ def train(
                 'tod_mae_hiconf': _r(val_metrics.get('tod_mae_hiconf')),
                 'tod_jump_h': _r(val_metrics.get('tod_jump_h')),
                 'tod_xwin_jump_h': _r(val_metrics.get('tod_xwin_jump_h')),
-                # How much of the val set each protocol saw.
                 'fc_n': val_metrics.get('fc_n'),
                 'tbr_err': _r(val_metrics.get('tbr_err')),
                 'tar_err': _r(val_metrics.get('tar_err')),
@@ -3750,7 +3653,6 @@ def train(
                 val_record[f'evalfix_clarke_A@{h}'] = _r(val_metrics.get(f'evalfix_clarke_A@{h}'))
                 val_record[f'dts_a@{h}'] = _r(val_metrics.get(f'dts_a@{h}'))
 
-            # Families the CSV carried and this didn't: 24 excursion buckets, 12+6 nocturnal.
             _eh_rec = _excursion_bucket_horizons(PREDICTION_PATCHES)
             for h in _eh_rec:
                 for _k in ('hypo_recall', 'hypo_precision', 'hypo_n_steps',
@@ -3770,9 +3672,7 @@ def train(
             for h in _eh_rec:
                 for _k in FAN_SCORE_FAMILIES:
                     val_record[f'{_k}@{h}'] = _r(val_metrics.get(f'{_k}@{h}'))
-            # Alarm twice: pooled operating point (deployed decision) + per-d curves under it.
-
-            # Pooled score is a max over the forecast zone, doesn't move when one d stops detecting.
+            # Pooled point is a max over the zone; per-d curves show one d losing detection.
             val_record['alarm_hypo_n_events'] = val_metrics.get('alarm_hypo_n_events')
             for _sfx in ('', *[f'@{h}' for h in _eh_rec]):
                 for _t in _alarm_curve_taus():
@@ -3807,7 +3707,6 @@ def train(
                 )
                 print(f"  [Checkpoint] saved best model (val_loss={val_total:.4f})")
 
-        # ---- Checkpointing ----
         if checkpoint_interval < 999999 and step % checkpoint_interval == 0 and step > 0:
             path = os.path.join(ckpt_dir, f't1dmai_step_{step}.pt')
             torch.save(

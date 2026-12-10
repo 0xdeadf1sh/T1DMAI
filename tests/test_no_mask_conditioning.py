@@ -1,7 +1,4 @@
-"""One announcement bit; no conditioned/unconditioned dichotomy.
-
-``z=0`` in a withheld bg slot decodes to an ordinary reading (~142 mg/dL), not a
-sentinel — so the masked set is ANNOUNCED, never inferred from position."""
+"""A withheld bg slot's ``z=0`` decodes to an ordinary ~142 mg/dL: the masked set is ANNOUNCED."""
 
 import numpy as np
 import torch
@@ -70,10 +67,7 @@ def test_build_sample_no_reveal_mask_and_patch_width():
 
 
 def test_masked_patches_withhold_bg_and_announce_the_bit(monkeypatch):
-    """The trap: no announce loop writes the bit, so left at its 0.0 init it announces
-    a withheld patch as OBSERVED, at the right shapes and with a legal-looking z in
-    the bg slot. Assert it REPRODUCES the mask, not that it is somewhere non-zero.
-    Gap-free windows; test_context_gaps covers the gap write."""
+    """No announce loop writes the bit, so at its 0.0 init a withheld patch reads as OBSERVED."""
     import config
     from data import T1DMDataset, BG_MASKED_FEAT
     from config import PATCH_SIZE, N_INPUT_FEATURES, CHANNEL_TO_FEAT, PREDICTION_PATCHES
@@ -108,7 +102,6 @@ def test_masked_patches_withhold_bg_and_announce_the_bit(monkeypatch):
         assert int(masked.sum()) == PREDICTION_PATCHES
         n_masked_seen += int(masked.sum())
 
-        # per-patch bit, step-major: all PATCH_SIZE columns of the bg_masked feat
         bit = feat_grid[:, :, BG_MASKED_FEAT]
         assert np.array_equal(bit, np.repeat(masked[:, None], PATCH_SIZE, axis=1)
                               .astype(np.float32)), (
@@ -163,7 +156,7 @@ def test_collate_no_reveal_mask(monkeypatch):
     assert int(batch['patches'].shape[-1]) == PATCH_DIM == 24, \
         f"batch patch last-dim {batch['patches'].shape[-1]} != PATCH_DIM {PATCH_DIM}"
 
-    bit = batch['patches'][..., BG_MASKED_FEAT::N_INPUT_FEATURES]   # (B, max_T, S)
+    bit = batch['patches'][..., BG_MASKED_FEAT::N_INPUT_FEATURES]
     assert bit.shape[-1] == PATCH_SIZE
     max_T = batch['patches'].shape[1]
     expected = list(range(max_T - PREDICTION_PATCHES, max_T))

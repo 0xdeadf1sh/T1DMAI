@@ -1,8 +1,4 @@
-"""``train.py`` under the blind policy (``config.BLIND`` / ``--blind``).
-
-Pins: the validation batch is blind on the horizon only; the counterfactual section
-renders only when the probe ran; a resume refuses the other policy.
-"""
+"""``train.py`` under the blind policy (``config.BLIND`` / ``--blind``)."""
 
 import pytest
 import torch
@@ -27,7 +23,6 @@ def stats():
 
 @pytest.fixture(scope='module')
 def blind_batch(stats):
-    """What the fork's validation sees."""
     ds = T1DMDataset(master_seed=SEED, total_steps=N_SAMPLES, batch_size=1,
                      normalization_stats=stats, patient_uniform_sample_prob=0.0,
                      blind=True)
@@ -40,11 +35,7 @@ def _dose_cells(patches: torch.Tensor, rows, cols) -> dict[int, torch.Tensor]:
 
 
 def test_the_validation_batch_is_blind_on_the_horizon_and_only_there(blind_batch, stats):
-    """Validation forwards the dataset's own sample, so the dataset must blind the horizon.
-
-    Withhold only bg and the clinical suite measures a conditioned forecast this model
-    never trains on; blind the context too and the evidence is destroyed.
-    """
+    """Validation forwards the dataset's own sample, so the dataset must blind the horizon."""
     fill = zero_dose_fill(stats)
     plain_ds = T1DMDataset(master_seed=SEED, total_steps=N_SAMPLES, batch_size=1,
                            normalization_stats=stats, patient_uniform_sample_prob=0.0)
@@ -76,10 +67,7 @@ def test_the_validation_batch_is_blind_on_the_horizon_and_only_there(blind_batch
 
 
 def test_the_counterfactual_section_renders_only_when_the_probe_ran():
-    """A blind model reads a perturbed dose as constant, so cf_insulin_sign would sit at
-    chance — the signature of a model that stopped responding to insulin. The probe is
-    skipped under blind, and its section must vanish rather than render as blanks.
-    """
+    """A blind model reads a perturbed dose as constant, so cf_insulin_sign would sit at chance."""
     synthetic = {'cf_n': 96, 'cf_carb_sign': 0.94, 'cf_insulin_sign': 0.88,
                  'cf_insulin_monotonic': 0.71,
                  'cf_carb_monotonic': 0.8, 'cf_carb_gain': 0.7, 'cf_insulin_gain': 0.6,
@@ -106,8 +94,7 @@ def _resume_ckpt(blind: bool) -> dict:
 
 
 def test_a_resume_refuses_the_other_policy():
-    """Weights trained under one policy, resumed under the other, train a model whose
-    stamp names neither."""
+    """Resuming under the other policy trains a model whose stamp names neither."""
     for stored, run in ((True, False), (False, True)):
         with pytest.raises(SystemExit) as exc:
             train._check_resume_architecture(_resume_ckpt(stored), 'x.pt', blind=run)
@@ -117,11 +104,7 @@ def test_a_resume_refuses_the_other_policy():
 
 
 def test_the_conformal_fit_refuses_a_policy_it_was_not_asked_for():
-    """The flag and the checkpoint's stamp must agree, both ways.
-
-    This is the delta that SHIPS: fitted under the wrong policy it is a wrong interval
-    on the phone, not a wrong figure on a page, and nothing downstream can tell.
-    """
+    """This delta SHIPS: fitted under the wrong policy it is a wrong interval on the phone."""
     import calibrate_conformal as C
 
     blind_ck = {'training_config': {'masked_channel_policy':
@@ -137,13 +120,11 @@ def test_the_conformal_fit_refuses_a_policy_it_was_not_asked_for():
 
 
 def _guard_module():
-    """``calibrate_conformal.py`` holds the policy guard."""
     import calibrate_conformal
     return calibrate_conformal
 
 
 def _ckpt(policy) -> dict:
-    """A checkpoint's ``training_config``, with or without the policy key."""
     tc = {}
     if policy is not None:
         tc['masked_channel_policy'] = policy
@@ -151,8 +132,7 @@ def _ckpt(policy) -> dict:
 
 
 def test_a_blind_checkpoint_is_refused_by_a_conditioned_fit():
-    """The shipping direction: a blind ``train.py`` run writes 'blind', and a fit without
-    ``--blind`` announces doses on the span it predicts."""
+    """The shipping direction: a fit without ``--blind`` announces doses on its predicted span."""
     F = _guard_module()
     with pytest.raises(SystemExit) as exc:
         F._check_policy(_ckpt(masked_channel_policy(blind=True)), blind=False)
@@ -163,8 +143,7 @@ def test_a_blind_checkpoint_is_refused_by_a_conditioned_fit():
 
 
 def test_a_conditioned_checkpoint_is_refused_by_a_blind_fit():
-    """An equality, not a one-sided blacklist: "refuse 'blind'" passes every test above
-    and ships a blind-fitted band on a conditioned checkpoint."""
+    """An equality, not a one-sided blacklist: refusing only 'blind' ships a blind-fitted band."""
     F = _guard_module()
     for stored in (masked_channel_policy(blind=False), None):
         with pytest.raises(SystemExit):
@@ -172,8 +151,7 @@ def test_a_conditioned_checkpoint_is_refused_by_a_blind_fit():
 
 
 def test_an_unstamped_checkpoint_reads_as_announced():
-    """Absence is information, not ignorance: a blind run always stamps the key, so an
-    unstamped checkpoint was trained announced — as every checkpoint on disk was."""
+    """A blind run always stamps the key, so an unstamped checkpoint was trained announced."""
     F = _guard_module()
     assert F._check_policy(_ckpt(None), blind=False) == masked_channel_policy(blind=False)
     assert F._check_policy({}, blind=False) == masked_channel_policy(blind=False)

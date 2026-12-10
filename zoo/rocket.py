@@ -1,7 +1,4 @@
-"""MiniRocket (Dempster et al. 2021): random dilated kernels over 6 h, then ridge per zone step.
-
-Channels are glucose, insulin and carbohydrate; bands are residual quantiles on the cal block.
-"""
+"""MiniRocket (Dempster et al. 2021): random dilated kernels over 6 h, then ridge per zone step."""
 from __future__ import annotations
 
 from itertools import combinations
@@ -248,7 +245,6 @@ class MiniRocket(Forecaster):
         self.coef = coef
 
     def _select_alpha(self, A_c, R_c, val: Windows) -> np.ndarray:
-        """Per zone step, the grid alpha with the lowest RMSE on ``val``."""
         grid = float(A_c[0, 0]) * ALPHA_GRID
         path = torch.stack(list(ridge_path(A_c, R_c, self.mu, self.inv, self.n_rocket, grid)), 1)
         pred = self._delta(val, path.reshape(len(path), -1)).reshape(len(val), len(grid), ZONE)

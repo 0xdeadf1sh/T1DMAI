@@ -1,8 +1,7 @@
 """Render a leaderboard predictions.parquet from a finetuned checkpoint.
 
 Keys, row order and dtypes are the template's; a horizon short of full coverage
-is written all-null. Built at the CHECKPOINT's architecture, not config.py's.
-"""
+is written all-null. Built at the CHECKPOINT's architecture, not config.py's."""
 
 import argparse
 import os
@@ -89,10 +88,7 @@ def parse_args() -> argparse.Namespace:
 def _read_template(
     path: str, every: int, horizons: tuple
 ) -> tuple[object, np.ndarray, np.ndarray, np.ndarray]:
-    """``(table, source_file, id, epoch_seconds)``; the table is written back into.
-
-    A file with no ``pred_*`` column (``test.parquet`` itself) is read as its three key columns
-    and given empty ones, so it serves as its own template."""
+    """``(table, source_file, id, epoch_seconds)``; the table is written back into."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
@@ -285,7 +281,6 @@ def _apply_ladder(
 def _write(
     table: object, pred: np.ndarray, n_rows: int, horizons: tuple, out_path: str
 ) -> int:
-    """Template table with ``pred_*`` replaced; a column short of full coverage goes null."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
@@ -322,7 +317,6 @@ def _write(
 
 
 def _append_quantiles(path: str, qpred: np.ndarray, horizons: tuple, levels: tuple) -> None:
-    """Add ``q{100τ:02d}_{m}`` columns to the written file; NaN rows become null."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
@@ -338,7 +332,6 @@ def _append_quantiles(path: str, qpred: np.ndarray, horizons: tuple, levels: tup
 
 def _write_dense(table: object, dense: np.ndarray, qdense: np.ndarray, levels: tuple,
                  out_path: str) -> None:
-    """Key columns plus ``pred_{m}`` and ``q{100τ:02d}_{m}`` for every 5-min step ``m``."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 

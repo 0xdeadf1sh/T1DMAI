@@ -1,8 +1,6 @@
 """Region-binned (Mondrian) split-conformal recalibration of the BG quantile fan.
-
 Bins on where the forecast is HEADING (median line's last-patch mean), not last observed BG.
-Below n=39 a bin takes the MARGINAL delta (n>=19 for any offset); only FORECAST ships.
-"""
+Below MIN_N_OWN_FIT a bin takes the MARGINAL delta; only FORECAST ships."""
 from __future__ import annotations
 
 import numpy as np
@@ -30,10 +28,7 @@ def bin_label(b: int) -> str:
 
 def forecast_destination(q: np.ndarray, median_idx: int) -> np.ndarray:
     """Where each window's forecast is HEADING, mg/dL — the region variable.
-
-    ``q`` (N,S,K) mg/dL fan ascending in K; mean of the ``median_idx`` column over the last
-    ``DESTINATION_STEPS`` steps. Invariant under conformal correction, which holds the median fixed.
-    """
+    Invariant under conformal correction, which holds the median fixed."""
     assert q.ndim == 3, q.shape
     return q[:, -DESTINATION_STEPS:, median_idx].mean(axis=1).astype(np.float64)
 
@@ -57,11 +52,8 @@ def fit_mondrian(cal_q: np.ndarray, cal_true: np.ndarray, cal_bin: np.ndarray,
                  levels: tuple[float, ...], median_idx: int,
                  patients=None, protocol: str = 'forecast',
                  verbose: bool = False) -> tuple[np.ndarray, np.ndarray, dict]:
-    """Fit one conformal correction per region bin, plus the marginal baseline.
-
-    Gives delta (N_REGION_BINS,S,K), marginal (S,K), and a meta dict with n/n_patients/own_fit.
-    Marginal is both the thin-bin fallback and pre-Mondrian baseline, compared within one run.
-    """
+    """Fit one correction per region bin: delta (N_REGION_BINS,S,K), marginal (S,K), meta dict.
+    Marginal is both the thin-bin fallback and pre-Mondrian baseline, compared within one run."""
     assert cal_q.ndim == 3 and cal_true.ndim == 2, (cal_q.shape, cal_true.shape)
     N, S, K = cal_q.shape
     assert cal_true.shape == (N, S), (cal_true.shape, (N, S))
@@ -122,11 +114,8 @@ def fit_mondrian(cal_q: np.ndarray, cal_true: np.ndarray, cal_bin: np.ndarray,
 
 def apply_mondrian(q: np.ndarray, delta: np.ndarray, bin_idx: np.ndarray,
                    median_idx: int) -> np.ndarray:
-    """Apply fit_mondrian's (N_REGION_BINS,S,K) delta to a (N,S,K) mg/dL fan.
-
-    Windows GROUPED by bin_idx (N,), each group passed that bin's (S,K) slice; median column
-    untouched. A gathered per-window delta is never formed: apply_quantile_conformal asserts 2-D.
-    """
+    """Apply fit_mondrian's (N_REGION_BINS,S,K) delta to a (N,S,K) mg/dL fan, grouped by bin_idx.
+    A gathered per-window delta is never formed: apply_quantile_conformal asserts 2-D."""
     assert q.ndim == 3, q.shape
     N, S, K = q.shape
     assert delta.ndim == 3 and delta.shape == (N_REGION_BINS, S, K), (delta.shape, q.shape)
@@ -155,10 +144,7 @@ def mean_band_width(q: np.ndarray, lo_idx: int, hi_idx: int) -> float:
 
 def forecast_d_step_groups(n_pred_patches: int, patch_size: int) -> dict:
     """``{'d1': steps, ...}`` for the right-edge FORECAST protocol.
-
-    No right neighbour, so patch ``p`` sits at one-sided ``d = p + 1`` and every
-    step of that patch inherits it.
-    """
+    No right neighbour, so patch ``p`` sits at one-sided ``d = p + 1``."""
     return {f"d{p + 1}": np.arange(p * patch_size, (p + 1) * patch_size)
             for p in range(n_pred_patches)}
 
@@ -174,10 +160,8 @@ def bin_report(arms: dict, true: np.ndarray, bin_idx: np.ndarray,
                lo_idx: int, hi_idx: int, patients=None,
                step_groups: dict | None = None) -> list[dict]:
     """Per-bin coverage WITH its n, distinct-patient count and mean width, per arm.
-
-    ``arms`` {name: (N,S,K) fan}, all scored on the same windows. ``step_groups`` adds a
-    per-``d`` ``by_d`` block: pooling over ``d`` mixes difficulties and isn't a selection metric.
-    """
+    ``arms`` {name: (N,S,K) fan}, all scored on the same windows. ``step_groups`` adds a per-``d``
+    ``by_d`` block: pooling over ``d`` mixes difficulties and isn't a selection metric."""
     bin_idx = np.asarray(bin_idx, dtype=np.int64)
     rows_out: list[dict] = []
     for b in range(N_REGION_BINS):
@@ -188,7 +172,7 @@ def bin_report(arms: dict, true: np.ndarray, bin_idx: np.ndarray,
             if rows.size == 0:
                 rec['arms'][name] = {'cov': None, 'width': None}
                 continue
-            cov = conformal.band_coverage(q[rows], true[rows], lo_idx, hi_idx)  # (S,)
+            cov = conformal.band_coverage(q[rows], true[rows], lo_idx, hi_idx)
             rec['arms'][name] = {'cov': float(np.mean(cov)),
                                  'width': mean_band_width(q[rows], lo_idx, hi_idx)}
         if step_groups:
@@ -212,10 +196,7 @@ def bin_report(arms: dict, true: np.ndarray, bin_idx: np.ndarray,
 
 
 def print_bin_report(report: list[dict], target: float, title: str) -> None:
-    """Render :func:`bin_report` as a table — coverage never without n and width.
-
-    A ``by_d`` block prints under its bin; the row above is a summary, never selection.
-    """
+    """Render :func:`bin_report` as a table — coverage never without n and width."""
     arms = list(report[0]['arms']) if report else []
     head = f"{'region':>12} {'d':>4} {'n':>6} {'pats':>5} " + " ".join(
         f"{a[:9] + ' cov':>13} {a[:9] + ' wid':>13}" for a in arms)

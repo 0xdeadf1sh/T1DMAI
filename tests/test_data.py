@@ -1,7 +1,4 @@
-"""normalization.py and data.py — shapes, normalization, collation.
-Four input features ``[bg, carb, insulin, bg_masked]`` over THREE normalized channels:
-``bg_absolute`` in Kovatchev risk space, the other two log1p; feat 3 is a per-patch bit,
-no statistics. Targets are raw mg/dL BG of the ``PREDICTION_PATCHES`` horizon patches."""
+"""normalization.py and data.py — shapes, normalization, collation."""
 
 import math
 import numpy as np
@@ -23,10 +20,7 @@ def test_normalization_stats():
 
 
 def test_on_the_fly_knobs_reach_the_row_builder():
-    """``simulator_warmup_hours`` and ``patient_uniform_sample_prob`` change what is fitted.
-
-    Both are printed and stamped into the checkpoint, so an ignored one is a lie on disk.
-    """
+    """Both knobs are stamped into the checkpoint, so an ignored one is a lie on disk."""
     from normalization import compute_normalization_stats
 
     base = compute_normalization_stats(master_seed=5, n_patients=2)
@@ -39,7 +33,6 @@ def test_on_the_fly_knobs_reach_the_row_builder():
 
 
 def test_uniform_skill_patch_is_restored():
-    """The skill override is scoped to its block: the next row is the ordinary population."""
     from data import simulate_row
 
     plain = simulate_row(1000005)[0]['bg_observed']
@@ -58,8 +51,7 @@ def _get_stats():
 
 
 def test_channel_names_are_the_three_input_signals():
-    """The order pins every channel index in the project, so this is a literal pin,
-    not a count — and the two counts, 3 channels against 4 features, pin separately."""
+    """The order pins every channel index in the project, so this is a literal pin, not a count."""
     from config import N_INPUT_FEATURES
     from data import BG_MASKED_FEAT
     from normalization import (CHANNEL_NAMES, N_CHANNELS, SPARSE_LOG1P_CHANNELS,
@@ -78,7 +70,6 @@ def test_channel_names_are_the_three_input_signals():
 
 
 def _cwd_stats_or_skip() -> dict:
-    """The CWD ``normalization_stats.json``, whichever pool fitted it."""
     import os
     from normalization import load_normalization_stats, NORM_STATS_FILE
     if not os.path.exists(NORM_STATS_FILE):
@@ -87,10 +78,7 @@ def _cwd_stats_or_skip() -> dict:
 
 
 def test_normalization_stats_at_load_are_complete_and_nondegenerate():
-    """One entry per input channel, each with a strictly positive std.
-    A short file raises ``KeyError`` in ``data.py``, loud. A full file with ``std: 0.0``
-    does not: the pipeline divides by ``0 + 1e-8``, scaling that feat by ~1e8, and trains
-    to completion behind a plausible validation table."""
+    """A ``std: 0.0`` raises nothing downstream: x / (0 + 1e-8) scales that feat by ~1e8."""
     import json
     from normalization import (CHANNEL_NAMES, load_normalization_stats,
                                NORM_STATS_FILE)
@@ -104,7 +92,6 @@ def test_normalization_stats_at_load_are_complete_and_nondegenerate():
         assert math.isfinite(stats[name]['std']), f"non-finite std for {name}"
         assert stats[name]['std'] > 0.0, f"non-positive std for {name}"
 
-    # the loader itself must refuse both shapes, not just this file
     import tempfile
     with open(NORM_STATS_FILE) as f:
         good = json.load(f)
@@ -129,8 +116,6 @@ def test_normalization_stats_at_load_are_complete_and_nondegenerate():
 
 
 def test_normalize_denormalize_roundtrip():
-    """``denormalize(normalize(x))`` is the identity for dense and sparse channels
-    alike, and the numpy and torch branches agree."""
     import torch
     from normalization import (normalize, denormalize, CHANNEL_NAMES,
                                SPARSE_LOG1P_CHANNELS)
@@ -149,12 +134,10 @@ def test_normalize_denormalize_roundtrip():
     back_np = denormalize(norm, stats)
     np.testing.assert_allclose(back_np, raw, rtol=1e-4, atol=1e-3)
 
-    # the torch branch must match the numpy branch one-to-one
     back_torch = denormalize(torch.tensor(norm), stats)
     assert isinstance(back_torch, torch.Tensor)
     np.testing.assert_allclose(back_torch.numpy(), back_np, rtol=1e-5, atol=1e-5)
 
-    # the fixture must actually exercise the sparse path
     assert any(n in SPARSE_LOG1P_CHANNELS for n in CHANNEL_NAMES), \
         "no sparse channel present — log1p/expm1 path untested"
     max_err = float(np.abs(back_np - raw).max())
@@ -163,10 +146,7 @@ def test_normalize_denormalize_roundtrip():
 
 
 def test_bg_risk_roundtrip_and_last_bg_anchor():
-    """feat 0 is ``z(f(bg))``, so the two crossings must compose to the identity.
-    bg recovers through ``z → f_inv`` to ≈1e-3 relative, carb/insulin through
-    ``log1p → expm1`` near-exactly. ``last_bg_mgdl_from_context`` is the same inverse,
-    and the train and inference anchors must both go through it."""
+    """Feat 0 is ``z(f(bg))``, so the two crossings must compose to the identity."""
     import torch
     from normalization import normalize, denormalize, CHANNEL_NAMES
     from utils import last_bg_mgdl_from_context
@@ -177,7 +157,6 @@ def test_bg_risk_roundtrip_and_last_bg_anchor():
     carb_col = CHANNEL_NAMES.index('carb_intake')
     ins_col = CHANNEL_NAMES.index('insulin_combined')
 
-    # round-trip over a bg grid at fixed non-negative carb/insulin
     bg_grid = np.linspace(50.0, 350.0, 16, dtype=np.float32)
     raw = np.zeros((bg_grid.size, len(CHANNEL_NAMES)), dtype=np.float32)
     raw[:, bg_col] = bg_grid
@@ -190,7 +169,6 @@ def test_bg_risk_roundtrip_and_last_bg_anchor():
     np.testing.assert_allclose(back[:, carb_col], raw[:, carb_col], rtol=1e-4, atol=1e-3)
     np.testing.assert_allclose(back[:, ins_col], raw[:, ins_col], rtol=1e-4, atol=1e-3)
 
-    # a context whose rightmost bg cell is a chosen anchor's normalized value
     n_ctx = 4
     for bg_anchor in (72.0, 120.0, 245.0):
         cell = np.zeros((1, len(CHANNEL_NAMES)), dtype=np.float32)
@@ -248,8 +226,7 @@ def test_dataset_shapes():
 
 
 def test_masked_set_always_conditioned():
-    """On the horizon bg is zeroed while carb and insulin keep their announced values.
-    The masked set is read off the bg_masked bit and must be exactly the horizon."""
+    """On the horizon bg is zeroed while carb and insulin keep their announced values."""
     from data import BG_MASKED_FEAT, _build_sample, row_trajectory, simulate_row
     from config import (PATCH_SIZE, N_INPUT_FEATURES, PATCH_DIM, CHANNEL_TO_FEAT,
                         PREDICTION_PATCHES)
@@ -279,10 +256,8 @@ def test_masked_set_always_conditioned():
 
     carb_feat = CHANNEL_TO_FEAT[0]
     insulin_feat = CHANNEL_TO_FEAT[1]
-    # bg is the predicted target, always zeroed on a masked patch
     assert (feat_grid[masked, :, 0] == 0.0).all(), \
         "bg feat 0 must be zeroed on every masked patch"
-    # carb/insulin carry announced doses over the WHOLE window; some non-zero on a real trajectory.
     assert np.any(feat_grid[masked, :, carb_feat] != 0.0), \
         "carb feat 1 must carry true doses on the masked patches"
     assert np.any(feat_grid[masked, :, insulin_feat] != 0.0), \
@@ -303,7 +278,6 @@ def test_masked_set_always_conditioned():
 
 
 def test_pick_pred_start_step_uniform():
-    """Uniform window picker: patch-aligned, deterministic, legal-or-None."""
     from data import _pick_pred_start_step
     from config import PATCH_SIZE, PREDICTION_PATCHES
 
@@ -317,7 +291,6 @@ def test_pick_pred_start_step_uniform():
         assert s is not None
         assert s % PATCH_SIZE == 0, f"start {s} not patch-aligned"
         assert n_ctx * PATCH_SIZE <= s <= n_steps - room, f"start {s} out of legal range"
-        # the same seed must reproduce the pick bit for bit
         s2 = _pick_pred_start_step(n_steps, n_ctx, room, np.random.default_rng(seed))
         assert s == s2, f"non-deterministic pick at seed {seed}: {s} != {s2}"
         starts.add(s)
@@ -356,7 +329,6 @@ def test_collation_padding():
         n_pad = T - n_total
         if n_pad > 0:
             assert (patches[i, :n_pad] == 0).all(), f"Padding not zeroed for sample {i}"
-            # pad positions are blocked in attention, except the diagonal
             pad_mask = attn_mask[i, :n_pad, :].clone()
             pad_mask[torch.arange(n_pad), torch.arange(n_pad)] = False
             assert not pad_mask.any(), f"Padding rows (off-diagonal) should be blocked for sample {i}"
@@ -366,9 +338,7 @@ def test_collation_padding():
 
 
 def test_next_window_batch_shape_and_space():
-    """``next_window`` is window ``k`` shifted forward one horizon, built and normalized
-    entirely inside data.py. Its pred zone must keep bg zeroed, or future bg leaks.
-    At weight 0 the key is absent altogether."""
+    """The pred zone of ``next_window`` must keep bg zeroed, or future bg leaks."""
     from data import T1DMDataset, collate_fn
     from config import (PREDICTION_PATCHES, PATCH_DIM, N_INPUT_FEATURES,
                         NON_MASKABLE_FEATS,
@@ -418,9 +388,8 @@ def test_next_window_batch_shape_and_space():
            (nw['last_bg'] <= sim.BG_CLAMP_MAX + 1e-3).all(), \
         "next_window last_bg must be physical mg/dL"
 
-    # the shifted window's own pred zone keeps every NON_MASKABLE feat zeroed
     grid = nw['patches'].reshape(B, max_T, PATCH_DIM // N_INPUT_FEATURES, N_INPUT_FEATURES)
-    pred_grid = grid[:, max_T - PREDICTION_PATCHES:, :, :]      # (B, P, S, F)
+    pred_grid = grid[:, max_T - PREDICTION_PATCHES:, :, :]
     for feat_idx in NON_MASKABLE_FEATS:
         assert (pred_grid[..., feat_idx] == 0.0).all(), \
             f"shifted pred zone leaked a non-zero feat {feat_idx} (bg must stay zeroed)"

@@ -1,8 +1,4 @@
-"""48 h BG day figures (2 h and 8 h forecasts, conditioned) on fresh T1DMSIM patients.
-
-No event markers — the simulator's combined insulin carries no discrete events.
-Reuses day_curves.plot_day; sim bridge metrics/sim/sim_data.py; writes sim/figures/sim_day{k}.png.
-"""
+"""48 h BG day figures (2 h and 8 h forecasts, conditioned) on fresh T1DMSIM patients."""
 from __future__ import annotations
 import os, sys
 import numpy as np
@@ -14,7 +10,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, HERE)                                   # day_curves
 sys.path.insert(0, os.path.join(ROOT, 'metrics', 'sim'))  # sim_data
 
-import day_curves as CV                  # the shared 48 h figure machinery
+import day_curves as CV
 import sim_data as SD
 import protocols as PR
 from config import TIME_PROBE_ENABLED, TIME_PROBE_N_BINS
@@ -24,7 +20,6 @@ from day_curves import _pick_day_start
 from inference import predict, predict_rolling
 from utils import time_of_day_decode_bins
 
-# hp // CV.PREDICTION_PATCHES rolls; past roll 0, evidence is the previous roll's output.
 N_DAYS = 10
 SEEDS = list(SD.TEST_SEEDS)[:14]          # held-out sim test patients (≥N_DAYS, one day each)
 
@@ -38,7 +33,6 @@ def sim_bg_sigma(model, stats, runs, horizon_patches,
         if acc['count'] >= max_windows:
             break
         feats = SD.build_sim_feature_stack(d, stats)
-        # scored against the raw bg-clamped CGM
         CV._sigma_accumulate(model, stats, feats, CV.smooth_bg_truth(d['bg_observed']),
                              horizon_patches, stride_steps, acc, max_windows,
                              report=report)
@@ -49,7 +43,6 @@ def sim_day_curves(model, stats, d, ds, pid, sig2=None, sig8=None):
     """BG 2 h/8 h conditioned forecasts tiled across 48 h; events zeroed, so no markers."""
     feats = SD.build_sim_feature_stack(d, stats)
     T = CV.DAY_PATCHES * CV.PATCH_SIZE
-    # the plotted truth is the raw bg-clamped CGM
     cgm = CV.smooth_bg_truth(d['bg_observed'])
     hod0 = float(d['hour_of_day'][ds])
     hours = hod0 + np.arange(T) * (5.0 / 60.0)
@@ -92,7 +85,6 @@ def _attach_tod_probe(model, stats, feats, d, ds, spec):
     """Per-2 h-tile time-of-day probe arrays into ``spec``, aligned with ``spec['tile2_h']``.
 
     Per-patch ``(P, TIME_PROBE_N_BINS)`` softmax belief; origin hour decodes FIRST MASKED patch row.
-    Under ``TIME_PROBE_ENABLED = False`` the keys stay absent; the renderer drops the clock overlay.
     """
     if not TIME_PROBE_ENABLED:
         return

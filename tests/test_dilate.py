@@ -1,8 +1,4 @@
-"""Gradient correctness for the hand-rolled soft-DTW / DILATE autograd (dilate.py).
-
-A wrong backward stays invisible: forward can be finite while gradient is wrong. DILATE
-preserves fp64, so fp64 gradcheck is meaningful; Triton is checked against it separately.
-"""
+"""Gradient correctness for the hand-rolled soft-DTW / DILATE autograd (dilate.py)."""
 import pytest
 import torch
 
@@ -26,8 +22,7 @@ def test_softdtw_gradcheck():
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="Triton sweep is CUDA-only")
 def test_softdtw_triton_matches_reference():
-    """H sweeps patch multiples up to twice the dispatched horizon plus both diagonal-walk
-    boundaries: H = 1, and an H whose next power of two overshoots the diagonal."""
+    """H sweeps patch multiples to 2x the dispatched horizon and both diagonal-walk boundaries."""
     from config import DILATE_GAMMA, PATCH_SIZE, PREDICTION_PATCHES
 
     assert dilate._HAVE_TRITON, "triton missing: the CUDA fp32 path is untested"
@@ -134,7 +129,7 @@ def test_dilate_dc_invariant_after_centring():
         return dilate_loss(mc, yc, gamma=1.0)[0]
 
     base = float(centred_dilate(m))
-    shifted = float(centred_dilate(m + 4.2))  # bulk DC shift, removed by centring
+    shifted = float(centred_dilate(m + 4.2))
     assert abs(base - shifted) < 1e-9, (
         f"centred DILATE must be DC-invariant: {base} vs {shifted}")
 
@@ -142,7 +137,7 @@ def test_dilate_dc_invariant_after_centring():
     mc = m_req - m_req.mean(dim=1, keepdim=True)
     yc = y - y.mean(dim=1, keepdim=True)
     dilate_loss(mc, yc, gamma=1.0)[0].backward()
-    dc_grad = m_req.grad.sum(dim=1).abs().max()  # projection onto the all-ones dir
+    dc_grad = m_req.grad.sum(dim=1).abs().max()
     print(f"[DUMP] dilate DC-invariance | Δloss={abs(base - shifted):.2e} "
           f"|grad·1|max={float(dc_grad):.2e}")
     assert float(dc_grad) < 1e-9, "centred DILATE DC/level gradient must vanish"
@@ -163,8 +158,7 @@ def _risk_inputs(B: int = 2):
 
 
 def test_risk_loss_dilate_centring_drops_median_dc_gradient():
-    """L_D gradients nothing along the median's DC direction; the uncentred pinball
-    term is what pins the level."""
+    """The uncentred pinball term, not L_D, pins the median's level."""
     import config
     from utils import assemble_quantiles
     P, S = config.PREDICTION_PATCHES, config.PATCH_SIZE
@@ -176,7 +170,7 @@ def test_risk_loss_dilate_centring_drops_median_dc_gradient():
     true_bg = torch.full((2, P, S), 130.0)
 
     dc = torch.zeros((), requires_grad=True)
-    median_shifted = median + dc  # pure DC perturbation of the median trajectory
+    median_shifted = median + dc
 
     # reconstruct just the centred-DILATE path risk_loss runs
     b, p, s = median_shifted.shape
@@ -192,16 +186,14 @@ def test_risk_loss_dilate_centring_drops_median_dc_gradient():
 
 
 def test_dilate_loss_propagates_nan_without_raising():
-    """A NaN median must surface as a NaN loss for train.py's isfinite / EMA-restore
-    guard to catch, never as an AssertionError inside the DP."""
+    """A NaN median must surface as a NaN loss for train.py's isfinite guard, not an assert."""
     m = torch.randn(2, 6, dtype=torch.float64, requires_grad=True)
     y = torch.randn(2, 6, dtype=torch.float64)
     with torch.no_grad():
         m[0, 2] = float('nan')
-    loss, shape, tdi = dilate_loss(m, y, gamma=1.0)  # must NOT raise
+    loss, shape, tdi = dilate_loss(m, y, gamma=1.0)
     assert not torch.isfinite(loss), (
         "a NaN median must propagate to a non-finite loss, not be asserted away")
-    # backward through the NaN must not raise either
     loss_val = float(loss.detach())
     loss.backward()
     print(f"[DUMP] dilate NaN propagation | loss={loss_val} "

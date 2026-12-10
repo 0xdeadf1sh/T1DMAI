@@ -1,8 +1,7 @@
 """The simulator's own dose response and noise-free tail roughness, measured.
 
 Owns the counterfactual probe's dose definitions, so probe and reference cannot drift.
-Writes ``sim_dose_reference.json``, every ``ref`` the validation table shows against a
-``cf_*`` row. Regenerate after any T1DMSIM change."""
+Regenerate after any T1DMSIM change."""
 
 import argparse
 import concurrent.futures as _futures
@@ -32,7 +31,7 @@ SCHEMA = 'sim-dose-reference-v2'
 # Dose ladder, in multiples of the CF_* dose; every rung carries its own dose-scaled curve.
 _CF_LADDER = (0.5, 1.0, 2.0)
 _CF_REF_RUNG = _CF_LADDER.index(1.0)
-_CF_ONSET_MGDL = 5.0                                # response reached = |ΔBG| past this
+_CF_ONSET_MGDL = 5.0
 _CF_PRE_ACTION_STEPS = 15 // DT_MINUTES             # window in which a bolus cannot yet act
 _CF_LINEARITY_FLOOR_MGDL = 5.0                      # |Δ| at the 1× rung below which no ratio
 
@@ -56,10 +55,8 @@ _MEAN_FIGURES = frozenset({'cf_insulin_preaction_dbg'})
 
 
 def _cf_bolus_curve(channel: str, total: float, n_steps: int) -> np.ndarray:
-    """Per-step curve for a counterfactual bolus of total, truncated to n_steps.
-    Carb at GI 100, insulin under dose-scaled PK (SPEC/invariants.md §5), so the probe
-    injects the shape the model was pretrained on.
-    """
+    """Carb at GI 100, insulin under dose-scaled PK (SPEC/invariants.md §5), so the probe
+    injects the shape the model was pretrained on."""
     if channel == 'carb':
         curve = gamma_curve(total, 2.0, 15.0, 120.0)
     elif channel == 'insulin':
@@ -103,7 +100,7 @@ def load_reference(path: str = REFERENCE_FILE) -> "dict[str, Any] | None":
 
 
 def figure(doc: "dict[str, Any] | None", key: str) -> "dict[str, Any] | None":
-    """One figure of a loaded reference, or None where it carries no finite value."""
+    """One figure of a loaded reference, or None where it carries no numeric value."""
     if not doc:
         return None
     fig = (doc.get('figures') or {}).get(key)
@@ -113,8 +110,6 @@ def figure(doc: "dict[str, Any] | None", key: str) -> "dict[str, Any] | None":
 
 
 class _ZeroNoiseRng:
-    """A generator whose every normal draw is its own mean; everything else delegates."""
-
     def __init__(self, rng: Any) -> None:
         self._rng = rng
 
@@ -127,7 +122,6 @@ class _ZeroNoiseRng:
 
 def row_config(context_steps: int = DEFAULT_CONTEXT_STEPS,
                seed_salt: int = 42) -> RowConfig:
-    """The cache geometry the reference is measured on: its rows, its tail, its warm-up."""
     return RowConfig(
         warmup_steps=int(DEFAULT_WARMUP_HOURS * 60 / DT_MINUTES),
         context_steps=int(context_steps), max_attempts=1,
@@ -140,7 +134,6 @@ def row_config(context_steps: int = DEFAULT_CONTEXT_STEPS,
 
 def _run_tail(sim: Any, n_steps: int, inject: Any = None,
               zero_noise: bool = False) -> np.ndarray:
-    """One behaviour-off tail of ``n_steps`` off a deep copy of ``sim``, as observed BG."""
     c = copy.deepcopy(sim)
     c.behaviour_enabled = False
     if zero_noise:
@@ -161,7 +154,6 @@ def _roughness_sums(tail: np.ndarray, far0: int) -> np.ndarray:
 
 
 def measure_row(seed: int, cfg: RowConfig) -> "dict[str, Any]":
-    """One patient's figures: the dose ladder against an undosed twin, then four quiet arms."""
     sim, _channels, stats, draws = simulate_to_boundary(seed, cfg)
     icr = float(stats['icr'])
     n = int(cfg.tail_steps)
@@ -233,7 +225,6 @@ def _spread(values: "list[float]", aggregate: str) -> "dict[str, Any]":
 
 
 def _t1dmsim_commit() -> "dict[str, Any]":
-    """The T1DMSIM checkout the measurement ran on, and whether it carried edits."""
     root = os.path.dirname(os.path.abspath(sys.modules['T1DMSIM.simulator'].__file__))
     try:
         head = subprocess.run(['git', '-C', root, 'rev-parse', 'HEAD'],
@@ -247,7 +238,6 @@ def _t1dmsim_commit() -> "dict[str, Any]":
 
 
 def measure(n_rows: int, workers: int, cfg: RowConfig) -> "dict[str, Any]":
-    """The whole reference document over ``n_rows`` cache rows, across ``workers``."""
     from T1DMSIM.cache_simulator import _row_seed
 
     seeds = [_row_seed(i, 0, cfg.seed_salt) for i in range(n_rows)]

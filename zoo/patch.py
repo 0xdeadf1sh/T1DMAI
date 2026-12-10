@@ -25,7 +25,6 @@ class _EncoderLayer(nn.Module):
         self.drop = nn.Dropout(dropout)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """(B, P, d) -> (B, P, d), pre-norm self-attention then feed-forward."""
         b, p, d = x.shape
         qkv = self.qkv(self.n1(x)).reshape(b, p, 3, self.heads, d // self.heads)
         q, k, v = qkv.permute(2, 0, 3, 1, 4)
@@ -54,7 +53,6 @@ class PatchTSTNet(nn.Module):
                                  nn.Linear(cov_hidden, ZONE))
 
     def forward(self, bg: torch.Tensor, ins: torch.Tensor, carb: torch.Tensor) -> torch.Tensor:
-        """bg (B, ctx), ins/carb (B, ctx + ZONE) -> (B, ZONE) scaled delta."""
         assert bg.shape[1] == self.ctx and ins.shape[1] == self.ctx + ZONE
         b = bg.shape[0]
         x = self.embed(bg[:, self.idx].reshape(b, self.n_patch, self.patch)) + self.pos
@@ -114,8 +112,6 @@ class _NHiTSBlock(nn.Module):
 
 
 class NHiTSNet(nn.Module):
-    """Stacked MLP blocks: multi-rate max-pooled input, coarse-to-fine interpolated outputs."""
-
     def __init__(self, ctx: int, pools: tuple[int, ...], back_rates: tuple[int, ...],
                  fore_rates: tuple[int, ...], hidden: int, layers: int, dropout: float) -> None:
         super().__init__()
@@ -125,7 +121,6 @@ class NHiTSNet(nn.Module):
             for p, rb, rf in zip(pools, back_rates, fore_rates))
 
     def forward(self, bg: torch.Tensor, ins: torch.Tensor, carb: torch.Tensor) -> torch.Tensor:
-        """bg (B, ctx), ins/carb (B, ctx + ZONE) -> (B, ZONE) scaled delta."""
         assert bg.shape[1] == self.ctx and ins.shape[1] == self.ctx + ZONE
         exo = torch.cat([ins, carb], dim=1)
         x, y = bg, torch.zeros(bg.shape[0], ZONE, dtype=bg.dtype, device=bg.device)

@@ -1,7 +1,4 @@
-"""LiteRT (.tflite) NPU-path exporter, via litert-torch (formerly ai-edge-torch). Same modified
-forward as XNNPACK: struct mask, cut at head_raw. fp32 CPU XNNPACK stays the
-authority; both precisions are checked on host against eager first. Engine litert_npu_fp32/fp16.
-"""
+"""LiteRT (.tflite) NPU-path exporter, via litert-torch; fp32 CPU XNNPACK stays the authority."""
 
 from __future__ import annotations
 
@@ -17,7 +14,7 @@ import config as cfg
 from data import checkpoint_masked_channel_policy
 from exporters.modified_forward import HeadRawForward, load_model
 from exporters.descriptor import build_descriptor, build_model_card, write_descriptor
-# same representative input/eager refs as XNNPACK; pulls no executorch at module load
+# pulls no executorch at module load
 from exporters.executorch_xnnpack import (
     build_representative_input, eager_time_logits, stock_head_raw,
 )
@@ -80,7 +77,7 @@ def main() -> None:
 
     with torch.no_grad():
         hr_eager, tl_eager_mod, _hd = wrapper(patches, struct)
-    tl_eager = eager_time_logits(model, w)   # stock return_time path
+    tl_eager = eager_time_logits(model, w)
     d_stock = float((hr_eager - stock_head_raw(model, w)).abs().max())
     print(f"[verify] modified(struct) vs stock(bool) head_raw  max|Δ| = {d_stock:.3e}")
 

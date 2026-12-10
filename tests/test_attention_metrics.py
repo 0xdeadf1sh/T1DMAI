@@ -1,7 +1,4 @@
-"""Tests for metrics/attention.py — the accounting, not the model.
-
-The probe reduces a (T,) row into offset bins/side splits; they must conserve
-mass and partition the window, or a plausible profile hides a silent drop."""
+"""Tests for metrics/attention.py — the accounting, not the model."""
 
 import numpy as np
 
@@ -13,7 +10,6 @@ def _series(reach: int = 4):
 
 
 def test_offset_bins_and_beyond_conserve_the_whole_row():
-    """profile + beyond_before + beyond_after == the row's total mass."""
     A = _series(reach=4)
     T, patch = 20, 12
     mass = np.linspace(1.0, 3.0, T)
@@ -31,7 +27,6 @@ def test_offset_bins_and_beyond_conserve_the_whole_row():
 
 
 def test_the_window_split_partitions_the_row():
-    """before + own span + after == the whole row, with no overlap."""
     A = _series(reach=4)
     T, span = 20, (8, 3)
     mass = np.full(T, 1.0 / T)
@@ -47,7 +42,6 @@ def test_the_window_split_partitions_the_row():
 
 
 def test_the_near_split_excludes_the_span_and_is_symmetric_in_reach():
-    """The placement-free split must not count the span's own patches."""
     A = _series(reach=4)
     T, span, patch = 40, (18, 3), 18
     mass = np.full(T, 1.0 / T)
@@ -78,17 +72,13 @@ def test_a_right_edge_span_has_nothing_after_it():
 
 
 def test_the_cell_reports_every_layer_and_names_the_last():
-    """The rollout, every layer, and ``final_layer`` as a name for the last one.
-
-    ``final_layer`` must not be a second accumulation of the same rows: two
-    accumulators for one series drift the moment one of them changes.
-    """
+    """``final_layer`` must not be a second accumulation: two accumulators for one series drift."""
     A = _series(reach=4)
     T, patch, n_layers = 20, 10, 3
     roll = np.full(T, 1.0 / T)
     per_layer = np.zeros((n_layers, T))
     for i in range(n_layers):
-        per_layer[i, patch - 1 - i] = 1.0        # each layer reads one patch back
+        per_layer[i, patch - 1 - i] = 1.0
     masked = np.zeros(T, dtype=bool); masked[patch] = True
 
     cell = A._Cell()

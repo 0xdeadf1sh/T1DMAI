@@ -1,8 +1,4 @@
-"""ExecuTorch XNNPACK (CPU fp32) exporter — the reference and the authority.
-
-EMA checkpoint -> modified forward -> torch.export -> pte, BG head as a fp32 side file, plus the
-descriptor. Verified on host: modified vs stock head_raw, lowered pte vs eager, head file vs hidden.
-"""
+"""ExecuTorch XNNPACK (CPU fp32) exporter — the reference and the authority."""
 
 from __future__ import annotations
 
@@ -40,11 +36,7 @@ HEAD_TOL = 1e-4
 
 
 class Window:
-    """One built export input: padded patches, additive mask, the forecast anchor.
-
-    All set in :func:`build_representative_input`, so the modified and stock paths cannot describe
-    different windows.
-    """
+    """One built export input: padded patches, additive mask, the forecast anchor."""
 
     patches: torch.Tensor      # (1, T, PATCH_DIM)
     struct: torch.Tensor       # (T, T) additive
@@ -86,26 +78,21 @@ def build_representative_input(
     gaps=None,
     blind: bool = False,
 ) -> Window:
-    """A plausible normalized fixed-T input from a synthetic BG series; no simulator needed. Uses
-    the real training preprocessing, so patches/mask/mask-bit are construction-identical to a
-    real run. Context is LEFT-PADDED so absolute RoPE positions match training; gaps names
-    context patches with no CGM, in UNPADDED coordinates.
+    """A normalized fixed-T input from a synthetic BG series. Context is LEFT-PADDED so absolute
+    RoPE positions match training; gaps names context patches with no CGM, in UNPADDED coordinates.
     """
     T = int(seq_len or cfg.MAX_SEQ_LEN)
     c = T - cfg.PREDICTION_PATCHES
     n_ctx = int(n_ctx or c)
     n_steps = n_ctx * cfg.PATCH_SIZE
     t = np.arange(n_steps, dtype=np.float64)
-    # diurnal drift 90..170 mg/dL plus one gaussian meal excursion per simulated day
     bg = 120.0 + 30.0 * np.sin(2.0 * np.pi * t / max(288.0, n_steps / 7.0))
     for center, amp, width in ((0.35 * n_steps, 55.0, 18.0), (0.72 * n_steps, 40.0, 14.0)):
         bg += amp * np.exp(-0.5 * ((t - center) / width) ** 2)
-    # no smoothing: bg clamped to physical range, rest floored at 0, as data._build_sample does
+    # matches data._build_sample: clamp only, no smoothing
     signals = {'bg_absolute': np.clip(bg, BG_CLAMP_MIN, BG_CLAMP_MAX), **dose_signals(n_steps)}
-    # CHANNEL_NAMES order comes from normalization; a channel added there raises here, not misplaced
     raw = np.stack([signals[name] for name in CHANNEL_NAMES], axis=-1).astype(np.float32)
     feats = normalize(raw, stats)                                       # (N, C) z-space
-    # feat BG_MASKED_FEAT is the mask bit: a gap sets it here, the horizon in _build_patches_tensor
     assert len(CHANNEL_NAMES) == BG_MASKED_FEAT, (
         f"{len(CHANNEL_NAMES)} signal channels but bg_masked sits at feat "
         f"{BG_MASKED_FEAT}; the signal block is no longer feats [0, {BG_MASKED_FEAT})"
@@ -167,7 +154,7 @@ def stock_head_raw(model, w: Window) -> torch.Tensor:
 
 
 def eager_time_logits(model, w: Window) -> torch.Tensor:
-    """Stock forward's per-patch time-probe logits — the reference for the exported time_logits."""
+    """Stock forward's per-patch time-probe logits."""
     with torch.no_grad():
         _q, _m, time_pred = model(w.patches, w.bool_mask, w.anchor, return_time=True)
     assert time_pred is not None, "eager forward returned time_pred=None (probe absent)"
@@ -177,11 +164,7 @@ def eager_time_logits(model, w: Window) -> torch.Tensor:
 def head_from_hidden(
     head_path: str, block: dict, hidden: torch.Tensor,
 ) -> torch.Tensor:
-    """head_raw rebuilt from hidden + the flat head file — the on-device decode, in miniature.
-
-    Nodes are the last PREDICTION_PATCHES + 1 patches of hidden; B-spline step weights, then the
-    head file's SiLU MLP.
-    """
+    """head_raw rebuilt from hidden + the flat head file — the on-device decode, in miniature."""
     buf = np.fromfile(head_path, dtype="<f4")
     off = 0
     ten: dict[str, torch.Tensor] = {}
@@ -275,10 +258,7 @@ def run_pte_outputs(pte_path: str, patches, struct) -> list:
 
 
 def write_time_head_golden(model, w: Window, out_path: str) -> None:
-    """Rust decode golden for utils.time_of_day_resultant. Each row pairs a logit vector with
-    softmax probs and resultant (hour, R), gating the Rust port against this geometry. Rows mix
-    real per-patch logits with synthetic ones (one-hot, uniform, bimodal, wrap-around).
-    """
+    """Rust decode golden for utils.time_of_day_resultant."""
     n = cfg.TIME_PROBE_N_BINS
     real = eager_time_logits(model, w)[0]                              # (P, n_bins)
 
@@ -316,7 +296,6 @@ def write_time_head_golden(model, w: Window, out_path: str) -> None:
             "probs": [float(x) for x in probs.tolist()],
             "hour": float(hour.item()),
             "R": Rv,
-            # hour is meaningful only where R is non-degenerate; at R~0 it is FP noise
             "hour_defined": Rv >= R_DEGEN_EPS,
         })
 
@@ -374,14 +353,12 @@ def main() -> None:
     m = cfg.PREDICTION_PATCHES
     print(f"[input] layout={cfg.INPUT_LAYOUT} masked_channel_policy={policy}")
 
-    # one geometry twice: a gap-free context, and one with a CGM gap flagged in the bit
     w_fc = build_representative_input(stats, seq_len=T, blind=blind)
     w_gap = build_representative_input(
         stats, seq_len=T, gaps=list(range(c // 2, c // 2 + 4)), blind=blind)
     print(f"[input] T={T} patches={tuple(w_fc.patches.shape)} "
           f"struct={tuple(w_fc.struct.shape)} gap patches={w_gap.gaps}")
 
-    # the struct builder must equal the stock create_attention_mask, no pad
     from utils import create_attention_mask
     stock_bool = create_attention_mask(c, cfg.PREDICTION_PATCHES)
     struct_stock = torch.where(
@@ -395,7 +372,6 @@ def main() -> None:
     tl_shape = (1, m, cfg.TIME_PROBE_N_BINS)
     hd_shape = (1, T, cfg.D_MODEL)
 
-    # (1) modified (additive struct) vs stock (bool mask)
     deltas: dict[str, float] = {}
     for name, w in (("forecast", w_fc), ("gap", w_gap)):
         with torch.no_grad():
@@ -408,7 +384,6 @@ def main() -> None:
         deltas[f"struct_{name}"] = d
         print(f"[verify] modified vs stock head_raw ({name:8s})     max|Δ| = {d:.3e}")
 
-    # export + lower: two inputs, three outputs
     work_dir = args.work_dir or args.out_dir
     os.makedirs(work_dir, exist_ok=True)
     pte_name = f"{args.model_id}.xnnpack.pte"
@@ -417,7 +392,6 @@ def main() -> None:
     print(f"[export] wrote {pte_work} ({os.path.getsize(pte_work)} bytes)")
     print(f"[export] op-support: {op_info}")
 
-    # head side file: the adapter seam
     os.makedirs(args.out_dir, exist_ok=True)
     head_name = f"{args.model_id}.head.bin"
     head_path = os.path.join(args.out_dir, head_name)
@@ -425,7 +399,6 @@ def main() -> None:
     print(f"[head] wrote {head_path} ({head_block['bytes']} bytes, "
           f"sha256={head_block['sha256'][:12]}…)")
 
-    # (2) .pte vs eager modified, on BOTH windows
     for name, w in (("forecast", w_fc), ("gap", w_gap)):
         outs = run_pte_outputs(pte_work, w.patches, w.struct)
         assert len(outs) == 3, (
@@ -445,25 +418,21 @@ def main() -> None:
         print(f"[verify] pte vs eager time_logits  ({name:8s})     max|Δ| = "
               f"{deltas[f'time_{name}']:.3e}")
 
-        # (3) the head side file reproduces head_raw from the graph's own hidden
         hr_head = head_from_hidden(head_path, head_block, hd_pte)
         deltas[f"head_{name}"] = float((hr_head - hr_pte).abs().max())
         print(f"[verify] head file vs pte head_raw ({name:8s})     max|Δ| = "
               f"{deltas[f'head_{name}']:.3e}")
 
-    # padded-context sanity: the shortest context the artifact accepts
     w16 = build_representative_input(stats, n_ctx=cfg.MIN_CONTEXT_PATCHES, seq_len=T, blind=blind)
     o16 = run_pte_outputs(pte_work, w16.patches, w16.struct)
     finite16 = bool(all(torch.isfinite(o).all() for o in o16))
     print(f"[verify] padded n_ctx={cfg.MIN_CONTEXT_PATCHES} pte outputs finite = {finite16}")
 
-    # Rust decode golden for the time probe, opt-in
     golden_path = args.golden
     if golden_path:
         write_time_head_golden(model, w_fc, golden_path)
         print(f"[golden] wrote {golden_path}")
 
-    # descriptor
     desc = build_descriptor(
         model_id=args.model_id, engine=ENGINE, executorch_version=et_ver,
         artifact_filename=pte_name, normalization_stats=stats, masked_channel_policy=policy,
@@ -475,7 +444,6 @@ def main() -> None:
     write_descriptor(desc, desc_path)
     print(f"[descriptor] wrote {desc_path}")
 
-    # copy the artifact into out-dir if it was built elsewhere
     pte_final = os.path.join(args.out_dir, pte_name)
     if os.path.abspath(pte_work) != os.path.abspath(pte_final):
         shutil.copy2(pte_work, pte_final)

@@ -1,7 +1,4 @@
-"""End-to-end properties the per-module unit suites do not naturally cover:
-sign_balance/inner50_cov, the shared train/inference anchor, predict_rolling's
-monotone band widening and zero-RAW re-feed, and the disjoint train/val/cal
-cache slabs."""
+"""End-to-end properties the per-module unit suites do not naturally cover."""
 import math
 
 import numpy as np
@@ -19,7 +16,6 @@ def _bg_formula(true_bg: torch.Tensor) -> dict:
 
 
 def test_sign_balance_and_inner50_counts():
-    """A known split at the 30-minute horizon, h_idx = 5 at dt = 5 min."""
     from train import compute_learning_metrics
     from config import PREDICTION_PATCHES, PATCH_SIZE
 
@@ -28,16 +24,16 @@ def test_sign_balance_and_inner50_counts():
     B = 8
     h_idx = 30 // 5 - 1
 
-    pred_bg = torch.full((B, T), 120.0)            # flat median forecast
+    pred_bg = torch.full((B, T), 120.0)
     true_bg = torch.full((B, T), 120.0)
-    true_bg[:3, h_idx] = 100.0                     # below the median
-    true_bg[3:, h_idx] = 140.0                     # above, so not strictly below
+    true_bg[:3, h_idx] = 100.0
+    true_bg[3:, h_idx] = 140.0
 
     inner_lo = torch.full((B, T), 110.0)
     inner_hi = torch.full((B, T), 130.0)
     true_bg[:5, h_idx + 0] = 120.0
-    inside_vals = torch.tensor([115.0, 120.0, 125.0, 112.0, 128.0])  # inside [110, 130]
-    outside_vals = torch.tensor([90.0, 150.0, 200.0])                # outside it
+    inside_vals = torch.tensor([115.0, 120.0, 125.0, 112.0, 128.0])
+    outside_vals = torch.tensor([90.0, 150.0, 200.0])
     true_bg[:5, h_idx] = inside_vals
     true_bg[5:, h_idx] = outside_vals
 
@@ -80,9 +76,7 @@ def test_inner50_absent_when_no_inner_band():
 
 
 def test_hypo_hyper_detection_keys_off_band_edges():
-    """Hypo/hyper recall keys off the band EDGES (q_mgdl ``hypo_lo``/``hyper_hi``,
-    indexed via ``QUANTILE_LEVELS.index``, never a bare literal), so an in-range
-    median must not hide a crossed edge."""
+    """Hypo/hyper recall keys off the band EDGES, so an in-range median cannot hide a crossing."""
     import config
     from train import compute_learning_metrics
     from config import (PREDICTION_PATCHES, PATCH_SIZE, QUANTILE_LEVELS,
@@ -100,19 +94,18 @@ def test_hypo_hyper_detection_keys_off_band_edges():
     inner_hi_idx = QUANTILE_LEVELS.index(0.75)
 
     def _edges(fan: torch.Tensor) -> dict:
-        """A mg/dL (B, T, 7) fan as the q_mgdl dict: τ.05/.95 as lo/hi, the fixed
-        τ.25/.75 as inner_lo/inner_hi, the selectable config τ as hypo_lo/hyper_hi."""
+        """A mg/dL (B, T, 7) fan as the q_mgdl dict."""
         return {'lo': fan[..., 0], 'hi': fan[..., -1],
                 'inner_lo': fan[..., inner_lo_idx], 'inner_hi': fan[..., inner_hi_idx],
                 'hypo_lo': fan[..., lo_idx], 'hyper_hi': fan[..., hi_idx]}
 
     # truth is hypo, median in range, but the lower edge dips below threshold
     offs = torch.tensor([-70.0, -65.0, -55.0, 0.0, 5.0, 10.0, 15.0])  # median at idx3
-    fan_hypo = torch.full((B, T), 120.0).unsqueeze(-1) + offs          # (B,T,7) ascending
-    median_hypo = fan_hypo[..., 3]                                     # == 120, in range
-    assert (fan_hypo[..., lo_idx] < BG_HYPO_THRESHOLD).all()           # lower band edge < 70
-    assert (median_hypo >= BG_HYPO_THRESHOLD).all()                    # median NOT hypo
-    true_hypo_bg = torch.full((B, T), 55.0)                            # every cell true hypo
+    fan_hypo = torch.full((B, T), 120.0).unsqueeze(-1) + offs
+    median_hypo = fan_hypo[..., 3]
+    assert (fan_hypo[..., lo_idx] < BG_HYPO_THRESHOLD).all()
+    assert (median_hypo >= BG_HYPO_THRESHOLD).all()
+    true_hypo_bg = torch.full((B, T), 55.0)
     out = compute_learning_metrics(
         median_hypo, _edges(fan_hypo), _bg_formula(true_hypo_bg), P)
     assert out['hypo_true'] == float(B * T)
@@ -120,16 +113,15 @@ def test_hypo_hyper_detection_keys_off_band_edges():
         "hypo recall must fire off the lower band edge, not the in-range median")
     assert out['hypo_pred'] == float(B * T), "every step's lower band edge is < 70"
 
-    # symmetric, on the upper edge
-    fan_hyper = torch.full((B, T), 120.0).unsqueeze(-1) + offs        # median 120 < 180
+    fan_hyper = torch.full((B, T), 120.0).unsqueeze(-1) + offs
     median_hyper = fan_hyper[..., 3]
     # lift the upper half so its edge crosses while the median stays in range
     fan_hyper = fan_hyper.clone()
-    fan_hyper[..., hi_idx] = 190.0                                    # upper band edge > 180
-    fan_hyper[..., -1] = 200.0                                        # keep ascending
+    fan_hyper[..., hi_idx] = 190.0
+    fan_hyper[..., -1] = 200.0  # keep ascending
     assert (fan_hyper[..., hi_idx] > BG_HYPER_THRESHOLD).all()
     assert (median_hyper <= BG_HYPER_THRESHOLD).all()
-    true_hyper_bg = torch.full((B, T), 200.0)                        # every cell true hyper
+    true_hyper_bg = torch.full((B, T), 200.0)
     out_y = compute_learning_metrics(
         median_hyper, _edges(fan_hyper), _bg_formula(true_hyper_bg), P)
     assert out_y['hyper_true'] == float(B * T)
@@ -142,9 +134,7 @@ def test_hypo_hyper_detection_keys_off_band_edges():
 
 
 def test_precision_tolerance_forgives_near_boundary():
-    """Precision, not recall, carries a ±EXCURSION_PRECISION_TOLERANCE_MGDL band: an
-    edge within tol of a non-hypo truth is no false alarm, so near-threshold CGM noise
-    cannot deflate it. A far false alarm still counts, and recall stays strict."""
+    """An edge within ±EXCURSION_PRECISION_TOLERANCE_MGDL of a non-hypo truth is no false alarm."""
     import config
     from train import compute_learning_metrics
     from config import (PREDICTION_PATCHES, PATCH_SIZE, QUANTILE_LEVELS,
@@ -168,16 +158,16 @@ def test_precision_tolerance_forgives_near_boundary():
     med_val, edge_val = 120.0, 69.0
     offs_list = []
     for k in range(len(QUANTILE_LEVELS)):
-        if k < lo_idx:                       # below the alarm edge
+        if k < lo_idx:
             offs_list.append(edge_val - 4.0 * (lo_idx - k) - med_val)
-        elif k == lo_idx:                    # the alarm edge itself -> 69
+        elif k == lo_idx:
             offs_list.append(edge_val - med_val)
-        elif k < med_idx:                    # between alarm edge and median
+        elif k < med_idx:
             frac = (k - lo_idx) / (med_idx - lo_idx)
             offs_list.append((edge_val + frac * (med_val - edge_val)) - med_val)
-        elif k == med_idx:                   # the median -> 0 offset
+        elif k == med_idx:
             offs_list.append(0.0)
-        else:                                # above the median
+        else:
             offs_list.append(5.0 * (k - med_idx))
     offs = torch.tensor(offs_list)
     fan = torch.full((B, T), 120.0).unsqueeze(-1) + offs
@@ -190,7 +180,6 @@ def test_precision_tolerance_forgives_near_boundary():
     assert o_near['hypo_prec_hit'] == float(B * T), "near-boundary false alarm must be forgiven"
     assert o_near['hypo_recall_hit'] == 0.0, "recall stays strict — no true hypo, no recall hit"
 
-    # FAR: truth well outside the band, a genuine false alarm
     far = torch.full((B, T), 69.0 + tol + 40.0)
     o_far = compute_learning_metrics(fan[..., med_idx], _edges(fan), _bg_formula(far), P)
     assert o_far['hypo_prec_hit'] == 0.0, "far false alarm must NOT be forgiven"
@@ -200,13 +189,11 @@ def test_precision_tolerance_forgives_near_boundary():
 
 
 def test_cache_slabs_disjoint_and_cover():
-    """The three partition slabs are pairwise disjoint and exactly tile the pool."""
     from data import _cache_slab_geometry, CACHE_PARTITIONS
 
     for pool in (300_000, 1_000_000, 7, 9):
         bands = {p: _cache_slab_geometry(pool, p) for p in CACHE_PARTITIONS}
         spans = sorted((s, s + n) for s, n in bands.values())
-        # cover [0, pool) with no gap and no overlap
         assert spans[0][0] == 0, f"slabs must start at 0: {spans}"
         assert spans[-1][1] == pool, f"slabs must end at pool={pool}: {spans}"
         for (lo0, hi0), (lo1, hi1) in zip(spans, spans[1:]):
@@ -217,11 +204,7 @@ def test_cache_slabs_disjoint_and_cover():
 
 
 def test_val_cal_rows_never_reproject_onto_train():
-    """A val or cal sample's cache_idx can never equal a train sample's.
-
-    Mirrors the dataset's ``cache_idx = slab_start + patient_seed % slab_size`` over
-    the val/cal seed bands, master_seed + {10M, 2M}.
-    """
+    """Mirrors the dataset's ``cache_idx = slab_start + patient_seed % slab_size``."""
     from data import _cache_slab_geometry
     from utils import compute_patient_seed
 
@@ -245,11 +228,9 @@ def test_val_cal_rows_never_reproject_onto_train():
                 val_hits.add(cache_idx(vs, val_lo, val_n))
                 cal_hits.add(cache_idx(cs, cal_lo, cal_n))
 
-    # every realized index lands in its own slab band
     assert all(train_lo <= i < train_hi for i in train_hits)
     assert all(val_lo <= i < val_lo + val_n for i in val_hits)
     assert all(cal_lo <= i < cal_lo + cal_n for i in cal_hits)
-    # the slabs are disjoint, so the realized index sets cannot intersect
     assert train_hits.isdisjoint(val_hits), "val cache rows leaked into train"
     assert train_hits.isdisjoint(cal_hits), "cal cache rows leaked into train"
     assert val_hits.isdisjoint(cal_hits), "val/cal cache rows overlap"
@@ -258,9 +239,7 @@ def test_val_cal_rows_never_reproject_onto_train():
 
 
 def test_train_inference_anchor_identical():
-    """Train and inference must compute the SAME anchor, or the head learns a delta
-    against an anchor it never sees at deployment. The anchor is the last step of
-    the last context patch: raw mg/dL at train, a z-unscale and f_inv at inference."""
+    """Train and inference must use the SAME anchor: the last step of the last context patch."""
     import os
     import numpy as np
     from utils import last_bg_mgdl_from_context
@@ -310,8 +289,7 @@ def _rolling_stats():
 
 
 def test_predict_rolling_band_halfwidth_monotone():
-    """The carry keeps the fan from sawtooth-resetting at each new context, so the
-    per-roll terminal-step (τ.95 − τ.05)/2 never shrinks roll over roll."""
+    """The carry stops sawtooth resets: the per-roll terminal (τ.95 − τ.05)/2 never shrinks."""
     from inference import predict_rolling
     from model import T1DMAI
     from config import (PREDICTION_PATCHES, PATCH_SIZE, N_INPUT_FEATURES,
@@ -331,11 +309,10 @@ def test_predict_rolling_band_halfwidth_monotone():
     q_tau = result['q_tau']  # (n_rolls*PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES), risk
     assert q_tau.shape[0] == n_rolls * PREDICTION_PATCHES
 
-    # per-roll terminal-step half-width, in risk space
     half_widths = []
     for r in range(n_rolls):
         last_patch = (r + 1) * PREDICTION_PATCHES - 1
-        last_step = q_tau[last_patch, -1]          # (N_QUANTILES,)
+        last_step = q_tau[last_patch, -1]
         hw = float((last_step[-1] - last_step[0]).clamp_min(0.0) * 0.5)
         half_widths.append(hw)
 
@@ -356,9 +333,7 @@ def test_predict_rolling_band_halfwidth_monotone():
 
 
 def test_predict_rolling_carry_is_per_level():
-    """ONE carry PER LEVEL: a roll's first-step .25/.75 pair still sits INSIDE the
-    .05/.95 pair the previous roll ended on. A shared scalar carry puts the inner
-    pair outside at every seam, and two seams later the fan is one slab."""
+    """ONE carry PER LEVEL: a roll's first .25/.75 pair stays inside the previous .05/.95 pair."""
     from inference import predict_rolling
     from model import T1DMAI
     from config import (PREDICTION_PATCHES, PATCH_SIZE, N_INPUT_FEATURES,
@@ -402,8 +377,7 @@ def test_predict_rolling_carry_is_per_level():
 
 
 def test_predict_rolling_phantom_baseline_not_z_zero():
-    """Re-fed carb/insulin slots take ``normalize(0)`` per channel, never ``torch.zeros``:
-    z = 0 decodes to a phantom ~0.39 g / ~0.14 U dose."""
+    """Re-fed carb/insulin slots take normalize(0), never torch.zeros: z = 0 is a phantom dose."""
     import numpy as np
     from normalization import normalize, denormalize, CHANNEL_NAMES, SPARSE_LOG1P_CHANNELS
     from config import CHANNEL_TO_FEAT
@@ -430,9 +404,7 @@ def test_predict_rolling_phantom_baseline_not_z_zero():
 
 
 def test_dilate_knobs_in_valid_range():
-    """``DILATE_ALPHA`` is the shape/TDI mix, ``alpha*shape + (1-alpha)*TDI`` in [0, 1];
-    ``DILATE_GAMMA`` the softmin softness; ``DILATE_TDI_FD_EPS`` the TDI finite
-    difference step."""
+    """DILATE_ALPHA is the mix alpha*shape + (1-alpha)*TDI; DILATE_GAMMA the softmin softness."""
     import config
     assert 0.0 <= config.DILATE_ALPHA <= 1.0, (
         f"DILATE_ALPHA must be in [0, 1], got {config.DILATE_ALPHA}")
@@ -453,8 +425,7 @@ def test_dilate_knobs_in_valid_range():
 
 
 def test_loss_components_have_no_retired_keys():
-    """The components dict is the cross-owner contract the CSV and console writers key
-    off."""
+    """The components dict is the cross-owner contract the CSV and console writers key off."""
     from risk_loss import risk_total_loss, KendallGalWeighting
     from config import PREDICTION_PATCHES, PATCH_SIZE
 

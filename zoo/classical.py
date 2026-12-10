@@ -107,10 +107,7 @@ def ridge_features(bg: torch.Tensor, ins: torch.Tensor, carb: torch.Tensor,
 
 
 class Ridge(Forecaster):
-    """Direct ridge per zone step on the delta from the last reading.
-
-    AR reads ``lags`` readings; ARX adds binned past and announced insulin and carbohydrate.
-    """
+    """Direct ridge per zone step on the delta from the last reading."""
 
     def __init__(self, lags: int = 24, exogenous: bool = False, alpha: float = 1.0) -> None:
         self.lags = lags

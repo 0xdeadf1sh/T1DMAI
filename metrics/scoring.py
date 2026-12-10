@@ -1,8 +1,5 @@
-"""Proper scoring rules for the masked-BG quantile fan, binned on ``d``: crps_by_d, winkler_by_d,
-coverage_sharpness_by_d, joint_coverage_by_d, alarm_operating_curve. Space: mg/dL PHYSICAL only,
-every entry runs ``_assert_mgdl``. ``d`` = patches to nearest visible evidence, the sole bin axis.
-Pooled figures carry ``POOLED_NOT_COMPARABLE``, not a selection metric. No gates: numbers only.
-"""
+"""Proper scoring rules for the masked-BG quantile fan, binned on ``d`` (patches to the nearest
+visible evidence). mg/dL physical space only. No gates: numbers only."""
 from __future__ import annotations
 
 import math
@@ -26,13 +23,11 @@ __all__ = [
     'FanScores', 'score_fan',
 ]
 
-# Marker carried by every pooled-over-d figure this module emits.
 POOLED_NOT_COMPARABLE = (
     "pooled over d: an average over the protocol's mask distribution, not over a "
     "difficulty — comparable only within one fixed protocol, never a selection metric"
 )
 
-# CRPS quadrature rules; see `crps_steps` for the error of each.
 CRPS_PWL = 'pwl'
 CRPS_TRAPEZOID = 'trapezoid'
 
@@ -40,11 +35,8 @@ _HYPO_EDGE_IDX = QUANTILE_LEVELS.index(HYPO_ALARM_QUANTILE_TAU)
 
 
 def _assert_mgdl(a: np.ndarray, name: str) -> None:
-    """Units tripwire: ``a`` must be mg/dL physical, not risk space and not z-space.
-
-    Risk space spans ``[f(10), f(400)] = [-6.82, +3.16]``, z-space narrower — both miss the
-    ``BG_CLAMP_MIN`` floor by a wide margin. Non-finite entries pass here, dropped by each rule.
-    """
+    """Units tripwire: ``a`` must be mg/dL physical; risk/z-space sit far below ``BG_CLAMP_MIN``.
+    Non-finite entries pass."""
     v = np.asarray(a, dtype=np.float64)
     finite = np.isfinite(v)
     if not finite.any():
@@ -60,11 +52,7 @@ def _assert_mgdl(a: np.ndarray, name: str) -> None:
 
 def _check_fan(q: np.ndarray, true: np.ndarray, d: np.ndarray,
                levels: Sequence[float]) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Validate ``(q, true, d, levels)`` -> arrays; ``q`` and ``true`` mg/dL physical.
-
-    ``d`` must be >= 1: a padded head slot carries ``d = 0``, so a zero means an unfiltered
-    ``(B, M)`` flatten reached the scorer and padded slots would score against patch 0.
-    """
+    """Validate ``(q, true, d, levels)`` -> arrays; ``q``, ``true`` mg/dL physical, ``d >= 1``."""
     q = np.asarray(q, dtype=np.float64)
     true = np.asarray(true, dtype=np.float64)
     d = np.asarray(d)
@@ -96,10 +84,7 @@ def _check_group(group, n: int) -> np.ndarray:
 
 def central_levels(levels: Sequence[float] = QUANTILE_LEVELS) -> tuple[tuple[float, int, int], ...]:
     """Nominal central levels the fan's τ pairs imply, widest first -> (nominal, lo_idx, hi_idx).
-
-    A pair ``(τ, 1 − τ)`` brackets nominal ``1 − 2τ``: under ``QUANTILE_LEVELS``, 0.90 (0.05/0.95),
-    0.80 (0.1/0.9), 0.50 (0.25/0.75). A level with no partner is skipped, never approximated.
-    """
+    A pair ``(τ, 1 − τ)`` brackets nominal ``1 − 2τ``. A level with no partner is skipped."""
     lv = [float(x) for x in levels]
     out: list[tuple[float, int, int]] = []
     for i, tau in enumerate(lv):
@@ -136,10 +121,7 @@ class ByD:
 @dataclass(frozen=True)
 class CoverageSharpness:
     """A coverage figure and the mg/dL width that bought it — always together.
-
-    Both required at construction: no coverage without its sharpness. ``kind`` names WHICH
-    coverage — marginal per step or simultaneous; ``n`` counts that kind's own units: (unit,
-    step) pairs for marginal, groups for joint."""
+    ``n`` counts that kind's own units: (unit, step) pairs for marginal, groups for joint."""
     kind: str
     nominal: float
     coverage: float
@@ -182,11 +164,9 @@ class CoverageByD:
 
 @dataclass(frozen=True)
 class JointCoverage:
-    """Simultaneous coverage, kept apart from the marginal figure by construction.
-    ``marginal_*`` is per (unit, step); ``joint_*`` is per GROUP (one origin), needing EVERY step
+    """``marginal_*`` is per (unit, step); ``joint_*`` is per GROUP (one origin), needing EVERY step
     in scope at once: ``joint_within_d`` = group's patches at that ``d``; ``joint_path_to_d`` =
-    every step at ``d' <= d``; ``joint_pooled`` = every scored step. Joint coverage <= smallest
-    marginal in scope — reporting one as the other overstates calibration."""
+    every step at ``d' <= d``; ``joint_pooled`` = every scored step."""
     nominal: float
     marginal_by_d: Mapping[int, CoverageSharpness]
     marginal_pooled: CoverageSharpness
@@ -220,8 +200,7 @@ class JointCoverage:
 @dataclass(frozen=True)
 class AlarmPoint:
     """One operating point of the hypo alarm.
-    ``median_lead_min``: median minutes, decision time to first true sub-threshold step caught.
-    A detection rate bought at a two-minute lead isn't usable; the rate alone can't show it."""
+    ``median_lead_min``: median minutes, decision time to first true sub-threshold step caught."""
     rule: str
     score_threshold: float | None
     detection_rate: float
@@ -258,10 +237,9 @@ def crps_steps(q: np.ndarray, true: np.ndarray,
                levels: Sequence[float] = QUANTILE_LEVELS,
                rule: str = CRPS_PWL) -> np.ndarray:
     """Per-(unit, step) CRPS from the discrete fan -> ``(N, S)`` mg/dL; non-finite ``true`` -> NaN.
-    CRPS(F,y) = 2∫₀¹ ρ_τ(y−F⁻¹(τ))dτ; F⁻¹ has ``K=7`` nodes, tails shared closed-form between rules.
-    ``CRPS_PWL`` (default): F⁻¹ linear between nodes, quadrature error ZERO — only fan's own
-    discretization remains. ``CRPS_TRAPEZOID`` overstates near the crossing, worst case ≤ D/24 ≈
-    0.0417·D mg/dL per gap D (20 mg/dL half-IQR costs up to 0.83 mg/dL)."""
+    CRPS(F,y) = 2∫₀¹ ρ_τ(y−F⁻¹(τ))dτ.
+    ``CRPS_PWL`` (default): F⁻¹ linear between nodes, quadrature error ZERO.
+    ``CRPS_TRAPEZOID`` overstates near the crossing, worst case ≤ D/24 mg/dL per gap D."""
     assert rule in (CRPS_PWL, CRPS_TRAPEZOID), f"unknown CRPS rule {rule!r}"
     q = np.asarray(q, dtype=np.float64)
     y = np.asarray(true, dtype=np.float64)
@@ -280,7 +258,7 @@ def crps_steps(q: np.ndarray, true: np.ndarray,
                        (1.0 - tK * tK) * (y - qK),
                        ((1.0 - tK) ** 2) * (qK - y))
 
-    qa, qb = q[..., :-1], q[..., 1:]                     # (N, S, K-1)
+    qa, qb = q[..., :-1], q[..., 1:]
     ta, tb = lv[:-1], lv[1:]
     h = (tb - ta)[None, None, :]
     ta_b, tb_b = ta[None, None, :], tb[None, None, :]
@@ -312,10 +290,7 @@ def crps_steps(q: np.ndarray, true: np.ndarray,
 def crps_by_d(q: np.ndarray, true: np.ndarray, d: np.ndarray,
               levels: Sequence[float] = QUANTILE_LEVELS,
               rule: str = CRPS_PWL) -> ByD:
-    """CRPS averaged per ``d``, and pooled; mg/dL in/out. ``crps_steps`` carries quadrature error.
-
-    Every step of a masked patch shares that patch's ``d``: a per-``d`` figure means over its (unit,
-    step) pairs. Pooled averages the protocol's mask distribution: ``POOLED_NOT_COMPARABLE``."""
+    """CRPS averaged per ``d`` and pooled, over (unit, step) pairs; mg/dL in and out."""
     q, true, d, lv = _check_fan(q, true, d, levels)
     s = crps_steps(q, true, lv, rule)
     ok = np.isfinite(s)
@@ -333,8 +308,7 @@ def winkler_steps(q: np.ndarray, true: np.ndarray, lo_idx: int, hi_idx: int,
                   alpha: float) -> np.ndarray:
     """Per-(unit, step) Winkler interval score for one central interval, mg/dL, smaller better.
         W = (u − l) + (2/α)·(l − y)·1{y < l} + (2/α)·(y − u)·1{y > u}
-    for ``[l, u]`` at nominal ``1 − α``. Proper: width alone is minimized by a collapsed interval,
-    escape alone by an infinite one, so coverage and sharpness are priced on one axis."""
+    for ``[l, u]`` at nominal ``1 − α``."""
     lo, hi = q[..., lo_idx], q[..., hi_idx]
     w = hi - lo
     w = w + (2.0 / alpha) * np.where(true < lo, lo - true, 0.0)
@@ -344,10 +318,7 @@ def winkler_steps(q: np.ndarray, true: np.ndarray, lo_idx: int, hi_idx: int,
 
 def winkler_by_d(q: np.ndarray, true: np.ndarray, d: np.ndarray,
                  levels: Sequence[float] = QUANTILE_LEVELS) -> dict[float, ByD]:
-    """Winkler score per ``d`` and pooled, mg/dL, one ``ByD`` per nominal central level.
-
-    Levels come from ``central_levels``: 0.90, 0.80, 0.50 under ``QUANTILE_LEVELS``, key the result.
-    """
+    """Winkler score per ``d`` and pooled, mg/dL, one ``ByD`` per nominal central level."""
     q, true, d, lv = _check_fan(q, true, d, levels)
     out: dict[float, ByD] = {}
     for nominal, lo_idx, hi_idx in central_levels(lv):
@@ -382,11 +353,7 @@ def _cov_sharp(kind: str, nominal: float, inside: np.ndarray, width: np.ndarray,
 def coverage_sharpness_by_d(q: np.ndarray, true: np.ndarray, d: np.ndarray,
                             levels: Sequence[float] = QUANTILE_LEVELS
                             ) -> dict[float, CoverageByD]:
-    """Marginal per-step coverage with the mg/dL width that bought it, one ``CoverageSharpness``.
-
-    Both fields required: no coverage without its width, a band widens to any coverage. MARGINAL =
-    fraction of individual (unit, step) pairs inside the band; ``joint_coverage_by_d`` carries the
-    simultaneous variant — the two are not interchangeable."""
+    """Marginal coverage: fraction of (unit, step) pairs inside the band, with its mg/dL width."""
     q, true, d, lv = _check_fan(q, true, d, levels)
     out: dict[float, CoverageByD] = {}
     for nominal, lo_idx, hi_idx in central_levels(lv):
@@ -431,10 +398,8 @@ def joint_coverage_by_d(q: np.ndarray, true: np.ndarray, d: np.ndarray,
                         levels: Sequence[float] = QUANTILE_LEVELS
                         ) -> dict[float, JointCoverage]:
     """Simultaneous horizon coverage, apart from the per-step marginal figure; widths mg/dL.
-    ``group`` labels the forecast origin each masked patch belongs to. Marginal asks whether one
-    step landed inside its band; joint asks whether a whole path did at once. Joint is bounded by
-    the smallest marginal in its scope and decays with scope: within one ``d``, cumulative out to
-    a ``d``, or over the group's steps."""
+    ``group`` labels the forecast origin each masked patch belongs to. Joint coverage <= the
+    smallest marginal in its scope: reporting one as the other overstates calibration."""
     q, true, d, lv = _check_fan(q, true, d, levels)
     group = _check_group(group, d.size)
     _, gidx = np.unique(group, return_inverse=True)
@@ -467,7 +432,7 @@ def predictive_cdf(q: np.ndarray, x: float,
     """``P(Y <= x)`` under the PWL-quantile law ``CRPS_PWL`` scores; ``q``, ``x`` mg/dL.
 
     F⁻¹ linear between nodes, flat outside: mass below the lowest node is an atom, exactly 0 below
-    ``q₁``, 1 at/above ``q_K``. The whole fan gives the alarm a continuous score to sweep."""
+    ``q₁``, 1 at/above ``q_K``."""
     q = np.asarray(q, dtype=np.float64)
     lv = np.asarray(levels, dtype=np.float64)
     assert q.shape[-1] == lv.size
@@ -483,9 +448,8 @@ def predictive_cdf(q: np.ndarray, x: float,
 
 def forecast_lead_minutes(d: np.ndarray, n_steps: int = PATCH_SIZE) -> np.ndarray:
     """``(N, S)`` minutes from the forecast origin to each step — RIGHT-EDGE forecast protocol ONLY.
-    Patch at distance ``d`` is the ``d``-th after origin: step ``s`` lands at
-    ``((d − 1)·n_steps + s + 1)·GRID_MIN`` min, patch-end convention of ``metrics.core.horizons``.
-    ``d = 1..4 ⇔ @30/@60/@90/@120`` min."""
+    Patch at distance ``d`` is the ``d``-th after origin, patch-end convention of
+    ``metrics.core.horizons``."""
     d = np.asarray(d)
     assert np.issubdtype(d.dtype, np.integer) and (d >= 1).all()
     s = np.arange(n_steps)[None, :]
@@ -563,10 +527,9 @@ def alarm_operating_curve(q: np.ndarray, true: np.ndarray, d: np.ndarray,
                           threshold: float = BG_HYPO_THRESHOLD,
                           max_points: int = 101) -> AlarmCurves:
     """Hypo detection rate against false alarms per day, with the median lead time.
-    ``q``, ``true``, ``threshold`` mg/dL; score is a probability, lead minutes; one decision per
-    ``group`` over its scanned steps. SCORE = max ``P(BG<=threshold)``; EVENT = ``true<threshold``
-    step (strict), ONSET = earliest; DETECTION RATE = detected/events; FALSE ALARMS/DAY = firing
-    groups w/o event / ``observed_days`` (None -> count only); MEDIAN LEAD = median ``lead_min``."""
+    ``q``, ``true``, ``threshold`` mg/dL; ``lead_min`` minutes; one decision per ``group`` over its
+    scanned steps. SCORE = max ``P(BG<=threshold)``. FALSE ALARMS/DAY = firing groups w/o event /
+    ``observed_days`` (None -> count only)."""
     q, true, d, lv = _check_fan(q, true, d, levels)
     group = _check_group(group, d.size)
     lead_min = np.asarray(lead_min, dtype=np.float64)
@@ -575,8 +538,8 @@ def alarm_operating_curve(q: np.ndarray, true: np.ndarray, d: np.ndarray,
     _, gidx = np.unique(group, return_inverse=True)
     n_groups = int(gidx.max()) + 1 if gidx.size else 0
 
-    score_unit = predictive_cdf(q, threshold, lv)          # (N, S)
-    edge_unit = q[..., _HYPO_EDGE_IDX]                     # (N, S)
+    score_unit = predictive_cdf(q, threshold, lv)
+    edge_unit = q[..., _HYPO_EDGE_IDX]
     by_d = {int(dd): _alarm_curve_for(int(dd), d == dd, score_unit, edge_unit, true,
                                       lead_min, gidx, n_groups, threshold,
                                       observed_days, max_points)
@@ -589,7 +552,6 @@ def alarm_operating_curve(q: np.ndarray, true: np.ndarray, d: np.ndarray,
 
 @dataclass(frozen=True)
 class FanScores:
-    """The five rules over one protocol's scored masked patches."""
     crps: ByD
     winkler: Mapping[float, ByD]
     coverage: Mapping[float, CoverageByD]
@@ -606,7 +568,7 @@ def score_fan(q: np.ndarray, true: np.ndarray, d: np.ndarray, group: np.ndarray,
     """All five rules over one protocol's scored masked patches; mg/dL throughout.
 
     ``lead_min=None`` skips the alarm curve: a detection rate without a lead time is not an
-    operating point. No figure returned here is gated."""
+    operating point."""
     return FanScores(
         crps=crps_by_d(q, true, d, levels, crps_rule),
         winkler=winkler_by_d(q, true, d, levels),

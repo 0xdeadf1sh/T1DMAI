@@ -87,7 +87,6 @@ class _Trees(Forecaster):
     """Tree ensemble per zone step on the delta from the last reading.
 
     One node table, leaves pointing at themselves: ``depth`` gather steps walk every tree at once.
-    Split is ``x < threshold`` in float32, nudged off its training value by ``_widen``.
     """
     left_closed = False  # True: the library's split is ``x <= v``, cut placed just above ``v``
 
@@ -116,7 +115,7 @@ class _Trees(Forecaster):
         """Move each threshold ``SPLIT_MARGIN`` away from the training value it cuts on.
 
         Values within the margin are float32 rounding siblings; they keep their side, never
-        crossing the next training value. ``left_closed`` cuts sit above it, others below.
+        crossing the next training value.
         """
         split = self.left != np.arange(len(self.left))
         for f in range(X.shape[1]):

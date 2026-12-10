@@ -1,8 +1,4 @@
-"""Engine-agnostic export pieces: modified forward, struct-mask builders, checkpoint load.
-Differs from T1DMAI.forward in 2 ways: additive-float struct mask (NEG_FILL=-30000.0 block,
-0.0 attend, no int64); graph cut at head_raw (B,P,S,1+2*N_SPREADS) risk space. The head reads
-the trailing PREDICTION_PATCHES; hidden (B,T,D_MODEL) rides as the LoRA seam.
-"""
+"""Engine-agnostic export pieces: modified forward, struct-mask builders, checkpoint load."""
 
 from __future__ import annotations
 
@@ -19,7 +15,6 @@ NEG_FILL: float = -30000.0
 
 class HeadRawForward(nn.Module):
     """Head-raw forward over a loaded ``T1DMAI``: ``forward(patches, struct)``.
-
     Outputs: 0 ``head_raw`` (B, P, PATCH_SIZE, 1 + 2*N_SPREADS) risk space; 1 ``time_logits``
     (B, P, TIME_PROBE_N_BINS) raw, softmax in Rust; 2 ``hidden`` (B, T, D_MODEL), the LoRA seam.
     """
@@ -37,13 +32,11 @@ class HeadRawForward(nn.Module):
     ) -> "tuple[torch.Tensor, torch.Tensor, torch.Tensor]":
         """patches (B,T,PATCH_DIM) normalized, step-major, horizon at the right edge; struct
         (T,T) additive, 0.0 attend / NEG_FILL block.
-
-        -> head_raw (B,P,PATCH_SIZE,1+2*N_SPREADS) risk space, time_logits (B,P,N_BINS), hidden.
         """
         m = self.model
         T = patches.shape[1]
 
-        x = m.patch_embed(patches)                                   # (B, T, D_MODEL)
+        x = m.patch_embed(patches)
 
         # tables depend only on (T, HEAD_DIM), so at a fixed export shape they fold to constants
         rope_cos, rope_sin = build_rope_cache(T, HEAD_DIM, device=x.device, dtype=x.dtype)
@@ -52,7 +45,7 @@ class HeadRawForward(nn.Module):
         for block in m.blocks:
             x = block(x, rope_cos, rope_sin, struct)
 
-        hidden = m.final_norm(x)                                     # (B, T, D_MODEL)
+        hidden = m.final_norm(x)
         head_raw = m.bg_head(step_states(hidden, m.step_weight))
         time_logits = m.time_head(hidden[:, T - PREDICTION_PATCHES:])  # (B, P, N_BINS)
         return head_raw, time_logits, hidden
@@ -65,9 +58,8 @@ def build_struct_mask_from_visible(
     dtype: torch.dtype = torch.float32,
 ) -> torch.Tensor:
     """Additive form of create_attention_mask_from_visible -> (T,T), 0.0 attend / neg_fill.
-
-    visible (T,) bool, True where BG observed; is_pad (T,) bool, None = no padding. Only the
-    representation changes here — a second transcription of the rule is the duplicate that drifts.
+    visible is True where BG is observed. Only the representation changes here — a second
+    transcription of the rule is the duplicate that drifts.
     """
     assert visible.ndim == 1 and visible.dtype == torch.bool, (
         f"visible must be (T,) bool, got {tuple(visible.shape)} {visible.dtype}"
@@ -109,19 +101,14 @@ def build_struct_mask(
     neg_fill: float = NEG_FILL,
     dtype: torch.dtype = torch.float32,
 ) -> torch.Tensor:
-    """Struct mask of a gap-free window: the horizon is the only withheld span.
-
-    Kept for the export self-check against the stock ``create_attention_mask``.
-    """
+    """Struct mask of a gap-free window: the horizon is the only withheld span."""
     visible, is_pad = window_labels(n_ctx, None, T)
     return build_struct_mask_from_visible(visible, is_pad, neg_fill, dtype)
 
 
 def load_model(ckpt_path: str) -> "tuple[T1DMAI, dict]":
     """A checkpoint's EMA weights into a fresh T1DMAI, eval and frozen -> (model, checkpoint_dict).
-
     EMA shadow merges over live weights (INFERENCE.md §2.2): every metric was under EMA.
-    strict=False tolerates a time_head mismatch only (build-time switch); else asserts.
     """
     ck = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     sd = ck["model_state_dict"]

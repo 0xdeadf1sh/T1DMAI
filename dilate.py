@@ -1,14 +1,14 @@
 """DILATE — shape + time distortion loss (Le Guen & Thome, NeurIPS 2019), risk space.
 
-shape is soft-DTW DIVERGENCE; tdi is ``<A, Ω>`` via a directional derivative, not by
-materialising ``A``. Non-finite median/cost propagates, not asserted away (train.py's guard).
+shape is soft-DTW DIVERGENCE; tdi is ``<A, Ω>`` as a directional derivative, never materialised.
+Non-finite median/cost propagates to train.py's guard instead of being asserted away.
 """
 
 import torch
 
 from config import DILATE_ALPHA, DILATE_GAMMA
 
-# TDI finite-difference step; the fallback keeps a config predating the constant loadable.
+# The fallback keeps a config without DILATE_TDI_FD_EPS loadable.
 try:
     from config import DILATE_TDI_FD_EPS
 except ImportError:
@@ -30,28 +30,24 @@ def _pairwise_sq_cost(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
     """(B, H) x (B, H) -> (B, H, H) with ``C[b,i,j] = (x[b,i] - y[b,j])**2``, risk space."""
     assert x.dim() == 2 and y.dim() == 2, "series must be (B, H)"
     assert x.shape == y.shape, "x and y must share shape (B, H)"
-    diff = x.unsqueeze(2) - y.unsqueeze(1)  # (B, H, H)
+    diff = x.unsqueeze(2) - y.unsqueeze(1)
     return diff * diff
 
 
 def _softmin(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor, gamma: float) -> torch.Tensor:
-    """``-γ·logsumexp(-{a,b,c}/γ)`` elementwise over three (B, K) predecessors.
+    """``-γ·logsumexp(-{a,b,c}/γ)`` elementwise over three ``(B, K)`` predecessors.
 
-    Max-subtraction holds the exponentials in fp32 range at the single-cell risk-space
-    cost peak 239.25; overflow-free down to ``gamma = 1e-3``.
+    Max-subtraction keeps the exponentials in fp32 range at the risk-space cost peak 239.25,
+    down to ``gamma = 1e-3``.
     """
-    stacked = torch.stack((a, b, c), dim=0) / -gamma           # (3, B, K)
-    z, _ = stacked.max(dim=0, keepdim=True)                     # (1, B, K)
+    stacked = torch.stack((a, b, c), dim=0) / -gamma
+    z, _ = stacked.max(dim=0, keepdim=True)
     out = -gamma * (z.squeeze(0) + (stacked - z).exp().sum(dim=0).log())
     return out
 
 
 def _use_triton(cost: torch.Tensor) -> bool:
-    """Whether the Triton DP may carry this call — fp32 CUDA and nothing else.
-
-    ``H > 0`` is correctness, not an optimisation: a ``H = 0`` launch asks for a zero-width
-    block and fails to compile. Eager and Triton must agree (test_softdtw_triton_matches_reference).
-    """
+    """fp32 CUDA only; ``H > 0`` is correctness, since an ``H = 0`` launch fails to compile."""
     return (_HAVE_TRITON and cost.is_cuda and cost.dtype == torch.float32
             and 0 < cost.shape[1] <= _TRITON_MAX_H)
 
@@ -59,10 +55,10 @@ def _use_triton(cost: torch.Tensor) -> bool:
 if _HAVE_TRITON:
     @triton.jit
     def _softdtw_forward_kernel(cost_ptr, r_ptr, gamma, H, BLOCK: tl.constexpr):
-        """One program per batch row; the whole anti-diagonal in one warp, sweep = one launch.
+        """One program per batch row; one warp holds the whole anti-diagonal.
 
-        ``R`` reads/writes through L2 (``.cg``), not L1; ``num_warps=1`` keeps the diagonal
-        inside one warp and ``tl.debug_barrier`` orders the accesses across iterations.
+        ``R`` goes through L2 (``.cg``), not L1; ``tl.debug_barrier`` orders accesses across
+        iterations.
         """
         b = tl.program_id(0)
         HR = H + 1
@@ -93,8 +89,8 @@ if _HAVE_TRITON:
     def _softdtw_backward_kernel(cost_ptr, r_ptr, e_ptr, gamma, H, BLOCK: tl.constexpr):
         """Reverse sweep for the alignment soft-assignment ``E``.
 
-        Off-grid ``Rp`` reads -inf and off-grid ``D`` reads 0 via masked loads, matching the
-        reference's padding rings — so this pass allocates only ``E``, not three padded tables.
+        Masked loads read -inf for off-grid ``Rp`` and 0 for off-grid ``D``, matching the
+        reference's padding rings, so only ``E`` is allocated.
         """
         b = tl.program_id(0)
         HR = H + 1
@@ -138,10 +134,10 @@ if _HAVE_TRITON:
 
 
 class SoftDTWBatch(torch.autograd.Function):
-    """Batched soft-DTW value + gradient, vectorised anti-diagonal DP.
+    """Batched soft-DTW value and gradient by vectorised anti-diagonal DP.
 
-    ``R[i,j] = C[i,j] + softmin_γ(R[i-1,j], R[i-1,j-1], R[i,j-1])``, value is ``R[H,H]``.
-    Backward pushes dual recursion ``E`` onto the cost: ``∂loss/∂C = grad·E``, no autograd graph.
+    ``R[i,j] = C[i,j] + softmin_γ(R[i-1,j], R[i-1,j-1], R[i,j-1])``; the value is ``R[H,H]``.
+    Backward runs the dual recursion ``E``: ``∂loss/∂C = grad·E``, no autograd graph.
     """
 
     @staticmethod
@@ -171,16 +167,16 @@ class SoftDTWBatch(torch.autograd.Function):
                 i_hi = min(H, k - 1)
                 if i_lo > i_hi:
                     continue
-                i = torch.arange(i_lo, i_hi + 1, device=dev)       # (K,)
-                j = k - i                                          # (K,)
-                r_up = R[:, i - 1, j]                              # (B, K)
-                r_diag = R[:, i - 1, j - 1]                        # (B, K)
-                r_left = R[:, i, j - 1]                            # (B, K)
-                c = cost[:, i - 1, j - 1]                          # (B, K)
+                i = torch.arange(i_lo, i_hi + 1, device=dev)
+                j = k - i
+                r_up = R[:, i - 1, j]
+                r_diag = R[:, i - 1, j - 1]
+                r_left = R[:, i, j - 1]
+                c = cost[:, i - 1, j - 1]
                 R[:, i, j] = c + _softmin(r_up, r_diag, r_left, gamma)
 
         # Non-finite value not asserted away: the isfinite/EMA-restore guard catches it downstream.
-        value = R[:, H, H].clone()                             # (B,)
+        value = R[:, H, H].clone()
 
         ctx.save_for_backward(cost, R)
         ctx.gamma = gamma  # type: ignore[attr-defined]
@@ -203,7 +199,6 @@ class SoftDTWBatch(torch.autograd.Function):
         E[:, H + 1, H + 1] = 1.0
 
         if _use_triton(cost):
-            # D and Rp below are pure padding, masked-load defaults; kernel allocates E alone.
             _softdtw_backward_kernel[(B,)](
                 cost, R, E, float(gamma), H,
                 BLOCK=triton.next_power_of_2(H), num_warps=1)
@@ -217,20 +212,16 @@ class SoftDTWBatch(torch.autograd.Function):
             Rp[:, 0:H + 1, 0:H + 1] = R
             Rp[:, H + 1, H + 1] = R[:, H, H]
 
-            # Each cell's soft-assignment sums its three successors' assignments times a/b/c.
             for k in range(2 * H, 1, -1):
                 i_lo = max(1, k - H)
                 i_hi = min(H, k - 1)
                 if i_lo > i_hi:
                     continue
-                i = torch.arange(i_lo, i_hi + 1, device=dev)       # (K,)
-                j = k - i                                          # (K,)
+                i = torch.arange(i_lo, i_hi + 1, device=dev)
+                j = k - i
 
-                # up
                 a = ((Rp[:, i + 1, j] - Rp[:, i, j] - D[:, i + 1, j]) / gamma).exp()
-                # diag
                 b = ((Rp[:, i + 1, j + 1] - Rp[:, i, j] - D[:, i + 1, j + 1]) / gamma).exp()
-                # left
                 c = ((Rp[:, i, j + 1] - Rp[:, i, j] - D[:, i, j + 1]) / gamma).exp()
 
                 E[:, i, j] = (
@@ -239,8 +230,7 @@ class SoftDTWBatch(torch.autograd.Function):
                     + E[:, i, j + 1] * c
                 )
 
-        e = E[:, 1:H + 1, 1:H + 1]                             # (B, H, H)
-        # Non-finite E flows into the gradient; train.py's guard catches the bad step.
+        e = E[:, 1:H + 1, 1:H + 1]
         grad_cost = grad_value.view(B, 1, 1) * e
         return grad_cost, None
 
@@ -283,24 +273,24 @@ def dilate_loss(
     B, H = m.shape
 
     cost_my = _pairwise_sq_cost(m, y_risk)
-    sdtw_my = SoftDTWBatch.apply(cost_my, gamma)               # (B,)
+    sdtw_my = SoftDTWBatch.apply(cost_my, gamma)
 
     cost_mm = _pairwise_sq_cost(m, m)
-    sdtw_mm = SoftDTWBatch.apply(cost_mm, gamma)               # (B,)
+    sdtw_mm = SoftDTWBatch.apply(cost_mm, gamma)
 
-    # A forecast constant, so detached.
+    # The target is a constant, so detached.
     with torch.no_grad():
         cost_yy = _pairwise_sq_cost(y_risk, y_risk)
-        sdtw_yy = SoftDTWBatch.apply(cost_yy, gamma)           # (B,)
+        sdtw_yy = SoftDTWBatch.apply(cost_yy, gamma)
 
-    shape_per = sdtw_my - 0.5 * sdtw_mm - 0.5 * sdtw_yy        # (B,)
+    shape_per = sdtw_my - 0.5 * sdtw_mm - 0.5 * sdtw_yy
     shape = shape_per.mean() / H
 
     # One extra forward approximates <A,Ω> to O(eps); autograd carries the exact TDI gradient.
-    omega = _omega_distance(H, m.device, m.dtype)             # (H, H)
+    omega = _omega_distance(H, m.device, m.dtype)
     sdtw_my_eps = SoftDTWBatch.apply(
-        cost_my + tdi_fd_eps * omega.unsqueeze(0), gamma)      # (B,)
-    tdi_per = (sdtw_my_eps - sdtw_my) / tdi_fd_eps             # (B,)
+        cost_my + tdi_fd_eps * omega.unsqueeze(0), gamma)
+    tdi_per = (sdtw_my_eps - sdtw_my) / tdi_fd_eps
     tdi = tdi_per.mean() / H
 
     loss = alpha * shape + (1.0 - alpha) * tdi

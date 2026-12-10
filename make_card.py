@@ -36,7 +36,6 @@ REPORT_SOURCES = (
 
 
 
-# muted publication palette: one warm + cool pair, neutrals dominant
 INK       = "#1a1f2e"   # primary text (very dark navy, easier than pure black)
 SLATE     = "#3d4659"   # secondary text
 DIMMED    = "#6b7280"   # tertiary text
@@ -163,7 +162,7 @@ def _stat_tile(ax, x, y, w, h, label, big, sub, accent):
 def _read_csv(path: Path) -> dict[str, np.ndarray]:
     with path.open() as f:
         rows = list(csv.DictReader(f))
-    if not rows:                      # header-only / empty log → no rows to plot
+    if not rows:
         return {}
     cols: dict[str, list[float]] = {k: [] for k in rows[0]}
     for r in rows:
@@ -175,8 +174,7 @@ def _read_csv(path: Path) -> dict[str, np.ndarray]:
 def _load_report_stats() -> dict[str, dict]:
     """``{mode: parsed_stats}`` for every report that loaded; empty on a fresh run.
 
-    ``metrics/sim/stats.json`` is written after training, so each file is guarded on its own —
-    the card must build with zero reports present.
+    ``metrics/sim/stats.json`` is written after training, so each file is guarded on its own.
     """
     out: dict[str, dict] = {}
     for mode, _label, _datasets in REPORT_SOURCES:
@@ -989,7 +987,7 @@ def card_compute_budget(train: dict[str, np.ndarray], tsum: dict, cfg: dict) -> 
 
 
 def card_metrics_card(cfg: dict, val: dict[str, np.ndarray]) -> None:
-    # ~32 rows + 6 eyebrows at full strength: pitch tightened, figure stretched to fit ax [0,1]
+    # ~32 rows + 6 eyebrows: pitch tightened and figure stretched to fit ax [0,1]
     ROW = 0.0145      # per-row vertical pitch (axes fraction)
     BAND = 0.014      # alternating row-shade height (axes fraction)
     SEC_PAD = 0.003   # trailing gap after each section
@@ -1023,7 +1021,7 @@ def card_metrics_card(cfg: dict, val: dict[str, np.ndarray]) -> None:
           ("coverage90@120", True,  "coverage @120m",             "{:.3f}", "{:.3f}"),
           ("sharp90@120",    False, "  band width @120m (mg/dL)", "{:.1f}", "{:.1f}")]),
     ]
-    # rows added since CARD_H sized; canvas grows by exactly their space, pitch/fonts stay put
+    # The canvas grows by the space of these extra rows; pitch and fonts stay put.
     _EXTRA_ROWS = 3
 
     # CG-EGA (Kovatchev 2004): %AP higher/%EP lower better; gated by CGEGA_COLUMNS_TRUSTWORTHY
@@ -1131,11 +1129,10 @@ def card_metrics_card(cfg: dict, val: dict[str, np.ndarray]) -> None:
 def card_evaluation(cfg: dict, reports: dict[str, dict]) -> None:
     """In-domain simulator evaluation, from the post-training ``metrics/sim/stats.json``.
 
-    Surfaces the precision-floored per-horizon hypo decision offsets (``selected_offsets``) and
-    the per-horizon hypo/hyper event recall/precision (``event_metrics``). Skipped entirely
-    when no report exists."""
+    Shows the precision-floored per-horizon hypo offsets (``selected_offsets``) and the per-horizon
+    hypo/hyper event recall/precision (``event_metrics``). Skipped when no report exists."""
     if not reports:
-        return  # No reports yet — omit the section gracefully.
+        return
 
     H = REPORT_HORIZONS
     wording = _policy_wording(cfg)
@@ -1303,7 +1300,7 @@ def card_showcase(cfg: dict, summary: dict,
                       "architecture and clinically-relevant performance.")
         chart_subtitle = "Best per horizon"
         excursion_subtitle = "Recall and precision  (best-over-run)"
-    else:  # "final"
+    else:
         out_name = "card_00b_showcase_final.png"
         header_eyebrow = f"MODEL CARD  ·  FINAL STEP  ·  {final_step:,}"
         header_sub = ("Encoder-only transformer for Type 1 diabetes "
@@ -1329,7 +1326,6 @@ def card_showcase(cfg: dict, summary: dict,
             transform=ax.transAxes)
 
     def _col_sc(col: str) -> np.ndarray:
-        """Column accessor tolerant of an absent column (older CSV schema)."""
         return val[col] if col in val else np.full_like(val["step"], np.nan, dtype=float)
 
     def _stat_str(v: float, fmt: str, suffix: str = "") -> str:
@@ -1339,7 +1335,7 @@ def card_showcase(cfg: dict, summary: dict,
     def stat_best(col: str, higher_is_better: bool):
         yv = _col_sc(col); sv = val["step"]
         mask = np.isfinite(yv); yy, ss = yv[mask], sv[mask]
-        if yy.size == 0:                       # all-NaN / absent column → sentinel
+        if yy.size == 0:
             return float("nan"), 0
         idx = int(np.argmax(yy) if higher_is_better else np.argmin(yy))
         return float(yy[idx]), int(ss[idx])
@@ -1438,7 +1434,7 @@ def card_showcase(cfg: dict, summary: dict,
                                       color=color, lw=lw, transform=ax.transAxes))
 
     # Architecture diagram laid out in x ∈ [0.045, 0.425], y ∈ [0.07, 0.575]
-    cx = 0.235  # center x of the column
+    cx = 0.235
 
     block(0.135, 0.555, 0.20, 0.022, f"Input  (B, T, {config.PATCH_DIM})", "",
           ec=GOLD, bar_color=GOLD, fc=GOLD_T, title_size=8.5)

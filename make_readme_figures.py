@@ -31,14 +31,12 @@ FONT_MONO = "DejaVu Sans Mono"
 
 
 class Theme:
-    """One coherent set of surface / ink / accent colours."""
-
     def __init__(self, name: str, paper: str, card: str, ink: str, slate: str,
                  muted: str, rule: str, tint: float) -> None:
         self.name = name
         self.paper, self.card = paper, card
         self.ink, self.slate, self.muted, self.rule = ink, slate, muted, rule
-        self._tint = tint          # blend weight toward the surface for fills
+        self._tint = tint
 
     NAVY = "#2a4a6e"
     CLAY = "#a85a3a"
@@ -48,7 +46,6 @@ class Theme:
     PLUM = "#74416e"
 
     def fill(self, accent: str) -> str:
-        """A soft fill for ``accent`` on this theme's surface."""
         return _blend(accent, self.paper, self._tint)
 
     def edge(self, accent: str) -> str:
@@ -107,7 +104,6 @@ def _canvas(figsize: tuple[float, float], t: Theme):
 
 def _box(ax, t: Theme, x, y, w, h, title, sub=None, accent=None, mono_sub=True,
          title_size=10.5, sub_size=8.4, lw=1.1, zorder=2):
-    """A rounded box with a bold title and an optional second line."""
     accent = accent or t.slate
     ax.add_patch(FancyBboxPatch(
         (x, y), w, h, boxstyle="round,pad=0.006,rounding_size=0.012",
@@ -262,10 +258,7 @@ def draw_architecture(t: Theme, path: Path) -> None:
 
 
 def _mask_inset(ax, t: Theme, x: float, y: float, s: float) -> None:
-    """A 2x2 schematic of the attention mask.
-
-    Axes are VISIBLE/MASKED: the masked set is the horizon plus any CGM gap in the context.
-    """
+    """Axes are VISIBLE/MASKED: the masked set is the horizon plus any CGM gap in the context."""
     half = s / 2
     allow, block = t.fill(t.NAVY), t.paper
     cells = [((0, 1), allow), ((1, 1), block), ((0, 0), allow), ((1, 0), allow)]
@@ -298,7 +291,6 @@ BG_ANCHOR_LO = 40.0
 
 
 def _num(x: float, nd: int = 2) -> str:
-    """``x`` to ``nd`` decimals, ASCII."""
     return f"{x:.{nd}f}"
 
 
@@ -418,7 +410,7 @@ def _sim_window(seed: int, stats, hours: float):
     return feats, bg, carb, ins, raw["hour_of_day"].astype(np.float32)
 
 
-CROP_HOURS = 24.0          # the slice each panel shows out of the whole window
+CROP_HOURS = 24.0
 
 
 def _anchor_step(span_start: int, span_len: int, patch_size: int) -> tuple[int, bool]:
@@ -438,7 +430,7 @@ def draw_masked_bg(t: Theme, path: Path, checkpoint: str, seed: int) -> None:
 
     S, P = cfg.PATCH_SIZE, cfg.PREDICTION_PATCHES
     n_ctx = cfg.MAX_CONTEXT_PATCHES
-    pph = 60 // (5 * S)                       # patches per hour
+    pph = 60 // (5 * S)
     ctx_steps, pred_steps = n_ctx * S, P * S
     seq_len = n_ctx + P
     crop_patches = int(CROP_HOURS * pph)
@@ -451,7 +443,7 @@ def draw_masked_bg(t: Theme, path: Path, checkpoint: str, seed: int) -> None:
     context = torch.from_numpy(ctx_np.copy())
     origin = start + ctx_steps
 
-    ANNOUNCE = tuple(cfg.CHANNEL_TO_FEAT)                  # the dose channels, (0, 1)
+    ANNOUNCE = tuple(cfg.CHANNEL_TO_FEAT)
     ov = {ch: torch.from_numpy(
               feats[origin:origin + pred_steps, cfg.CHANNEL_TO_FEAT[ch]]
               .reshape(-1, S).copy())
@@ -534,7 +526,6 @@ def draw_masked_bg(t: Theme, path: Path, checkpoint: str, seed: int) -> None:
         for lo, hi, alpha in ((0, 6, 0.16), (1, 5, 0.24), (2, 4, 0.34)):
             ax.fill_between(tm, bands_j[:, lo], bands_j[:, hi], color=t.TEAL,
                             alpha=alpha, lw=0, zorder=2)
-        # solid where the model was shown the reading, dashed where it was withheld
         for a, b in ((v0, m0 + 1), (m1 - 1, v1)):
             if b - a > 1:
                 w = np.arange(max(a, v0), min(b, v1))
@@ -564,7 +555,6 @@ def draw_masked_bg(t: Theme, path: Path, checkpoint: str, seed: int) -> None:
     crop_axes[-1].tick_params(axis="x", length=0)
     crop_axes[-1].spines["bottom"].set_visible(False)
 
-    # bottom crop's axis: the channels the model reads at every patch, masked or not
     _n, _s, _sp, s0, length = CASES[-1]
     c0 = min(max(s0 + length // 2 - crop_patches // 2, 0), seq_len - crop_patches)
     sl = slice(start + c0 * S, start + (c0 + crop_patches) * S)

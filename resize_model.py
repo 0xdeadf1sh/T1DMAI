@@ -1,8 +1,4 @@
-"""Rewrite config.py with manual architecture overrides.
-
-    python resize_model.py --d-model 192 --heads 3
-No flags: prints current architecture + param count (see --help for all flags). The count
-is COMPUTED, never targeted, at each candidate architecture on the meta device."""
+"""Rewrite config.py with manual architecture overrides."""
 import argparse
 import re
 import sys
@@ -13,7 +9,7 @@ import torch
 
 VALID_HEAD_DIMS: tuple[int, ...] = (16, 32, 64, 128)
 
-# Diff display order. HEAD_DIM is derived (D_MODEL // N_HEADS), shown but never written.
+# HEAD_DIM is derived (D_MODEL // N_HEADS), shown but never written.
 _VIEW_KEYS: tuple[str, ...] = (
     'D_MODEL', 'N_LAYERS', 'N_HEADS', 'HEAD_DIM', 'FFN_DIM',
     'BG_HEAD_HIDDEN', 'MIN_CONTEXT_PATCHES', 'MAX_CONTEXT_PATCHES', 'PATCH_SIZE',
@@ -23,10 +19,6 @@ _VIEW_KEYS: tuple[str, ...] = (
 def _arch_view(d_model: int, n_layers: int, n_heads: int, ffn_dim: int,
                bg_head_hidden: int, min_ctx: int, max_ctx: int,
                patch_size: int) -> dict[str, int]:
-    """Ordered architecture-constant dict used for display and diffing.
-
-    ``HEAD_DIM`` renders as ``D_MODEL // N_HEADS`` when exact, else the raw ``d/n`` string,
-    so an invalid combination is still legible in the diff before validation rejects it."""
     head_dim: object = d_model // n_heads if n_heads and d_model % n_heads == 0 else f'{d_model}/{n_heads}'
     return {
         'D_MODEL': d_model,
@@ -42,7 +34,6 @@ def _arch_view(d_model: int, n_layers: int, n_heads: int, ffn_dim: int,
 
 
 def _view_from_config(config) -> dict[str, int]:
-    """Snapshot the live architecture constants from the ``config`` module."""
     return _arch_view(
         config.D_MODEL, config.N_LAYERS, config.N_HEADS, config.FFN_DIM,
         config.BG_HEAD_HIDDEN, config.MIN_CONTEXT_PATCHES,
@@ -51,11 +42,7 @@ def _view_from_config(config) -> dict[str, int]:
 
 
 def _effective(config, args: argparse.Namespace) -> dict[str, int]:
-    """Post-override architecture, from current config plus the CLI flags.
-
-    A None flag keeps the current config value. FFN_DIM/BG_HEAD_HIDDEN stay symbolic:
-    with their multiplier omitted but --d-model set they re-scale with the new D_MODEL;
-    with neither set they keep the current numeric value exactly."""
+    """FFN_DIM/BG_HEAD_HIDDEN stay symbolic: an omitted multiplier re-scales with --d-model."""
     d_model = args.d_model if args.d_model is not None else config.D_MODEL
     n_layers = args.layers if args.layers is not None else config.N_LAYERS
     n_heads = args.heads if args.heads is not None else config.N_HEADS
@@ -86,7 +73,6 @@ def _effective(config, args: argparse.Namespace) -> dict[str, int]:
 
 
 def _validate(eff: dict[str, int]) -> list[str]:
-    """Return a list of human-readable constraint violations (empty == valid)."""
     errs: list[str] = []
     positives = {
         'D_MODEL': eff['d_model'], 'N_LAYERS': eff['n_layers'], 'N_HEADS': eff['n_heads'],
@@ -123,10 +109,6 @@ def _validate(eff: dict[str, int]) -> list[str]:
 
 
 def _changes(args: argparse.Namespace) -> dict[str, str]:
-    """Each provided override flag mapped to the source text to write into config.py.
-
-    Only flags actually passed appear, so untouched lines and trailing comments are
-    preserved. FFN_DIM/BG_HEAD_HIDDEN are written as ``<mult> * D_MODEL`` expressions."""
     out: dict[str, str] = {}
     if args.d_model is not None:
         out['D_MODEL'] = str(args.d_model)
@@ -150,13 +132,7 @@ def _changes(args: argparse.Namespace) -> dict[str, str]:
 def _count_params(d_model: int, n_heads: int, ffn_dim: int,
                   bg_head_hidden: int, n_layers: int,
                   patch_size: int | None = None) -> int:
-    """Parameter count of T1DMAI at the overridden dims, built on the meta device.
-
-    Mutates config in-process, evicts model from sys.modules so re-import binds the new
-    constants; meta device allocates nothing. patch_size (if given) re-derives PATCH_DIM
-    and friends; FFN_DIM/BG_HEAD_HIDDEN arrive resolved, HEAD_DIM/TIME_PROBE_HIDDEN re-derived."""
     import config
-    # Snapshot every config global this helper mutates, so it stays side-effect-free.
     _MUTATED = ('D_MODEL', 'N_HEADS', 'HEAD_DIM', 'FFN_DIM', 'BG_HEAD_HIDDEN',
                 'TIME_PROBE_HIDDEN', 'N_LAYERS', 'PATCH_SIZE', 'PATCH_DIM',
                 '_PATCHES_PER_HOUR', 'PREDICTION_PATCHES', 'MAX_SEQ_LEN')
@@ -171,7 +147,7 @@ def _count_params(d_model: int, n_heads: int, ffn_dim: int,
         config.TIME_PROBE_HIDDEN = (_saved['TIME_PROBE_HIDDEN'] // _saved['D_MODEL']) * d_model
         config.N_LAYERS = n_layers
         if patch_size is not None:
-            # PATCH_SIZE feeds PATCH_DIM; caller validated PATCH_SIZE*5 divides 60 so this is exact.
+            # The caller validated that PATCH_SIZE*5 divides 60, so this is exact.
             pph = 60 // (patch_size * 5)
             config.PATCH_SIZE = patch_size
             config.PATCH_DIM = patch_size * config.N_INPUT_FEATURES
@@ -184,7 +160,7 @@ def _count_params(d_model: int, n_heads: int, ffn_dim: int,
             m = T1DMAI()
         return sum(p.numel() for p in m.parameters())
     finally:
-        # Restore the live dims and evict `model`, so the next import re-reads them.
+        # Evicting `model` makes the next import re-read the restored dims.
         for k, v in _saved.items():
             setattr(config, k, v)
         sys.modules.pop('model', None)
@@ -206,11 +182,6 @@ def _replace_rhs(src: str, name: str, new_value: str) -> str:
 
 
 def _write_constants(path: Path, changes: dict[str, str]) -> None:
-    """Patch each ``NAME = <value>`` line in ``config.py`` from the changes map.
-
-    Every other line, and the trailing comments on the rewritten lines, is preserved
-    verbatim. ``config.py`` is a plain file with no variants, so this rewrites it in place.
-    """
     src = path.read_text()
     for name, value in changes.items():
         src = _replace_rhs(src, name, value)
@@ -218,7 +189,6 @@ def _write_constants(path: Path, changes: dict[str, str]) -> None:
 
 
 def _print_view(view: dict[str, int], count: int) -> None:
-    """Print an architecture view and its parameter count."""
     name_w = max(len(k) for k in view)
     val_w = max(len(str(v)) for v in view.values())
     for k in _VIEW_KEYS:
@@ -229,7 +199,6 @@ def _print_view(view: dict[str, int], count: int) -> None:
 
 def _print_diff(old: dict[str, int], new: dict[str, int],
                 old_count: int, new_count: int) -> None:
-    """Print a before -> after architecture diff and the resulting param counts."""
     name_w = max(len(k) for k in new)
     old_w = max(len(str(v)) for v in old.values())
     new_w = max(len(str(v)) for v in new.values())
@@ -247,7 +216,6 @@ def _print_diff(old: dict[str, int], new: dict[str, int],
 
 
 def _print_current_arch() -> None:
-    """Print the live architecture constants and parameter count, then return."""
     import config
     view = _view_from_config(config)
     count = _count_params(
@@ -260,7 +228,6 @@ def _print_current_arch() -> None:
 
 
 def main() -> None:
-    # Help text renders against config.py's live PATCH_SIZE, not baked-in PATCH_SIZE=6 numbers.
     import config
     _patch_min = config.PATCH_SIZE * 5
     _floor_patches = round(8 * 60 / _patch_min)  # patches in the ~8 h ACF floor
@@ -339,7 +306,6 @@ def main() -> None:
     import config
     path = Path(__file__).resolve().parent / 'config.py'
 
-    # Snapshot BEFORE _count_params mutates config in-process, so the diff is accurate.
     old = _view_from_config(config)
 
     eff = _effective(config, args)

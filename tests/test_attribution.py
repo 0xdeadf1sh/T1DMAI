@@ -1,8 +1,4 @@
-"""Tests for attribution.py — the attention tap, the rollout, the saliency fold.
-
-Read-only diagnostics: the load-bearing property is that arming the tap changes
-nothing — forward stays bit-identical, grad-enabled matches ``no_grad``. The rest
-pins the maths: tap vs SDPA, mask blocks in captured weights, stride-fold vs loop."""
+"""Read-only diagnostics: the load-bearing property is that arming the tap changes nothing."""
 
 import numpy as np
 import pytest
@@ -11,11 +7,7 @@ import torch.nn.functional as F
 
 
 def _make_context(n_ctx: int | None = None, flat_bg: bool = False) -> torch.Tensor:
-    """Random normalized context with a slow, in-band bg trajectory.
-
-    bg (feat 0) is NOT held at z=0: a channel at its mean has zero saliency
-    (``grad ⊙ input`` with zero input), silently killing the channel that matters
-    most. ``flat_bg=True`` asks for that degenerate case on purpose."""
+    """Random normalized context, slow in-band bg; bg is off z=0, where ``grad ⊙ input`` is 0."""
     from config import PATCH_SIZE, N_INPUT_FEATURES, MIN_CONTEXT_PATCHES
     from data import BG_MASKED_FEAT
     if n_ctx is None:
@@ -49,7 +41,6 @@ def _model():
 
 
 def test_attention_weights_reproduce_sdpa():
-    """The tap computes the distribution the fused kernel uses internally."""
     from model import attention_weights
 
     torch.manual_seed(7)
@@ -69,7 +60,6 @@ def test_attention_weights_reproduce_sdpa():
 
 
 def test_captured_weights_are_row_stochastic_and_respect_the_mask():
-    """Every captured row is a distribution, and a blocked column gets no mass."""
     from attribution import capture_attention
     from inference import _run_forward, PREDICTION_PATCHES
 
@@ -103,7 +93,6 @@ def test_captured_weights_are_row_stochastic_and_respect_the_mask():
 
 
 def test_arming_the_tap_leaves_the_forward_bit_identical():
-    """The diagnostic must not perturb the forecast it is diagnosing."""
     from attribution import capture_attention
     from inference import predict
 
@@ -120,7 +109,6 @@ def test_arming_the_tap_leaves_the_forward_bit_identical():
 
 
 def test_capture_disarms_after_an_exception():
-    """A raising forward must not leave the taps armed and accumulating."""
     from attribution import capture_attention
 
     model = _model()
@@ -131,7 +119,6 @@ def test_capture_disarms_after_an_exception():
 
 
 def test_grad_forward_matches_no_grad_forward():
-    """``grad=True`` changes the graph, never the values."""
     from inference import _run_forward
 
     model = _model()
@@ -148,7 +135,6 @@ def test_grad_forward_matches_no_grad_forward():
 
 
 def test_rollout_is_row_stochastic():
-    """Composition keeps every row a distribution over the patch axis."""
     from attribution import rollout
 
     torch.manual_seed(3)
@@ -174,7 +160,6 @@ def test_rollout_of_one_identity_layer_is_the_identity():
 
 
 def test_channel_saliency_folds_the_step_major_stride():
-    """The fold matches an explicit per-column sum, and excludes the mask bit."""
     from attribution import channel_saliency
     from config import PATCH_SIZE, N_INPUT_FEATURES
     from normalization import CHANNEL_NAMES
@@ -194,7 +179,7 @@ def test_channel_saliency_folds_the_step_major_stride():
             expected[:, feat] += grad[:, col] * patches[:, col]
     torch.testing.assert_close(saliency, expected, rtol=1e-6, atol=1e-6)
 
-    # The bit is an announcement, not a channel; moving it alone must not move a saliency column.
+    # The bit is an announcement, not a channel.
     from data import BG_MASKED_FEAT
     bumped = grad.clone()
     bumped[:, BG_MASKED_FEAT::N_INPUT_FEATURES] += 100.0
@@ -204,7 +189,6 @@ def test_channel_saliency_folds_the_step_major_stride():
 
 
 def test_explain_shapes_and_default_span():
-    """The default span is the trailing forecast, and every map spans the window."""
     from attribution import explain
     from inference import PREDICTION_PATCHES
     from normalization import CHANNEL_NAMES
@@ -232,7 +216,6 @@ def test_explain_shapes_and_default_span():
 
 
 def test_explain_reads_a_span_narrower_than_the_horizon():
-    """A sub-span of the horizon explains its own patches, not the whole forecast's."""
     from attribution import explain
 
     model = _model()
@@ -250,11 +233,7 @@ def test_explain_reads_a_span_narrower_than_the_horizon():
 
 
 def test_bg_saliency_matches_the_true_response_of_the_forecast():
-    """The BG column is the forecast's real sensitivity, anchor included.
-
-    median = ``f(anchor) + delta``, but forward detaches the anchor; unrestored,
-    this column is delta alone, whose SIGN disagrees with the forecast's actual
-    response on most patients — a finite difference is the only check that catches it."""
+    """``model.forward`` detaches the anchor, so a bare backward gets the BG row's sign wrong."""
     from attribution import explain
     from inference import _run_forward, PREDICTION_PATCHES
 
@@ -286,7 +265,6 @@ def test_bg_saliency_matches_the_true_response_of_the_forecast():
 
 
 def test_every_channel_carries_saliency_on_a_live_context():
-    """No channel is silently dead — the fixture exercises every CHANNEL_NAMES entry."""
     from attribution import explain
     from normalization import CHANNEL_NAMES
 
@@ -316,7 +294,6 @@ def test_a_channel_pinned_at_its_mean_reads_as_zero():
 
 
 def test_the_anchor_cell_is_a_visible_context_patch():
-    """The anchor term is read off the last context patch, whatever sub-span is explained."""
     from attribution import explain
 
     model = _model()
@@ -332,7 +309,6 @@ def test_the_anchor_cell_is_a_visible_context_patch():
 
 
 def test_explain_refuses_a_span_outside_the_horizon():
-    """Nothing was predicted there, so there is nothing to explain."""
     from attribution import explain
     from inference import PREDICTION_PATCHES
 
@@ -347,7 +323,6 @@ def test_explain_refuses_a_span_outside_the_horizon():
 
 
 def test_return_rolls_records_every_forward_without_changing_one():
-    """The roll record is an observation: same rolls, same numbers, one new key."""
     from inference import predict_rolling
 
     model = _model()
@@ -367,11 +342,7 @@ def test_return_rolls_records_every_forward_without_changing_one():
 
 
 def test_roll_windows_slide_with_the_saturated_context():
-    """Once the context is at its cap every roll's window slides, and says so.
-
-    Past saturation a roll no longer starts at the caller's patch 0, so ``offset``
-    is the only thing that puts its maps under the right trace stretch. Below the
-    cap offset stays 0 and this never fires — why the fixture starts saturated."""
+    """Below the context cap ``offset`` stays 0 and nothing slides, hence the saturated fixture."""
     from inference import predict_rolling, PREDICTION_PATCHES
     from config import MAX_CONTEXT_PATCHES
 
@@ -392,7 +363,6 @@ def test_roll_windows_slide_with_the_saturated_context():
 
 
 def test_explain_reads_one_roll_of_a_rolling_forecast():
-    """Each recorded roll explains itself, at its own place on the caller's axis."""
     from attribution import explain
     from inference import predict_rolling, PREDICTION_PATCHES
 
@@ -417,7 +387,6 @@ def test_explain_reads_one_roll_of_a_rolling_forecast():
 
 
 def test_window_offset_is_bookkeeping_only():
-    """It moves where the maps are drawn, never what they say."""
     from attribution import explain
 
     model = _model()
@@ -434,11 +403,7 @@ def test_window_offset_is_bookkeeping_only():
 
 
 def test_masked_patches_are_reported_as_withheld_not_as_zero():
-    """A masked patch carries no BG to attribute, and the result must say so.
-
-    feat 0 there is a literal 0.0, so saliency reads zero — "ignored", the opposite
-    of true: the mask bit is set and the model conditions on it. ``masked_patches``
-    is what lets a reader tell the two apart."""
+    """Zero saliency on a masked patch is not "ignored": the model conditions on its mask bit."""
     from attribution import explain
     from config import NON_MASKABLE_FEATS
     from data import BG_MASKED_FEAT
@@ -464,17 +429,12 @@ def test_masked_patches_are_reported_as_withheld_not_as_zero():
         "a masked patch's bg saliency should be exactly zero — if it is not, the "
         "builder stopped zeroing feat 0 and the withheld marking is now a lie"
     )
-    # A visible patch is not withheld, and does carry a reading.
     visible = [p for p in range(n_ctx) if p not in set(expected)]
     assert np.abs(result.channels[visible, bg]).sum() > 0.0
 
 
 def test_attention_to_a_masked_patch_survives_the_ink_floor():
-    """The model discounts a masked patch heavily but not to nothing.
-
-    A floor of a hundredth of an even share rendered exactly that residue as
-    zero ink, which is why the ramp spans three decades rather than two.
-    """
+    """A masked patch is discounted heavily, not to nothing: the three-decade ramp still inks it."""
     from attribution import share_ramp
 
     T = 200
@@ -488,11 +448,7 @@ def test_attention_to_a_masked_patch_survives_the_ink_floor():
 
 
 def test_share_ramp_shows_the_window_below_an_even_share():
-    """The ramp must not collapse everything under an even share to one value.
-
-    A linear ramp on the excess does exactly that, and ~9 patches in 10 on a
-    composed row sit at or below their share — rendering identically black and
-    showing only the handful of peaks."""
+    """A linear ramp on the excess renders the ~9 in 10 patches at or below an even share black."""
     from attribution import share_ramp
 
     T = 200
@@ -512,7 +468,6 @@ def test_share_ramp_shows_the_window_below_an_even_share():
 
 
 def test_share_ramp_keeps_an_even_share_on_scale():
-    """A view holding nothing but faint patches must not be amplified."""
     from attribution import share_ramp
 
     T = 100
@@ -529,7 +484,6 @@ def test_share_ramp_keeps_an_even_share_on_scale():
 
 
 def test_signed_ramp_keeps_sign_and_order():
-    """The display ramp compresses magnitude without reordering or flipping."""
     from attribution import signed_ramp
 
     values = np.array([-4.0, -1.0, 0.0, 0.25, 1.0, 4.0])

@@ -154,7 +154,7 @@ def test_grouped_apply_matches_per_group_and_the_2d_assert_is_intact():
 
 def test_a_starved_bin_falls_back_loudly_and_only_forecast_is_fitted(capsys):
     rng = np.random.default_rng(4)
-    q_lo, t_lo = _cohort(rng, 10, 95.0, 8.0, 15.0)     # deliberately under the floor
+    q_lo, t_lo = _cohort(rng, 10, 95.0, 8.0, 15.0)
     q_hi, t_hi = _cohort(rng, 120, 150.0, 8.0, 15.0)
     q = np.concatenate([q_lo, q_hi]); true = np.concatenate([t_lo, t_hi])
     b = mondrian.region_bin(mondrian.forecast_destination(q, MED))

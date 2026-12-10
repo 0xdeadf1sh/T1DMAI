@@ -1,7 +1,5 @@
 """ExecuTorch Vulkan (GPU) exporter: the XNNPACK exporter's graph under VulkanPartitioner.
-Reports how much delegates to Vulkan vs stays on portable CPU kernels (usual rejects: RoPE,
-SDPA w/ float mask, QK RMSNorm, spline-node gathers). Barely delegating is a STOP on this
-~2.16M-param model — fragmented GPU subgraphs lose to XNNPACK CPU, which stays the authority.
+Barely delegating is a STOP: fragmented GPU subgraphs lose to XNNPACK CPU, the authority.
 """
 
 from __future__ import annotations
@@ -18,7 +16,6 @@ import torch
 import config as cfg
 from data import checkpoint_masked_channel_policy
 from exporters.modified_forward import HeadRawForward, load_model
-# same representative input as XNNPACK, so the report is about one graph on one input
 from exporters.executorch_xnnpack import build_representative_input
 
 ENGINE = "executorch_vulkan_fp32"
@@ -93,9 +90,8 @@ def _target_name_node(n) -> str:
 
 def serialize_vulkan_pte(wrapper, patches, struct, out_path: str, force_fp16: bool = False) -> dict:
     """to_edge_transform_and_lower(Vulkan) -> to_executorch -> out_path, plus a program census.
-    Needs install_vulkan_preprocess_fake_mode_fix() first. Census: delegate subgraphs, ops
-    absorbed, CPU-fallback op types. force_fp16 maps GPU tensors to fp16 storage/compute,
-    constants clamped to fp16 range; I/O staging buffers stay fp32 (Tensor.fromBlob boundary).
+    Needs install_vulkan_preprocess_fake_mode_fix() first. force_fp16 maps GPU tensors to fp16
+    storage/compute, constants clamped to fp16 range; I/O staging buffers stay fp32.
     """
     from executorch.exir import to_edge_transform_and_lower
     from executorch.backends.vulkan.partitioner.vulkan_partitioner import VulkanPartitioner
@@ -145,7 +141,6 @@ def serialize_vulkan_pte(wrapper, patches, struct, out_path: str, force_fp16: bo
 
 def cpu_faithful_deltas(wrapper, patches, struct) -> dict:
     """Host check: SAME graph on PORTABLE CPU runtime, head_raw and time_logits vs eager forward.
-
     pip ExecuTorch carries no VulkanBackend (Android-only, vendored AAR), so GPU numerics is a
     DEVICE measurement vs fp32 XNNPACK; this only proves the exported graph is faithful.
     """
@@ -188,7 +183,6 @@ def _count_call_functions(gm) -> "collections.Counter[str]":
     for node in gm.graph.nodes:
         if node.op == "call_function":
             name = _target_name(node)
-            # plumbing, not a tensor op
             if name in ("<built-in function getitem>", "getitem"):
                 continue
             c[name] += 1
@@ -196,10 +190,7 @@ def _count_call_functions(gm) -> "collections.Counter[str]":
 
 
 def _delegate_op_counts(lowered_gm) -> "tuple[int, collections.Counter[str]]":
-    """Ops absorbed per ``executorch_call_delegate`` payload -> ``(n_subgraphs, Counter)``.
-
-    Best-effort: each LoweredBackendModule keeps its subgraph as original_module, re-counted.
-    """
+    """Ops absorbed per ``executorch_call_delegate`` payload -> ``(n_subgraphs, Counter)``."""
     n_subgraphs = 0
     absorbed: "collections.Counter[str]" = collections.Counter()
     lowered_mods = {}
@@ -234,7 +225,6 @@ class _SkipCapture(logging.Handler):
 
 def partition_report(wrapper, patches, struct) -> dict:
     """torch.export -> to_edge -> VulkanPartitioner().partition(), read off the delegation tags.
-
     Called DIRECTLY, not via to_edge_transform_and_lower, to skip the SPIR-V preprocess step,
     which trips a torch-2.12 / ExecuTorch-1.3.1 fake-mode bug in a shared pass.
     """
@@ -250,7 +240,6 @@ def partition_report(wrapper, patches, struct) -> dict:
     edge = to_edge(ep)
     edge_ep = edge.exported_program()
 
-    # whole-graph census, before delegation
     base_counts = _count_call_functions(edge_ep.graph_module)
     total_ops = sum(base_counts.values())
 

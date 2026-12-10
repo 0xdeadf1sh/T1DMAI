@@ -1,7 +1,5 @@
 """
 Where a horizon patch reads from, under the forecast protocol, per d.
-
-Six figures, plus case figures.
 """
 
 from __future__ import annotations
@@ -120,8 +118,7 @@ class _Cell:
     """One (protocol, d) cell: the composed series, and every layer's own.
 
     rollout's 0.5A+0.5I residual puts 0.5**N_LAYERS of mass on the query by construction,
-    making mass_own_span incomparable across capacities. final_layer is the depth-free series.
-    """
+    making mass_own_span incomparable across capacities. final_layer is the depth-free series."""
 
     def __init__(self) -> None:
         self.rollout = _Series()
@@ -147,9 +144,7 @@ class _Cell:
 
 def run(model, stats: dict, device, segs: list, stride: int, cap: int,
         seed: int) -> dict:
-    """Probe every strided window of ``segs`` under the forecast protocol. Returns
-    ``{protocol: {d: cell}}`` plus a ``_windows`` count; ``seed`` is unused.
-    """
+    """Probe every strided window of ``segs`` under the forecast protocol."""
     del seed
     bins: dict[str, dict[int, _Cell]] = {}
     channel_names: list[str] = []
@@ -226,8 +221,7 @@ def fig_profile(res: dict) -> str:
     """Offset profile, faceted by d.
 
     The raw final layer rather than the composed row: the composition's residual
-    term is depth-dependent, and the point of this figure is the geometry.
-    """
+    term is depth-dependent."""
     x = _hours(res)
     ds = sorted({d for p in _protocols(res) for d, _ in _cells(res, p)})[:4]
     fig, axes = plt.subplots(2, 2, figsize=(12.5, 8.4), sharex=True)
@@ -270,7 +264,6 @@ def fig_layers(res: dict) -> str:
         for i, ser in enumerate(cell.get('layers', [])):
             if not ser.get('n'):
                 continue
-            # The ordinal ladder: layer index is ordered, so it rides one hue.
             shade = F.SEQ[min(len(F.SEQ) - 1,
                               int(round(i * (len(F.SEQ) - 1) / max(1, n_layers - 1))))]
             ax.plot(x, np.asarray(ser['profile'], dtype=float), color=shade,
@@ -281,7 +274,6 @@ def fig_layers(res: dict) -> str:
         ax.set_title(f'{proto}, d = 1')
         F.ygrid(ax)
     axes[0][0].set_ylabel('attention mass')
-    # Below the axes: every panel is dense, so no interior corner fits a legend cleanly.
     handles, lbls = axes[0][0].get_legend_handles_labels()
     fig.legend(handles, lbls, loc='lower center', ncol=min(8, n_layers),
                frameon=False, fontsize=9, labelcolor=F.INK2)
@@ -338,7 +330,6 @@ def fig_sides(res: dict) -> str:
 
 
 def fig_channels(res: dict) -> str:
-    """Channel share of |grad x input| against d, one line per channel."""
     names = res['channel_names']
     protos = _protocols(res)
     fig, axes = plt.subplots(1, max(1, len(protos)), figsize=(12.0, 5.0),
@@ -359,7 +350,6 @@ def fig_channels(res: dict) -> str:
     # Set once after every panel: sharey autoscale otherwise clips a series peaking earlier.
     axes[0][0].set_ylim(0, top * 1.08)
     axes[0][0].set_ylabel('share of |grad x input|')
-    # Held outside the axes: a panel this dense has no interior corner free of a series.
     handles, lbls = axes[0][0].get_legend_handles_labels()
     fig.legend(handles, lbls, loc='lower center', ncol=len(names),
                frameon=False, fontsize=9, labelcolor=F.INK2)
@@ -370,7 +360,6 @@ def fig_channels(res: dict) -> str:
 
 
 def fig_masked(res: dict) -> str:
-    """Attention landing on masked patches, against d, both series."""
     protos = _protocols(res)
     floor = float(res['_meta']['rollout_identity_floor'])
     fig, axes = plt.subplots(1, max(1, len(protos)), figsize=(12.0, 5.0),
@@ -404,9 +393,8 @@ CASE_VIEW_PATCHES = 96                     # 48 h of context either side of the 
 def _pick_window(seg, stride: int) -> int | None:
     """The eligible window carrying the most announced carbohydrate and insulin.
 
-    A quiet stretch shows nothing; each channel is scored on its own scale before
-    summing, since a gram and a unit are not comparable quantities.
-    """
+    Each channel is scored on its own scale before summing, since a gram and a unit are not
+    comparable quantities."""
     n = (len(seg) // PATCH_SIZE) * PATCH_SIZE
     if n < CTX + PRED:
         return None
@@ -449,7 +437,6 @@ def _case_strip(ax, values: np.ndarray, patches: np.ndarray, color_lo, color_hi,
 
 
 def _case_stats(ax, mass: np.ndarray, spec: dict, res: dict, proto: str) -> None:
-    """This window's scalars beside the cohort's, as a text block."""
     p = mass[mass > 0]
     entropy = float(-(p * np.log(p)).sum())
     top5 = float(np.sort(mass)[-5:].sum())
@@ -475,7 +462,6 @@ def _case_stats(ax, mass: np.ndarray, spec: dict, res: dict, proto: str) -> None
 
 def fig_case(a, cgm: np.ndarray, span: tuple[int, int], n_ctx: int, proto: str,
              patient: str, res: dict, name: str) -> str:
-    """One window: the trace, its strip block, and its own statistics."""
     from attribution import share_ramp, signed_ramp
 
     T = int(a.where.shape[0])
@@ -485,8 +471,6 @@ def fig_case(a, cgm: np.ndarray, span: tuple[int, int], n_ctx: int, proto: str,
     hours = (patches - n_ctx) * (PATCH_SIZE * 5.0 / 60.0)
 
     # Final layer, not composed row: at depth composition is near-uniform, no contrast to draw.
-
-    # medium's rollout entropy is 5.81 nats of a 5.83 max; the block feeding the head has contrast.
     mass = np.asarray(a.per_layer[-1], dtype=float)
 
     fig = plt.figure(figsize=(13.5, 9.0))
@@ -567,9 +551,7 @@ def cases(model, stats: dict, device, segs: list, stride: int, seed: int,
           res: dict) -> list[str]:
     """One case figure per protocol for each of the first ``N_CASES`` patients.
 
-    The span explained is the whole span, not one slot of it — what a reader means by "this
-    forecast" and what the GUI's own strips explain. Returns the repo-relative paths written.
-    """
+    Explains the whole span, not one slot of it. Returns the repo-relative paths written."""
     del seed
     paths: list[str] = []
     for k, seg in enumerate(segs[:N_CASES]):

@@ -1,8 +1,4 @@
-"""Simulator-cohort bridge for the in-domain `metrics/sim/` report.
-
-One fresh T1DMSIM patient per seed, warmup discarded, into the 5-column stack; mask bit is
-0.0 throughout (all OBSERVED). Signal channels are post-noise curves — no reconstruction.
-"""
+"""Simulator-cohort bridge for the in-domain `metrics/sim/` report."""
 from __future__ import annotations
 
 import math
@@ -30,26 +26,20 @@ from metrics.core.run_eval import _make_night_overrides_fn
 def _assert_announces_all(announce: tuple[int, ...]) -> None:
     """Every announceable channel must be announced, on every evaluation path.
 
-    A dropped slot sits at ``normalize(0)``, so the window scores as if nothing happened.
-    """
+    A dropped slot sits at ``normalize(0)``, so the window scores as if nothing happened."""
     require_curves_layout('the simulator evaluation')
     assert tuple(announce) == tuple(CHANNEL_TO_FEAT), (
         f"announced set {tuple(announce)} != announceable set {tuple(CHANNEL_TO_FEAT)}")
 
 
 def _smooth_sim_bg(bg_raw: np.ndarray) -> np.ndarray:
-    """RAW simulator BG, bg-clamped — the ground truth every metric scores against.
-
-    No smoothing despite the name: the scored truth is the raw ``bg_observed`` that produced the
-    model input.
-    """
+    """RAW simulator BG, bg-clamped, NOT smoothed: the ground truth every metric scores against."""
     return np.clip(np.asarray(bg_raw, dtype=np.float64),
                    BG_CLAMP_MIN, BG_CLAMP_MAX).astype(np.float64)
 
-# Every window runs FORECAST: one PREDICTION_PATCHES span at the right edge, whole context visible.
 CTX_STEPS = MAX_CONTEXT_PATCHES * PATCH_SIZE
 PRED_STEPS = PREDICTION_PATCHES * PATCH_SIZE
-# parity/clarke roll to the figure span for hour-by-hour figures; single pass when unset
+# parity/clarke roll to the figure span for hour-by-hour figures
 FIG_ROLLS = max(1, math.ceil(FIGURE_HORIZON_HOURS / PREDICTION_HORIZON_HOURS))
 FIG_STEPS = FIG_ROLLS * PRED_STEPS
 
@@ -60,16 +50,12 @@ FORECAST_D = tuple(range(1, PREDICTION_PATCHES + 1))
 
 # At 288h the caps bind exactly: 60 test windows at stride 4, 24 calibration at stride 8.
 DEFAULT_HOURS = 288.0
-CAL_SEEDS = tuple(range(7000, 7012))     # 12 calibration patients
-TEST_SEEDS = tuple(range(8000, 8030))    # 30 test patients
+CAL_SEEDS = tuple(range(7000, 7012))
+TEST_SEEDS = tuple(range(8000, 8030))
 
 
 def make_sim_runs(seeds, hours: float) -> list[tuple[str, dict]]:
-    """One fresh simulator patient per seed -> ``[(patient_id, data_dict)]``, ``hours`` each.
-
-    ``data_dict`` keys: bg_observed/total_carb/total_insulin/hour_of_day/day, plus
-    insulin_resistance/hgo (neither input nor output).
-    """
+    """One fresh simulator patient per seed -> ``[(patient_id, data_dict)]``, ``hours`` each."""
     runs = []
     for s in seeds:
         sim = _make_simulator(int(s), uniform_skills=False)
@@ -83,11 +69,7 @@ SIM_EPOCH = datetime(2024, 1, 1, 0, 0, 0)
 
 
 def run_to_segment(pid: str, d: dict) -> Segment:
-    """One simulator run as a ``Segment``, for the consumers that take Segments.
-
-    carb_curve/insulin_curve carry total_carb/total_insulin verbatim (already curves).
-    EVENT CHANNELS ARE EMPTY: convolved into the curves, unrecoverable.
-    """
+    """One simulator run as a ``Segment``; EVENT CHANNELS ARE EMPTY: convolved into the curves."""
     bg = np.clip(np.asarray(d['bg_observed'], dtype=np.float64),
                  BG_CLAMP_MIN, BG_CLAMP_MAX)
     n = len(bg)
@@ -104,7 +86,6 @@ def run_to_segment(pid: str, d: dict) -> Segment:
 
 
 def make_sim_segments(seeds=None, hours: float = DEFAULT_HOURS) -> list[Segment]:
-    """Fresh simulator patients as Segments, one per seed; ``seeds`` defaults to ``TEST_SEEDS``."""
     return [run_to_segment(pid, d)
             for pid, d in make_sim_runs(TEST_SEEDS if seeds is None else seeds, hours)]
 
@@ -112,9 +93,7 @@ def make_sim_segments(seeds=None, hours: float = DEFAULT_HOURS) -> list[Segment]
 def build_sim_feature_stack(d: dict, stats: dict) -> np.ndarray:
     """Normalized ``(N, N_INPUT_FEATURES)`` input stack from a simulator run.
 
-    normalize() per stats: bg Kovatchev before the z-score, sparse three log1p. Feat 3 is g/step
-    carb-equivalent, never risk-transformed. Feat BG_MASKED_FEAT is 0.0 throughout (all OBSERVED).
-    """
+    Feat BG_MASKED_FEAT is 0.0 throughout (all OBSERVED)."""
     bg = d['bg_observed'].astype(np.float64)
     n = len(bg)
     # Width, not names (normalization.py's copy); channels 0..BG_MASKED_FEAT-1, mask bit one wider.
@@ -138,15 +117,13 @@ def collect_sim_windows(model, stats, runs, device, stride_patches: int = 8,
                         conformal_delta=None) -> list[Window]:
     """Slide windows per simulated patient, capturing median BG and RAW mg/dL fan per Window.
 
-    Always conditioned (true future doses announced). conformal_delta is taken for call-symmetry
-    and DELIBERATELY not applied -- run_eval owns CQR fit/apply; pre-calibrating would double it.
-    """
-    del conformal_delta  # never applied here (see docstring): bands captured RAW
+    conformal_delta is taken for call-symmetry and DELIBERATELY not applied -- run_eval owns CQR
+    fit/apply; pre-calibrating would double it."""
+    del conformal_delta
     _assert_announces_all(announce)
     by_patient: dict[str, list[Window]] = {}
     for pid, d in runs:
         feats = build_sim_feature_stack(d, stats)
-        # truth and the ``last_bg`` anchor both slice the raw bg-clamped CGM, never the future
         cgm = _smooth_sim_bg(d['bg_observed'])
         n = (len(cgm) // PATCH_SIZE) * PATCH_SIZE
         if n < CTX_STEPS + PRED_STEPS:
@@ -178,13 +155,11 @@ def collect_sim_rows(model, stats, runs, device,
     """Per-window conditional BG forecasts for the trajectory/parity/clarke figures.
 
     Forecasts roll to FIG_STEPS; true is NaN-padded past a segment end. conformal_delta applies
-    only in the single-pass branch; each row also carries the time-of-day probe at the origin.
-    """
+    only in the single-pass branch."""
     _assert_announces_all(announce)
     rows = []
     for pid, d in runs:
         feats = build_sim_feature_stack(d, stats)
-        # figure ``true`` and the context tail both slice the raw bg-clamped CGM
         cgm = _smooth_sim_bg(d['bg_observed'])
         n = (len(cgm) // PATCH_SIZE) * PATCH_SIZE
         if n < CTX_STEPS + PRED_STEPS:
@@ -201,7 +176,7 @@ def collect_sim_rows(model, stats, runs, device,
                               overrides=overrides, conformal_delta=conformal_delta,
                               return_time=True)
                 pred = out['median_bg'].detach().cpu().numpy()[:FIG_STEPS]
-                # (P, S, K) -> (PRED_STEPS, K); calibrated when conformal_delta is set
+                # calibrated when conformal_delta is set
                 bands = out['bands'].detach().cpu().numpy().reshape(
                     -1, N_QUANTILES)[:FIG_STEPS].astype(np.float64)
             else:

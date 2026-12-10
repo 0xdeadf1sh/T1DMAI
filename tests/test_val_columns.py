@@ -1,8 +1,4 @@
-"""Every column the validation header declares must be written by validation.
-Pins ``val_metrics`` under ``test_training.py``'s header/writer check: an absent
-key leaves an empty cell, None means an empty bin. Conformal's subject is built
-here since it needs 50+ windows to fire; validation runs for real, not a static
-check."""
+"""Every declared validation column must be written: absent is an empty cell, None an empty bin."""
 import math
 import re
 
@@ -23,7 +19,6 @@ import train
 # glycemic-region bins need a window with TRUE BG<70: empty at 12, real at 48.
 N_VAL = 48
 
-# written onto the record by the caller, after _run_validation returns
 CALLER_WRITTEN = {'step', 'train_loss_ema', 'overfit_ratio'}
 
 # ``cov_sharp_row`` renders ``<cov>% @ w <width> mg/dL``; missing width is ``@ w —``.
@@ -31,7 +26,6 @@ _COV_VALUE = re.compile(r'\d+\.\d{2}%')
 _COV_WIDTH = re.compile(r'@ w \d+(?:\.\d+)? mg/dL')
 _COV_LABELS = ('coverage90', 'inner50_cov', 'joint90 whole path')
 
-# families trimmed from the table, mapped to the column that must still carry them
 CSV_ONLY = {
     'crps @': 'crps@30',
     'winkler90 @': 'winkler90@30',
@@ -40,7 +34,6 @@ CSV_ONLY = {
     'pred_tir': 'pred_tir',
 }
 
-# families restored to the page, listed rather than deleted from CSV_ONLY
 RESTORED_TO_THE_TABLE = {
     'conf cov90 raw': 'conf_cov90_raw',
     'conf hypo-escape raw': 'conf_hypo_esc_raw',
@@ -91,8 +84,7 @@ def monkeypatch_module():
 
 
 def _coverage_rows(table: str) -> "list[str]":
-    """Keyed on the rendered VALUE, not the label: a bin with no coverage renders ``—``
-    and has no width to carry."""
+    """Keyed on the rendered VALUE, not the label: an uncovered bin renders ``—`` with no width."""
     return [line for line in table.splitlines()
             if any(k in line for k in _COV_LABELS) and _COV_VALUE.search(line)]
 
@@ -104,8 +96,7 @@ def _expected_coverage_rows() -> int:
 
 
 def _assert_alarm_points_are_operating_points(metrics: dict) -> int:
-    """Returns the τ count that fired. A rate bought at a two-minute lead is not a
-    usable alarm; an alarm that never fired has no lead, and absent is not 0."""
+    """Returns the τ count that fired. A never-fired alarm has no lead, and absent is not 0."""
     n_events = metrics['alarm_hypo_n_events']
     assert isinstance(n_events, float)
     fired = 0
@@ -127,8 +118,7 @@ def _assert_alarm_points_are_operating_points(metrics: dict) -> int:
 
 
 def _firing_alarm_columns() -> dict:
-    """A fan whose hypo alarm fires at every τ: half the groups descend to 45 mg/dL,
-    so every lower edge dips under 70 ahead of the truth."""
+    """Hypo alarm fires at every τ: half the groups fall to 45 mg/dL, lower edges under 70 first."""
     offs = np.linspace(-30.0, 30.0, len(QUANTILE_LEVELS))
     rng = np.random.default_rng(3)
     q, true, d, group = [], [], [], []
@@ -146,8 +136,7 @@ def _firing_alarm_columns() -> dict:
 
 
 def test_no_declared_val_column_is_unwritten(val_metrics):
-    """No header column is missing from the record the writers read. The conformal
-    probe may be legitimately absent: it fits on excursion windows only."""
+    """The conformal probe may be legitimately absent: it fits on excursion windows only."""
     declared = [c for c, _ in train._val_log_columns()]
     assert declared, 'the validation header declares no columns at all'
     optional = {c for c in declared if c.startswith('conf_')}
@@ -162,9 +151,7 @@ def test_no_declared_val_column_is_unwritten(val_metrics):
 
 
 def test_the_five_scoring_rules_carry_values(val_metrics):
-    """The forecast protocol puts one patch in each ``d`` bin per window, so every
-    ``metrics.scoring`` family fills by construction: an empty value is a wiring
-    failure, not an empty bin."""
+    """Each ``d`` bin gets a patch per window, so an empty scoring value is a wiring failure."""
     eh = train._excursion_bucket_horizons(PREDICTION_PATCHES)
     assert eh and train.FAN_SCORE_FAMILIES, 'no forecast-protocol bin to score'
 
@@ -186,8 +173,7 @@ def test_alarm_curve_reports_lead_time_wherever_it_fired(val_metrics):
 
 
 def test_a_detection_rate_is_never_reported_without_its_lead_time():
-    """N_VAL patients raise no detection, so the test above reaches the lead-time
-    assertion on no τ; this drives the column builder on a fan that fires at every τ."""
+    """N_VAL patients raise no detection, so the test above reaches the lead-time check on no τ."""
     taus = train._alarm_curve_taus()
     fired = _assert_alarm_points_are_operating_points(_firing_alarm_columns())
     assert fired == len(taus), (
@@ -197,14 +183,12 @@ def test_a_detection_rate_is_never_reported_without_its_lead_time():
 
 
 def test_the_rendered_table_shows_the_calibration_rows(val_metrics):
-    """``val_loss_total`` cannot stand in for calibration. Every coverage row stays,
-    each with the width that bought it."""
+    """``val_loss_total`` cannot stand in for calibration."""
     table = train._strip_ansi(train._render_validation_table(1, val_metrics, None))
     for needle in ('Quantile Calibration', 'coverage90 @30m', 'inner50_cov @30m',
                    'joint90 whole path'):
         assert needle in table, f"validation table is missing {needle!r}"
     assert 'two-sided' not in table and 'Infill' not in table
-    # sharpness never travels apart from coverage; the row count is pinned too
     rows = _coverage_rows(table)
     expected = _expected_coverage_rows()
     assert len(rows) == expected, (
@@ -218,10 +202,7 @@ def test_the_rendered_table_shows_the_calibration_rows(val_metrics):
 
 
 def test_rows_dropped_from_the_table_are_still_recorded(val_metrics):
-    """The table is a reading surface; ``validation_log.csv`` is the record. Each
-    dropped family is pinned to the column that still carries it, and to its
-    absence from the page."""
-    # a CSV_ONLY family needs a VALUE in the render input, else its page absence proves nothing
+    """The table is a reading surface; ``validation_log.csv`` is the record."""
     metrics = {**val_metrics, **SYNTHETIC_CONFORMAL}
     table = train._strip_ansi(train._render_validation_table(1, metrics, None))
     declared = {c for c, _ in train._val_log_columns()}
@@ -240,9 +221,7 @@ def test_rows_dropped_from_the_table_are_still_recorded(val_metrics):
 
 
 def test_percent_metrics_are_not_scaled_twice_on_the_page(val_metrics):
-    """``tod_acc_*`` / ``tod_gross_rate`` are stored as PERCENTAGES, unlike every
-    other rate key. Wrong, a 16.3% clock prints 1630.00% and colours green — the
-    assertion is on the rendered cell, not the dict."""
+    """``tod_acc_*`` / ``tod_gross_rate`` are stored as PERCENTAGES, unlike every other rate key."""
     percent_rows = {'tod acc ±1h': 'tod_acc_1h',
                     'tod acc ±2h': 'tod_acc_2h',
                     'tod acc (bin)': 'tod_acc_bin',
@@ -268,9 +247,7 @@ def test_percent_metrics_are_not_scaled_twice_on_the_page(val_metrics):
 
 
 def test_per_horizon_detection_bars_decline_with_horizon(val_metrics):
-    """``EXCURSION_TARGET_*`` declines with horizon; held at the 30-minute bar,
-    every far bucket reads red. This pins that the TABLE tiers against the
-    schedule, via a probe value the near and far bars answer opposite ways."""
+    """Held at the 30-minute bar, every far bucket reads red; the table must tier by horizon."""
     hs = train._excursion_bucket_horizons(PREDICTION_PATCHES)
     assert len(hs) >= 2, 'one bucket cannot show a decline'
     near, far = hs[0], hs[-1]
@@ -302,10 +279,7 @@ def test_per_horizon_detection_bars_decline_with_horizon(val_metrics):
 
 
 def test_joint_coverage_is_trended_toward_its_bound_not_a_band_midpoint():
-    """``joint90``'s colour band (70-92) disagrees with its direction: bounded
-    above by the smallest marginal in scope, higher is better up to that bound, so
-    a band midpoint trend renders 82%->88% red. ``coverage90 @120m`` is the
-    control and must stay green."""
+    """A band-midpoint trend renders joint90 82%->88% red, but higher is better up to its bound."""
     fan = {'_fan_joint_width@120': 60.0, 'sharp90@120': 60.0}
 
     def arrow(key, label, cur, prev):
@@ -332,9 +306,7 @@ def test_joint_coverage_is_trended_toward_its_bound_not_a_band_midpoint():
 
 
 def test_the_jump_row_a_real_validation_reports_is_the_per_window_mean(monkeypatch):
-    """``tod_jump_h`` is the mean over windows of ``utils.time_inter_patch_jump_hours``,
-    recomputed here from the same weights and batches. Every window has
-    ``PREDICTION_PATCHES - 1`` consecutive pairs, so no row is a 0/0 guard value."""
+    """Every window has ``PREDICTION_PATCHES - 1`` consecutive pairs, so no row is a 0/0 guard."""
     from utils import time_inter_patch_jump_hours
     assert PREDICTION_PATCHES >= 2, 'a one-patch horizon has no inter-patch step'
     monkeypatch.setattr(train, 'VALIDATION_N_PATIENTS', N_VAL)
@@ -372,8 +344,7 @@ def test_the_jump_row_a_real_validation_reports_is_the_per_window_mean(monkeypat
 
 
 def test_families_restored_to_the_table_are_rendered_and_still_recorded(val_metrics):
-    """A restored family must render AND stay a declared column, or moving an entry
-    out of ``CSV_ONLY`` satisfies every assertion whether the row exists or not."""
+    """Moving an entry out of ``CSV_ONLY`` passes its test whether or not the row exists."""
     metrics = {**val_metrics, **SYNTHETIC_CONFORMAL}
     table = train._strip_ansi(train._render_validation_table(1, metrics, None))
     declared = {c for c, _ in train._val_log_columns()}
@@ -408,8 +379,6 @@ def _synthetic_arm_metrics(n: float = 7.0) -> dict:
 
 
 def test_arm_group_masks_split_a_tiny_synthetic_batch():
-    """A window joins its arm and its own dose bin; bin edges are half-open but the top
-    edge of the last bin is reachable, and NO_TAIL_ARM joins nothing."""
     arm = np.array([data_mod.NO_TAIL_ARM, 0, 1, 1, 1, 2, 3, 3])
     bolus = np.array([9.0, 0.0, 0.5, 2.0, 20.0, 0.0, 6.0, 11.9])
     carb = np.array([9.0, 0.0, 0.0, 0.0, 0.0, 15.0, 5.0, 120.0])
@@ -430,7 +399,6 @@ def test_arm_group_masks_split_a_tiny_synthetic_batch():
     assert m['carbs_g15_40'].nonzero()[0].tolist() == [5]
     assert m['bolus_carbs_g5_15'].nonzero()[0].tolist() == [6]
     assert m['bolus_carbs_g40_120'].nonzero()[0].tolist() == [7]
-    # every dose bin of an arm is disjoint, and no window lands in two bins of one family
     for family in ('bolus_u', 'bolus_carbs_u', 'carbs_g', 'bolus_carbs_g'):
         bins = [v for k, v in m.items() if k.startswith(family) and k not in train.TAIL_ARMS]
         assert np.stack(bins).sum(axis=0).max() <= 1, f'{family} bins overlap'
@@ -439,8 +407,7 @@ def test_arm_group_masks_split_a_tiny_synthetic_batch():
 
 
 def test_arm_window_stats_reproduce_the_headline_roughness():
-    """The per-group roughness must BE the headline statistic, not a second definition:
-    same risk space, same ``|second difference|``, same far-patch slice."""
+    """Same risk space, ``|second difference|`` and far-patch slice as the headline roughness."""
     B, P, S = 5, PREDICTION_PATCHES, PATCH_SIZE
     g = torch.Generator().manual_seed(11)
     median = torch.randn(B, P, S, generator=g) * 0.3
@@ -463,7 +430,6 @@ def test_arm_window_stats_reproduce_the_headline_roughness():
         float(d2.sum()) / d2.numel(), rel=1e-6)
     assert _figure('median_roughness_far') == pytest.approx(
         float(d2[:, far0:].sum()) / d2[:, far0:].numel(), rel=1e-6)
-    # the truth's own figure is the floor the model's is read against, and the MA lowers it
     assert _figure('true_roughness') > 0.0
     assert _figure('true_roughness_ma3') < _figure('true_roughness')
     assert _figure('true_roughness_far_ma3') < _figure('true_roughness_far')
@@ -479,7 +445,6 @@ def test_arm_window_stats_reproduce_the_headline_roughness():
 
 
 def test_every_tail_arm_column_is_declared_and_written(val_metrics):
-    """The breakdown is a CSV family first: an unwritten column is an empty cell forever."""
     declared = {c for c, _ in train._val_log_columns()}
     expected = {f'arm_{g}_{m}' for g in train.arm_group_ids()
                 for m, _d in train.ARM_GROUP_COLUMNS} | set(train.ARM_RESCUE_COLUMNS)
@@ -490,8 +455,7 @@ def test_every_tail_arm_column_is_declared_and_written(val_metrics):
 
 
 def test_a_non_cache_window_joins_no_tail_arm_group(val_metrics):
-    """The fixture runs on simulated rows, which carry NO_TAIL_ARM: every group is empty,
-    every figure absent rather than 0, and the section does not render at all."""
+    """Simulated rows carry NO_TAIL_ARM: every group is empty, every figure absent rather than 0."""
     for gid in train.arm_group_ids():
         assert val_metrics[f'arm_{gid}_n'] == 0.0
         for name, _d in train.ARM_GROUP_COLUMNS[1:]:
@@ -546,7 +510,6 @@ def test_the_checked_in_dose_reference_carries_every_key_the_table_reads():
 
 
 def test_every_probe_ref_on_the_page_is_measured_not_a_literal():
-    """Each cf_* row the file backs renders its measured ref, and 'ref unknown' without it."""
     metrics = {k: 0.5 for k in sim_dose_reference.REFERENCE_KEYS} | {'cf_n': 9.0}
     labelled = ('carb gain', 'insulin gain', 'carb linearity', 'insulin linearity',
                 'matched-bolus coverage', 'carb onset lag', 'insulin onset lag',
@@ -570,7 +533,6 @@ def test_every_probe_ref_on_the_page_is_measured_not_a_literal():
 
 
 def test_exactly_one_rescue_metric_per_side_and_it_names_its_reference():
-    """The cf probe's model-conditioned rescue is gone; the paired arm reading is the only one."""
     declared = {c for c, _ in train._val_log_columns()}
     assert not [c for c in declared if c.startswith('cf_') and 'rescue' in c], (
         'a cf_*_rescue column is back: its denominator is the model, not a truth')
@@ -600,8 +562,7 @@ def test_every_bg_horizon_is_inside_one_forward_and_is_scored(val_metrics):
 
 
 def test_slices_merge_into_one_record():
-    """The first 2 h keep their names; the whole horizon's pooled figures take LONG_SUFFIX; a
-    per-minute figure comes from the shortest slice reaching it, never from both."""
+    """Pooled whole-horizon figures take LONG_SUFFIX; per-minute ones use the shortest slice."""
     sfx = train.LONG_SUFFIX
     short = {'val_loss_total': 1.5, 'clarke_A_pct': 70.0, 'bg_rmse_120': 60.0,
              'bg_rmse_480': None, 'coverage90@120': 0.8, 'arm_none_coverage90@120': 0.7}

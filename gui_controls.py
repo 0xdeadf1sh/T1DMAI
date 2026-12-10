@@ -1,11 +1,7 @@
 # pyright: reportPossiblyUnboundVariable=false
 
 # every pygame reference is runtime-guarded by PYGAME_AVAILABLE; pyright can't follow it
-"""Input widgets for ``gui.py``: sliders, buttons, toggles, modals.
-
-Each widget draws itself and consumes a pygame event, ``handle_event`` returning True when it
-took one. pygame imports in a try/except so the module loads headless; ``PYGAME_AVAILABLE``
-gates every widget's pygame calls."""
+"""Input widgets for ``gui.py``; ``handle_event`` returns True when the widget took the event."""
 
 import math
 import numpy as np
@@ -159,14 +155,12 @@ class Slider(Widget):
         self.fmt = fmt
         self.callback = callback
         self._dragging = False
-        # gutters: label left, value readout right; the track is what is left over
         self._label_w = ui_px(80)
         self._value_w = ui_px(40)
         self._track_x = x + self._label_w
         self._track_w = w - self._label_w - self._value_w
 
     def set_position(self, x: int, y: int, w: int) -> None:
-        """Reposition in place, height unchanged; recomputes the track geometry."""
         _, _, _, h = self.rect
         self.rect = (x, y, w, h)
         self._track_x = x + self._label_w
@@ -248,9 +242,7 @@ MODAL_CLOSE_HOVER = (180, 80, 90)
 
 
 class ModalWindow:
-    """Centered floating panel with a dimmed backdrop and exclusive event capture.
-
-    Host draws it once per frame AFTER other UI, routes events through it BEFORE background
+    """Host draws it once per frame AFTER other UI, routes events through it BEFORE background
     widgets. ``body_rect`` is in SCREEN coordinates; host may resize between frames, so
     ``_layout_body`` runs every frame."""
 
@@ -341,8 +333,7 @@ class ModalWindow:
         """Swallows mouse buttons, the wheel and Esc while visible; motion and keys pass through.
 
         Motion has to reach the host for cursor tracking, and pass-through keys keep M / B / H
-        able to toggle the modal back off.
-        """
+        able to toggle the modal back off."""
         if not self.visible or not PYGAME_AVAILABLE:
             return False
 
@@ -446,8 +437,6 @@ HELP_SECTIONS: list[tuple[str, list[str]]] = [
 
 
 class HelpWindow(ModalWindow):
-    """Scrollable in-app usage guide."""
-
     LINE_PAD = ui_px(4)
     SECTION_GAP = ui_px(12)
 
@@ -536,8 +525,7 @@ EVENT_KIND_TITLES = {
 
 
 class EventEditorModal(ModalWindow):
-    """Create or edit one ``gui_state.Event``: Save fires ``save_callback(values)``, Delete
-    ``delete_callback()`` — Delete only exists while editing an event that is already there."""
+    """Create or edit one ``gui_state.Event``; Delete exists only while editing an existing one."""
 
     BUTTON_H = ui_px(30)
     BUTTON_GAP = ui_px(10)

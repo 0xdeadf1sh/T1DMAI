@@ -1,7 +1,4 @@
-"""Kernel and state-space forecasters: RFF epsilon-SVR, sparse GP, local-linear-trend Kalman.
-
-SVR and GP read the ridge ARX features and forecast the delta from the last reading per zone step.
-"""
+"""Kernel and state-space forecasters: RFF epsilon-SVR, sparse GP, local-linear-trend Kalman."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -112,10 +109,7 @@ def _rff(x: torch.Tensor, omega: torch.Tensor, phase: torch.Tensor) -> torch.Ten
 
 
 class SVR(_ArxDelta):
-    """Epsilon-insensitive linear SVR on [1, x, RFF(x)], one output per zone step.
-
-    RBF random Fourier features with a median-distance length scale; ridge warm start, then Adam.
-    """
+    """Epsilon-insensitive linear SVR on [1, x, RFF(x)], one output per zone step."""
     name = 'svr'
 
     def __init__(self, seed: int = 0) -> None:
@@ -279,7 +273,6 @@ class Kalman(Forecaster):
     """Damped local-linear-trend Kalman filter over the context, trend propagated over the zone.
 
     Measurement variance fixed at 1; Q/R ratios and damping by grid search on 30-min RMSE.
-    Gains are window-independent, so the forecast is a (ctx, ZONE) map: the filter on the identity.
     """
     name = 'kalman'
     ctx = KALMAN_CTX

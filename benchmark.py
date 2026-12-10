@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Benchmark every zoo model and T1DMAI checkpoint on MetaboNet, blind and given future inputs.
 
-python benchmark.py --cache DIR --template template.parquet --truth test.parquet [--out benchmark]
-Blind zeroes insulin and carbohydrate after the origin; given passes them as logged.
-"""
+Blind zeroes insulin and carbohydrate after the origin; given passes them as logged."""
 from __future__ import annotations
 
 import argparse
@@ -85,8 +83,6 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
-# --- entries ------------------------------------------------------------------------------
-
 def label_of(name: str) -> str:
     if name.startswith('t1dmai_'):
         return 'T1DMAI ' + name.removeprefix('t1dmai_').replace('_', ' ')
@@ -128,8 +124,6 @@ def entries(args) -> list[dict]:
     out += [{'name': n, 'kind': 'checkpoint', 'path': p} for n, p in ckpts.items()]
     return out
 
-
-# --- forecasting ----------------------------------------------------------------------------
 
 def zoo_predictions(entry, tracks, args, cache, tpl, pred_dir) -> dict:
     from export_submission import _write
@@ -183,8 +177,6 @@ def checkpoint_predictions(entry, tracks, args, pred_dir) -> dict:
     return done
 
 
-# --- scoring --------------------------------------------------------------------------------
-
 def subject_bootstrap_rmse(err2: np.ndarray, subj: np.ndarray, b: int, rng) -> tuple[float, float]:
     """95% percentile CI of RMSE, resampling subjects with replacement."""
     if b <= 0 or len(err2) == 0:
@@ -221,8 +213,6 @@ def score(path: str, truth: np.ndarray, subj: np.ndarray, source: np.ndarray, b:
                 'n': int(sel.sum()), 'rmse': float(np.sqrt(np.mean((pred[sel] - tr[sel]) ** 2)))}
     return out
 
-
-# --- output ---------------------------------------------------------------------------------
 
 def tex(s: str) -> str:
     return s.replace('\\', r'\textbackslash{}').replace('_', r'\_').replace('%', r'\%').replace('&', r'\&')
@@ -349,7 +339,6 @@ def write_figures(results: list[dict], tracks, args, out: str) -> None:
         v = r['tracks'].get(track, {}).get('overall', {}).get(h, {}).get(k)
         return np.nan if v is None else v
 
-    # Forest plot: RMSE with subject-bootstrap CIs, blind and given, at 30 and 60 min.
     rows = sorted(results, key=lambda r: val(r, tracks[0], '30'), reverse=True)
     y = np.arange(len(rows))
     fig, axes = plt.subplots(1, 2, figsize=(args.text_width, 0.16 * len(rows) + 0.8), sharey=True)
@@ -373,7 +362,6 @@ def write_figures(results: list[dict], tracks, args, out: str) -> None:
     save(fig, out, 'rmse_forest')
     plt.close(fig)
 
-    # RMSE versus horizon for three highlighted entries; solid blind, dashed given.
     from finetune_data import HORIZON_MINUTES
     hl = [n for n in args.highlight.split(',') if n] or default_highlight(results, tracks[0])
     by_name = {r['name']: r for r in results}
@@ -406,7 +394,6 @@ def write_figures(results: list[dict], tracks, args, out: str) -> None:
     save(fig, out, 'rmse_horizon')
     plt.close(fig)
 
-    # What the future inputs are worth: blind minus given RMSE, dose-reading entries only.
     if set(TRACKS) <= set(tracks):
         gap = [(r, [val(r, 'blind', h) - val(r, 'given', h) for h in ('30', '60', '120')])
                for r in results if r.get('reads_doses', True)]
@@ -426,7 +413,6 @@ def write_figures(results: list[dict], tracks, args, out: str) -> None:
             save(fig, out, 'future_input_gain')
             plt.close(fig)
 
-    # Per-dataset RMSE at 30 min, blind track: sequential single hue, values printed.
     track = tracks[0]
     sources = sorted({s for r in results for s in r['tracks'].get(track, {}).get('by_source', {})})
     rows = order_rows(results, track)
@@ -467,8 +453,6 @@ def default_highlight(results: list[dict], track: str) -> list[str]:
     return [n for n in (best({'T1DMAI'}), best({'Classical', 'Deep', 'Foundation'}),
                         'persistence') if n]
 
-
-# --- main ----------------------------------------------------------------------------------
 
 def main() -> None:
     args = parse_args()

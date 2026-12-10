@@ -1,8 +1,4 @@
-"""In-domain T1DMSIM report: fresh simulator patients at fixed seeds, future doses announced.
-
-Writes metrics/sim/{stats.json, README.md, figures/rmse_vs_horizon.png}. In-domain reference,
-not generalisation, not a peer comparison.
-"""
+"""In-domain T1DMSIM report: fresh simulator patients at fixed seeds, future doses announced."""
 from __future__ import annotations
 
 import json
@@ -35,7 +31,7 @@ def main():
     res = evaluate_from_windows(cal_w, test_w)
     res['dataset'] = 'T1DMSIM'
     res['conditional'] = True
-    # record = (feats, cgm, hod); truth is the raw bg-clamped CGM, never the future
+    # record = (feats, cgm, hod)
     night_records = ((build_sim_feature_stack(d, stats),
                       _smooth_sim_bg(d['bg_observed']),
                       d['hour_of_day'].astype(float)) for _, d in test_runs)

@@ -46,10 +46,7 @@ def test_forecast_bands_shape_and_none():
 
 
 def test_evaluate_from_windows_cqr_and_additivity():
-    """``conformal_cqr`` is additive: present with bands, None without.
-
-    With bands the median-line numbers move to ``metrics[h]['median_line']``.
-    Cal/test must share one basis or residuals stop being exchangeable."""
+    """Cal/test must share one basis or residuals stop being exchangeable."""
     rng = np.random.default_rng(7)
     # half=6 is deliberately too narrow: raw cov90 well under 0.90, so CQR must widen
     cal_b = [_make_window(rng, f"c{i%3}", with_bands=True, half=6.0) for i in range(120)]

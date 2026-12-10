@@ -1,7 +1,4 @@
-"""CG-EGA (cg_ega.py); perfect prediction => 100% AP is the load-bearing case.
-
-``scratch/_cgega_reference.py``'s zone conditions are re-derived as an oracle.
-"""
+"""CG-EGA (cg_ega.py); perfect prediction => 100% AP is the load-bearing case."""
 from __future__ import annotations
 
 import numpy as np
@@ -90,20 +87,15 @@ def test_fractions_sum_to_one_per_region():
 
 
 def test_opposite_rate_is_erroneous():
-    """Truth −2 mg/dL/min against prediction +2 => R-EGA uE => EP.
-
-    The true series stays above 70 mg/dL so every point is euglycemic — region
-    comes off the TRUE value — isolating the rate axis.
-    """
+    """Every point is euglycemic (region comes off the TRUE value), isolating the rate axis."""
     T = 6
     last = np.array([180.0])
     y_true = (180.0 + np.arange(1, T + 1) * (-10.0)).reshape(1, T)  # −2 mg/dL/min, 170..120
     y_pred = (180.0 + np.arange(1, T + 1) * (10.0)).reshape(1, T)   # +2 mg/dL/min
     marks = cg_ega.cg_ega_marks(y_true, y_pred, last)
-    # dy_true = -2, dy_pred = +2 => uE, index 6
+    # uE is index 6
     assert np.all(marks["r_mark"] == 6), \
         f"expected R-EGA uE for opposite fast rates, got {marks['r_mark']}"
-    # true 120..170 is euglycemic
     assert np.all(marks["region"] == "eu"), f"region: {marks['region']}"
     counts = cg_ega.cg_ega_counts(y_true, y_pred, last)
     assert counts["ap_eu"] == 0 and counts["be_eu"] == 0, \
@@ -113,10 +105,7 @@ def test_opposite_rate_is_erroneous():
 
 
 def test_large_point_error_is_erroneous():
-    """True hyper 300 against a stable prediction of 50 => P-EGA E => EP.
-
-    Both series are flat (dy ≈ 0 => R-EGA A), so the point axis alone forces EP.
-    """
+    """Both series are flat (dy ≈ 0 => R-EGA A), so the point axis alone forces EP."""
     T = 6
     last_t = np.array([300.0])
     y_true = np.full((1, T), 300.0)
@@ -135,11 +124,7 @@ def test_large_point_error_is_erroneous():
 
 
 def test_counts_are_asymmetric_in_the_two_trajectories():
-    """``cg_ega_counts``'s FIRST argument is the reference on every axis: region,
-    the ±20% denominator, the zone-D gates and the ``mod`` widening.
-
-    Reversed, a caller gets a well-formed table of a different statistic.
-    """
+    """``cg_ega_counts``'s FIRST argument is the reference on every axis, region included."""
     T = 8
     last = np.array([120.0, 300.0])
     a = np.stack([np.linspace(115.0, 60.0, T),        # eu -> hypo
@@ -157,7 +142,6 @@ def test_counts_are_asymmetric_in_the_two_trajectories():
         f"region DENOMINATORS did not move under transposition: "
         f"{[(r, _tot(fwd, r), _tot(rev, r)) for r in ('hypo', 'eu', 'hyper')]}"
     )
-    # the point count is conserved either way — only its distribution over regions moves
     assert sum(fwd.values()) == sum(rev.values()) == a.size
     print(f"[DUMP] asymmetry: fwd={fwd}\n[DUMP]            rev={rev}")
 
@@ -181,7 +165,6 @@ def test_port_equivalence_against_reference_conditions():
     assert np.array_equal(p_got, p_ref), "P-EGA marks diverge from reference"
     assert np.array_equal(r_got, r_ref), "R-EGA marks diverge from reference"
 
-    # per-point AP/BE/EP against a hand-rolled lookup over the same marks
     region = np.where(yt <= 70, "hypo", np.where(yt <= 180, "eu", "hyper"))
     ap_ref = np.zeros(yt.shape, dtype=bool)
     be_ref = np.zeros(yt.shape, dtype=bool)

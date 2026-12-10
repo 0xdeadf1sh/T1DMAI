@@ -26,9 +26,7 @@ from data import (
 from resize_model import VALID_HEAD_DIMS
 
 
-# Mirrors model._init_weights: base_std = 0.02*sqrt(512/D_MODEL), residual /sqrt(2*N_LAYERS).
-
-# BG-head/time-head finals use their own INIT_SCALE; the model exposes none, drift rebuilds it.
+# Mirrors model._init_weights; head finals use their own INIT_SCALE, which the model hides.
 INIT_BASE_STD_ANCHOR = 0.02
 INIT_BASE_STD_ANCHOR_DMODEL = 512.0
 RESIDUAL_WRITES_PER_BLOCK = 2
@@ -175,7 +173,6 @@ def c_hi(text: str, x: float, thr: float) -> str:
 
 @dataclass
 class Arch:
-    """Architecture dimensions recovered from the model state-dict shapes."""
     d_model: int
     patch_dim: int
     n_layers: int
@@ -260,7 +257,6 @@ def find_best_checkpoint(ckpt_dir: Path) -> Path:
     raise FileNotFoundError(f"no T1DMAI checkpoint found in {ckpt_dir}")
 
 
-# ----------------------------------------------------------------------------- weights
 def map_optimizer_activity(
     sd: dict[str, torch.Tensor], ckpt: dict[str, Any], arch: Arch,
 ) -> tuple[dict[str, dict[str, float]], list[str]]:
@@ -392,7 +388,6 @@ def hot_mask(strength: np.ndarray, rel: float = HOT_UNIT_REL) -> np.ndarray:
 
 
 def top_share(values: np.ndarray, k: int) -> float:
-    """Share of the total carried by the ``k`` largest entries."""
     v = np.sort(np.asarray(values, dtype=np.float64))[::-1]
     tot = v.sum()
     return float(v[:k].sum() / tot) if tot > 0 else float('nan')
@@ -460,7 +455,6 @@ def analyze_params(
     return rows
 
 
-# ----------------------------------------------------------------------- per-unit rows
 @dataclass
 class HeadRow:
     layer: int
@@ -521,7 +515,6 @@ def ffn_strength(np_sd: dict[str, np.ndarray], i: int) -> np.ndarray:
     return 0.5 * (row_norms(w1) + row_norms(w3)) * col_norms(w2)
 
 
-# ---------------------------------------------------------------------------- verdicts
 @dataclass
 class Verdict:
     knob: str
@@ -617,7 +610,6 @@ def build_verdicts(
     base_std = INIT_BASE_STD_ANCHOR * math.sqrt(INIT_BASE_STD_ANCHOR_DMODEL / arch.d_model)
     residual_std = base_std / math.sqrt(RESIDUAL_WRITES_PER_BLOCK * L)
 
-    # ---- per-layer rows (weights) ------------------------------------------------
     layers: list[LayerRow] = []
     for i in range(L):
         p = f'blocks.{i}.'
@@ -632,7 +624,6 @@ def build_verdicts(
         ))
     heads = head_rows_from_weights(np_sd, arch)
 
-    # ---- fold the data pass in ----------------------------------------------------
     if data:
         for lr in layers:
             i = lr.layer
@@ -652,7 +643,6 @@ def build_verdicts(
             hr.reach_p50_h, hr.reach_p90_h = d['reach_p50_h'], d['reach_p90_h']
             hr.ablate_pct = data['ablation']['heads'][hr.layer][hr.head]
 
-    # ---- flags -------------------------------------------------------------------
     for hr in heads:
         if hr.w_rel < DEAD_UNIT_REL or (not math.isnan(hr.act_rel) and hr.act_rel < DEAD_UNIT_REL):
             hr.flags.append('DEAD')
@@ -683,7 +673,6 @@ def build_verdicts(
 
     verdicts: list[Verdict] = []
 
-    # ---- D_MODEL --------------------------------------------------------------------
     dmodel_maps = ['patch_embed.weight']
     for i in range(L):
         dmodel_maps += [f'blocks.{i}.attn.{m}.weight' for m in ('w_q', 'w_k', 'w_v', 'w_o')]
@@ -735,7 +724,6 @@ def build_verdicts(
                             {'mean_rank_util': mean_util_dm, 'live_resid_dims': n_live,
                              'per_map_util': dict(zip(dmodel_maps, utils_dm))}))
 
-    # ---- N_LAYERS -------------------------------------------------------------------
     ev = [f"block writes {min(l.write_attn for l in layers):.1f}–{max(l.write_ffn for l in layers):.1f}× init "
           f"(attn {', '.join(f'{l.write_attn:.1f}' for l in layers)}; ffn {', '.join(f'{l.write_ffn:.1f}' for l in layers)})",
           f"rank-util attn {', '.join(f'{l.util_attn:.2f}' for l in layers)}; ffn {', '.join(f'{l.util_ffn:.2f}' for l in layers)}"]
@@ -772,7 +760,6 @@ def build_verdicts(
                             {'block_write_attn': [l.write_attn for l in layers],
                              'block_write_ffn': [l.write_ffn for l in layers]}))
 
-    # ---- N_HEADS --------------------------------------------------------------------
     n_total = len(heads)
     dead = [(h.layer, h.head) for h in heads if 'DEAD' in h.flags]
     weak = [(h.layer, h.head) for h in heads if 'WEAK' in h.flags]
@@ -804,7 +791,6 @@ def build_verdicts(
     verdicts.append(Verdict('N_HEADS', str(H), vd, sug, ev,
                             {'dead': dead, 'weak': weak, 'dominant': dominant}))
 
-    # ---- FFN_DIM --------------------------------------------------------------------
     mean_util_ffn = float(np.mean([l.util_ffn for l in layers]))
     live_w = float(np.mean([l.ffn_live_w / arch.ffn_dim for l in layers]))
     ev = [f'rank-util {mean_util_ffn:.2f} (per layer {", ".join(f"{l.util_ffn:.2f}" for l in layers)})',
@@ -841,7 +827,6 @@ def build_verdicts(
     verdicts.append(Verdict('FFN_DIM', f'{arch.ffn_dim} ({mult}×D)', vd, sug, ev,
                             {'mean_util': mean_util_ffn, 'live_w': live_w}))
 
-    # ---- BG_HEAD_HIDDEN --------------------------------------------------------------
     bl = arch.bg_head_linears
     s0 = row_norms(np_sd[bl[0]]) * col_norms(np_sd[bl[1]])
     s1 = row_norms(np_sd[bl[1]]) * col_norms(np_sd[bl[2]])
@@ -886,7 +871,6 @@ def build_verdicts(
     verdicts.append(Verdict('BG_HEAD_HIDDEN', f'{arch.bg_head_hidden} ({mult_bg}×D)', vd, sug, ev,
                             {'live_w': [live0, live1], 'util': bg_util}))
 
-    # ---- TIME_HEAD (not a resize knob; diagnostic) ------------------------------------
     if arch.time_head_linears:
         tl = arch.time_head_linears
         st = row_norms(np_sd[tl[0]]) * col_norms(np_sd[tl[1]])
@@ -898,7 +882,6 @@ def build_verdicts(
         verdicts.append(Verdict('TIME_PROBE_HIDDEN', str(arch.time_hidden), 'NOTE',
                                 'follows D_MODEL; diagnostic only, never feeds the fan', ev))
 
-    # ---- PATCH_SIZE -----------------------------------------------------------------
     pe = np_sd['patch_embed.weight']
     in_use = col_norms(pe)
     mask_bit_cols = np.arange(BG_MASKED_FEAT, arch.patch_dim, N_INPUT_FEATURES)
@@ -920,7 +903,6 @@ def build_verdicts(
                             {'dead_feature_cols': dead_feat, 'bg_masked_rel_weight': bit_rel,
                              'per_feature_norm': per_feat}))
 
-    # ---- CONTEXT --------------------------------------------------------------------
     min_ctx = tc.get('min_context_patches')
     max_ctx = tc.get('max_context_patches')
     cur = (f'{min_ctx}–{max_ctx} patches ({min_ctx * ph:.0f}–{max_ctx * ph:.0f} h)'
@@ -980,7 +962,6 @@ def build_verdicts(
             'layers': layers, 'heads': heads}
 
 
-# --------------------------------------------------------------------------- data pass
 def _linear_cka(x: torch.Tensor, y: torch.Tensor) -> float:
     """Linear CKA between two ``(n, D)`` representations over the same n tokens."""
     x = x - x.mean(0, keepdim=True)
@@ -1078,7 +1059,6 @@ def run_data_pass(
     PRED = config.PREDICTION_PATCHES
     T_max = config.MAX_SEQ_LEN
 
-    # ---- accumulators ------------------------------------------------------------
     n_done = 0
     head_act = np.zeros((L, H))
     head_ent = np.zeros((L, H)); head_self = np.zeros((L, H)); head_masked = np.zeros((L, H))
@@ -1104,7 +1084,6 @@ def run_data_pass(
     n_tok = 0
     windows: list[tuple[torch.Tensor, ...]] = []
 
-    # ---- baseline hooks ---------------------------------------------------------
     cap: dict[str, Any] = {}
     collecting = [True]
     hooks = []
@@ -1177,22 +1156,21 @@ def run_data_pass(
                 n_done += 1
                 windows.append((patches.cpu(), attn_mask.cpu(), anchor_bg.cpu(), y_risk.cpu()))
 
-                # -- attention geometry --------------------------------------------
                 m_rows = torch.arange(T - PRED, T, device=device)
-                am = attn_mask[0]                                       # (T, T)
+                am = attn_mask[0]
                 masked_col = torch.zeros(T, dtype=torch.bool, device=device)
                 masked_col[m_rows] = True
-                n_keys = am[m_rows].sum(1).clamp_min(2).float()          # (R,)
-                lag = (m_rows[:, None] - torch.arange(T, device=device)[None, :]).abs()  # (R, T)
-                allowed = am[m_rows]                                     # (R, T) bool
+                n_keys = am[m_rows].sum(1).clamp_min(2).float()
+                lag = (m_rows[:, None] - torch.arange(T, device=device)[None, :]).abs()
+                allowed = am[m_rows]
                 avail_hist += torch.bincount(lag[allowed], minlength=T_max).cpu().numpy()[:T_max]
                 head_mean = []
                 for l, layer_maps in enumerate(sink):
-                    A = layer_maps[0][0]                                 # (H, T, T)
+                    A = layer_maps[0][0]
                     head_mean.append(A.mean(0))
-                    Ar = A[:, m_rows, :]                                 # (H, R, T)
+                    Ar = A[:, m_rows, :]
                     p = Ar.clamp_min(1e-30)
-                    ent = -(Ar * p.log()).sum(-1) / n_keys.log()         # (H, R)
+                    ent = -(Ar * p.log()).sum(-1) / n_keys.log()
                     head_ent[l] += ent.mean(1).cpu().numpy()
                     head_self[l] += Ar[:, torch.arange(len(m_rows)), m_rows].mean(1).cpu().numpy()
                     head_masked[l] += Ar[..., masked_col].sum(-1).mean(1).cpu().numpy()
@@ -1200,12 +1178,11 @@ def run_data_pass(
                     hist.scatter_add_(1, lag.reshape(1, -1).expand(H, -1), Ar.reshape(H, -1))
                     head_hist[l] += hist.cpu().numpy()
                 head_rows_n += 1
-                fin = head_mean[-1][m_rows]                              # (R, T)
+                fin = head_mean[-1][m_rows]
                 final_hist += torch.zeros(T_max, device=device).scatter_add_(0, lag.reshape(-1), fin.reshape(-1)).cpu().numpy()
                 rl = rollout(head_mean)[m_rows]
                 roll_hist += torch.zeros(T_max, device=device).scatter_add_(0, lag.reshape(-1), rl.reshape(-1)).cpu().numpy()
 
-                # -- block influence, CKA, unit activations ----------------------
                 reps = [cap['x_in0'][0, real]]
                 for i in range(L):
                     x_in = cap[f'x_in{i}'][0, real]
@@ -1238,11 +1215,10 @@ def run_data_pass(
                 if th is not None and 'time_in1' in cap:
                     th += cap['time_in1'][0, v].abs().mean(0).cpu().numpy()
 
-                # -- spline: step state vs the own-patch state -------------------
                 x_final = cap['final_out']
-                h_spline = cap['bg_in0']                                 # (1, P, S, D)
+                h_spline = cap['bg_in0']
                 h_own = x_final[:, T - PRED:]
-                raw_spline = cap['head_raw'][0, v]                       # (Mv, S, 7)
+                raw_spline = cap['head_raw'][0, v]
                 raw_own = model.bg_head(h_own.unsqueeze(2).expand(-1, -1, S, -1))[0, v]
                 dev = (h_spline[0, v] - h_own[0, v].unsqueeze(1))        # (Mv, S, D)
                 sp_state_num += dev.pow(2).sum((0, 2)).cpu().numpy()
@@ -1252,7 +1228,6 @@ def run_data_pass(
                 sp_spr_num += (raw_spline[..., 1:] - raw_own[..., 1:]).pow(2).sum((0, 2)).cpu().numpy()
                 sp_spr_den += raw_spline[..., 1:].pow(2).sum((0, 2)).cpu().numpy()
 
-                # -- ablations ----------------------------------------------------
                 def pin(hs) -> float:
                     try:
                         q, _ = model(patches, attn_mask, anchor_bg)
@@ -1296,9 +1271,7 @@ def run_data_pass(
         for hk in hooks:
             hk.remove()
 
-    # D_MODEL: block outputs projected onto top-k principal components, a k-wide residual proxy.
-
-    # FFN/BG head: top-k units by mean |activation| kept per layer; delta is against the full model.
+    # Top-k ladders: PCA of block outputs (D_MODEL); top units by mean |activation| (FFN, BG head).
     mu = (mean_sum / max(n_tok, 1))
     projectors: dict[int, list[torch.Tensor]] = {}
     pca_dims = {}
@@ -1373,7 +1346,6 @@ def run_data_pass(
         print(f"[data] width ladder failed: {type(e).__name__}: {e}")
         lad_d, lad_f, lad_b = {}, {}, {}
 
-    # ---- reduce -------------------------------------------------------------------
     def frac_live(a: np.ndarray) -> tuple[int, int]:
         return int(live_mask(a).sum()), int(hot_mask(a).sum())
 
@@ -1446,7 +1418,6 @@ def run_data_pass(
     }
 
 
-# ------------------------------------------------------------------------------ report
 def hr(c: str = '─', n: int = 100) -> str:
     return c * n
 
@@ -1511,7 +1482,6 @@ def print_report(
     for k, v in LEGEND:
         print(f"  {k:22s} {v}")
 
-    # ---- per-param ----------------------------------------------------------------
     section("PARAMETER HEALTH",
             "drift = std/init_std (norms: mean |w−1|; biases: std); opt-act = RMS optimizer buffer; "
             "rel = ×median of its optimizer; snr = |exp_avg|/√exp_avg_sq (AdamW)")
@@ -1533,7 +1503,6 @@ def print_report(
     print(f"  → {n_stale} stale tensor(s), {n_near} near-init of {len(rows)}; median drift by kind: "
           + ', '.join(f'{k} {float(np.median(v)):.2f}' for k, v in by_kind.items()))
 
-    # ---- per-layer ----------------------------------------------------------------
     section("PER-LAYER",
             "util = rank-util (attn: mean q/k/v/o; ffn: mean w1/w3/w2); write = out-projection std ÷ init std; "
             "ffn live/hot by weight (w) and activation (a); Δ = pinball change when that part is ablated")
@@ -1566,7 +1535,6 @@ def print_report(
         for a in range(L + 1):
             print("    " + ' '.join(f'{ck[a, b]:.2f}' for b in range(L + 1)))
 
-    # ---- per-head -----------------------------------------------------------------
     section("PER-HEAD",
             "w = ‖W_v[h]‖·‖W_o[:,h]‖ (rel = ×layer median); act = RMS head output (rel = ×layer median); "
             "ent = normalized attention entropy on masked query rows; self = mass on own patch; "
@@ -1589,7 +1557,6 @@ def print_report(
                      f"{c_delta(f'{_pct(h.ablate_pct):>7s}', h.ablate_pct, HEAD_ABLATE_WEAK_PCT)}")
         print(line + "  " + c_flags(h.flags))
 
-    # ---- spectral -----------------------------------------------------------------
     section("SPECTRAL CAPACITY", "util = eff_rank / min(in,out); tail% = singular values below 1% of σ_max")
     print(f"  {'matrix':32s} {'shape':>13s} {'stable_rk':>10s} {'eff_rank':>9s} {'util':>6s} {'tail%':>6s}")
     for name in sorted(spectra):
@@ -1598,7 +1565,6 @@ def print_report(
         print(f"  {name:32s} {str(sh):>13s} {s['stable_rank']:>10.1f} {s['eff_rank']:>9.1f} "
               f"{c_util(f'{s['util']:>6.2f}', s['util'])} {s['tail_frac'] * 100:>5.0f}%")
 
-    # ---- data summary -------------------------------------------------------------
     if data:
         section(f"ACTIVATION PASS  ({data['n_samples']} cached windows, {data['partition']} partition, "
                 f"policy {data['policy']}, baseline pinball {data['baseline_pinball']:.5f})")
@@ -1650,7 +1616,6 @@ def print_report(
                   + ' ' + c_delta(f"{ab['ffn'][i]:>+8.2f}", ab['ffn'][i], HEAD_ABLATE_WEAK_PCT)
                   + ' ' + c_delta(f"{ab['block'][i]:>+8.2f}", ab['block'][i], BLOCK_ABLATE_REMOVABLE_PCT))
 
-    # ---- verdicts -----------------------------------------------------------------
     print()
     print(hr('═'))
     print(f"  {C.bold('CAPACITY VERDICTS  (resize_model.py knobs)')}")

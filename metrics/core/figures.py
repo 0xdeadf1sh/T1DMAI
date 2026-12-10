@@ -1,8 +1,4 @@
-"""Actual-vs-predicted BG figures for the evaluation report.
-
-Pure plotting: numpy in, PNG out. trajectory_grid (CGM vs prediction), parity_scatter
-(predicted vs true per horizon), clarke_grid (Clarke Error Grid zones), per horizon.
-"""
+"""Actual-vs-predicted BG figures for the evaluation report. Pure plotting: numpy in, PNG out."""
 from __future__ import annotations
 
 import numpy as np
@@ -17,12 +13,11 @@ except Exception:
 
 from config import BG_HYPO_THRESHOLD, BG_HYPER_THRESHOLD
 from .horizons import FIGURE_HORIZONS, FIGURE_HORIZON_IDX
-from .schema import GRID_MIN  # minutes per step
+from .schema import GRID_MIN
 from clock_face import draw_clock_axis
 
 
 def _hlabel(h_min: int) -> str:
-    """Horizon label: '30 min', '1 h', '2 h' — whole hours as hours."""
     return f'{h_min} min' if h_min % 60 else f'{h_min // 60} h'
 
 
@@ -40,7 +35,6 @@ def _annotate_tod(ax, ex: dict) -> None:
     """Time-of-day probe readout on a trajectory panel: 'pred HH:MM (R…) / true HH:MM'.
 
     No-op without a finite ``pred_hour`` — a disabled probe leaves the key absent or NaN.
-    Tinted grey→blue by ``tod_R``, the resultant length of the per-bin softmax belief.
     """
     ph = ex.get('pred_hour')
     if ph is None or not np.isfinite(ph):
@@ -60,10 +54,7 @@ def _annotate_tod(ax, ex: dict) -> None:
 
 
 def _covered_horizons(n_steps: int):
-    """The ``(horizons, step-indices)`` of FIGURE_HORIZONS an ``n_steps`` array reaches.
-
-    A single-pass array and a rolled one take the same plotters without reading past the end.
-    """
+    """The ``(horizons, step-indices)`` of FIGURE_HORIZONS an ``n_steps`` array reaches."""
     hs = [h for h in FIGURE_HORIZONS if FIGURE_HORIZON_IDX[h] < n_steps]
     return hs, [FIGURE_HORIZON_IDX[h] for h in hs]
 
@@ -107,7 +98,7 @@ def trajectory_grid(examples: list, path: str, title: str, ncols: int = 3):
     """``examples``: dicts of {ctx_tail, true_future, pred_future, label}.
 
     Optional keys, drawn when present: ``band_lo``/``band_hi`` mg/dL edges, ``pred_hour``/
-    ``true_hour`` with ``tod_R`` confidence, ``time_probs``. A disabled probe leaves them absent.
+    ``true_hour`` with ``tod_R`` confidence, ``time_probs``.
     """
     if not _OK or not examples:
         return
@@ -119,7 +110,6 @@ def trajectory_grid(examples: list, path: str, title: str, ncols: int = 3):
         t_ctx = np.arange(-len(ct), 0) * GRID_MIN
         t_fut = (np.arange(len(tf)) + 1) * GRID_MIN
         ax.plot(t_ctx, ct, color='0.4', lw=1.2)
-        # 90% edges, each (len(pred_future),) mg/dL; absent ⇒ no ribbon
         if ex.get('band_lo') is not None and ex.get('band_hi') is not None:
             bl = np.asarray(ex['band_lo']); bh = np.asarray(ex['band_hi'])
             ax.fill_between(np.r_[0, t_fut[:len(bl)]], np.r_[ct[-1], bl], np.r_[ct[-1], bh],
@@ -131,7 +121,7 @@ def trajectory_grid(examples: list, path: str, title: str, ncols: int = 3):
         ax.axhline(BG_HYPER_THRESHOLD, color='0.85', lw=0.6)
         ax.set_title(ex.get('label', ''), fontsize=8)
         _annotate_tod(ax, ex)
-        # one native clock per prediction patch, no rotation; absent time_probs ⇒ no strip
+        # one native clock per prediction patch, no rotation
         tp = ex.get('time_probs')
         if tp is not None:
             tp = np.asarray(tp)
@@ -187,10 +177,7 @@ def parity_scatter(pred: np.ndarray, true: np.ndarray, path: str, title: str, nc
 
 
 def clarke_grid(pred: np.ndarray, true: np.ndarray, path: str, title: str, ncols: int = 5):
-    """Clarke Error Grid, one panel per FIGURE horizon the array reaches.
-
-    Trailing-NaN ``true`` — rolled past the segment — is dropped per horizon.
-    """
+    """Clarke Error Grid, one panel per FIGURE horizon the array reaches."""
     if not _OK or len(pred) == 0:
         return
     hs, idx = _covered_horizons(pred.shape[1])

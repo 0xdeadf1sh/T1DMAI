@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
 """Cross-model comparison over the trained checkpoints under ``models/``: figures and JSON.
-
-``median_line`` vs band-scored are NOT interchangeable — see each record's ``basis`` field.
-python compare.py [--out DIR]
-"""
+``median_line`` vs band-scored are NOT interchangeable — see each record's ``basis`` field."""
 from __future__ import annotations
 
 import argparse
@@ -39,11 +36,9 @@ VARIANT_LABEL = {'sim': 'sim — trained on T1DMSIM'}
 VARIANT_SHORT = {'sim': 'sim'}
 SIZE_LABEL = {s: s for s in SIZES}
 
-# Capacity is an ordered magnitude, so it rides one hue light-to-dark.
 SIZE_COLOR = dict(zip(SIZES, fs.DOSE_CARB[1:1 + len(SIZES)]))
 # Variant is categorical. Used only where the source is not also a hue.
 VARIANT_COLOR = dict(zip(VARIANTS, fs.SERIES))
-# The simulator source is the reference, per figstyle.
 COHORT_COLOR = dict(fs.COHORT, sim=fs.REFERENCE)
 COHORT_LABEL = dict(fs.COHORT_LABEL, sim='T1DMSIM')
 
@@ -239,15 +234,15 @@ def dump(obj: Any, name: str) -> str:
 
 
 # INCHES, not figure fractions: a fractional offset clears a tall title, collides on a short one.
-HEADER_IN = 0.86          # reserved band above the panels
-TITLE_IN = 0.17           # title baseline, from the top edge
-SUBTITLE_IN = 0.42        # subtitle baseline, from the top edge
-LEGEND_IN = 0.13          # legend top, from the top edge
+HEADER_IN = 0.86
+TITLE_IN = 0.17
+SUBTITLE_IN = 0.42
+LEGEND_IN = 0.13
 
 
 # Below this width title and legend can't share a line: legend drops under subtitle, band grows.
 NARROW_IN = 11.0
-MIN_FIG_IN = 8.0          # floor on figure width, so a title has room to sit
+MIN_FIG_IN = 8.0
 
 
 def _is_narrow(fig) -> bool:
@@ -897,11 +892,8 @@ def fig_whatif_quality(M: dict) -> None:
 
 
 def _empty_future_probed(M: dict) -> bool:
-    """Did any run actually probe the empty-future arm?
-
-    A simulator segment carries pre-resolved channels only, so ``whatif.run`` marks both arms
-    ``not_probed``; drawing the figure anyway ships three "no data" panels as a measured zero.
-    """
+    """Did any run probe the empty-future arm? ``whatif.run`` marks a simulator segment's arms
+    ``not_probed``; drawing the figure anyway ships three "no data" panels as a measured zero."""
     for size in SIZES:
         for v in VARIANTS:
             ef = (((M['cell'][(size, v)]['whatif'] or {}).get(VARIANTS[0]) or {})

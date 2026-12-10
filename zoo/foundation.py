@@ -1,7 +1,6 @@
-"""Chronos-2, TimesFM 2.5 and Timestral (also fine-tuned, ``_ft``) via upstream; each graph
-replays upstream for one window. Registers where its package imports (``.venv-zoo``, and
-``.venv-zoo-export`` for export). Blind: Chronos-2 and Timestral
-read past doses only, TimesFM glucose only. Given: zone doses are known-future covariates.
+"""Chronos-2, TimesFM 2.5 and Timestral (also fine-tuned, ``_ft``) via upstream. Registers where
+its package imports (``.venv-zoo``, and ``.venv-zoo-export`` for export). Blind: Chronos-2 and
+Timestral read past doses only, TimesFM glucose only. Given: zone doses are known-future covariates.
 """
 from __future__ import annotations
 

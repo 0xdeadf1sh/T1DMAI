@@ -1,6 +1,6 @@
 """Export a zoo run to ExecuTorch XNNPACK: .pte, zoo descriptor, and an importable zip.
 
-Runs under .venv-export:  .venv-export/bin/python -m zoo.export RUN --cache DIR [--out exported_zoo]
+Runs under .venv-export.
 """
 from __future__ import annotations
 

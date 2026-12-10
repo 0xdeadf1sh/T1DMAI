@@ -1,7 +1,6 @@
 """Risk-space BG loss: pinball + (DILATE mixed with MSE), Kendall-Gal weighted.
 
-Supervised set = the window's trailing ``PREDICTION_PATCHES``. ``kovatchev_f_target`` is the
-sole (b)->(c) target bridge, run once at the top of :func:`risk_total_loss`."""
+The supervised set is the window's trailing ``PREDICTION_PATCHES``."""
 
 import math
 from typing import Dict, Tuple
@@ -19,8 +18,7 @@ from utils import _KOVATCHEV_OFFSET, _KOVATCHEV_POWER, _KOVATCHEV_SCALE, kovatch
 class KendallGalWeighting(nn.Module):
     """The two 0-d Kendall-Gal log-σ (Kendall, Gal & Cipolla, CVPR 2018).
 
-    Off ``model`` so :class:`ModelEMA` structurally never sees them; their own AdamW
-    group, weight_decay 0, never Muon — a log-variance must not decay toward 0.
+    Off ``model``, so ModelEMA never sees them; own AdamW group, weight_decay 0, never Muon.
     """
 
     _CLAMP_LO: float = -7.0
@@ -62,11 +60,11 @@ def pinball_loss(
     tau_key = (levels, q_tau.dtype, q_tau.device)
     tau = _TAU_CACHE.get(tau_key)
     if tau is None:
-        tau = torch.as_tensor(levels, dtype=q_tau.dtype, device=q_tau.device)  # (Q,)
+        tau = torch.as_tensor(levels, dtype=q_tau.dtype, device=q_tau.device)
         _TAU_CACHE[tau_key] = tau
-    a = y_risk.unsqueeze(-1)  # (B,M,S,1)  broadcast over τ
-    b = q_tau  # (B,M,S,Q)
-    diff = a - b  # (B,M,S,Q)
+    a = y_risk.unsqueeze(-1)
+    b = q_tau
+    diff = a - b
     rho = diff * (tau - (diff < 0).to(q_tau.dtype))
     return rho.mean()
 
@@ -111,13 +109,12 @@ _PATCH_MAJOR_PROBE_VERIFIED: set = set()
 def _to_patch_major(x: torch.Tensor) -> torch.Tensor:
     """(N, P, S) -> (N, P*S) patch-major: patch ``p`` step ``s`` lands at ``p*S + s``.
 
-    Time runs monotonically along axis 1, which DILATE's alignment depends on; a P/S
-    transpose scrambles time with no shape error. On the bucketed path ``N`` is a
-    bucket's span count, ``P`` its span length ``L``."""
+    DILATE's alignment needs time monotone along axis 1; a P/S transpose scrambles time with
+    no shape error."""
     assert x.dim() == 3, f"expected (N,P,S), got {tuple(x.shape)}"
     b, p, s = x.shape
     flat = x.reshape(b, p * s)
-    # A constructed arange must stay sorted through the reshape — the P/S-swap guard.
+    # The P/S-swap guard: a constructed arange must stay sorted through the reshape.
     probe_key = (p, s, x.device)
     if probe_key not in _PATCH_MAJOR_PROBE_VERIFIED:
         probe = (
@@ -139,9 +136,9 @@ def risk_total_loss(
 ) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
     """Pinball + DILATE/MSE on the forecast, Kendall-Gal weighted; target f-transformed once.
 
-    q_tau (B,P,S,Q), median and true_bg_mgdl (B,P,S). DILATE runs on the MEDIAN over the
-    horizon, patch-major. ``L_C``, its mean squared second difference, is added OUTSIDE the
-    fusion."""
+    q_tau (B,P,S,Q) and median (B,P,S) in risk space; true_bg_mgdl (B,P,S) in mg/dL. DILATE
+    runs on the MEDIAN, patch-major. ``L_C`` (mean squared second difference) is added OUTSIDE
+    the fusion."""
     assert q_tau.dim() == 4, f"q_tau must be (B,P,S,Q), got {tuple(q_tau.shape)}"
     assert median.dim() == 3, f"median must be (B,P,S), got {tuple(median.shape)}"
     assert true_bg_mgdl.shape == median.shape, (
@@ -160,13 +157,13 @@ def risk_total_loss(
     assert 0.0 <= alpha <= 1.0, f"MSE_ALPHA must be in [0, 1], got {alpha}"
 
     # (b)->(c) target bridge, EXACTLY ONCE, shared by every term.
-    y_risk = kovatchev_f_target(true_bg_mgdl)  # (B,P,S) risk space
+    y_risk = kovatchev_f_target(true_bg_mgdl)
 
     loss_Q = pinball_loss(q_tau, y_risk, config.QUANTILE_LEVELS)
 
     lam = float(config.CURVATURE_LAMBDA)
     assert lam >= 0.0, f"CURVATURE_LAMBDA must be non-negative, got {lam}"
-    m_flat = _to_patch_major(median)                     # (B, P*S)
+    m_flat = _to_patch_major(median)
     y_flat = _to_patch_major(y_risk)
     loss_C = median.new_zeros(())
     if lam > 0.0:

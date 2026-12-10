@@ -1,8 +1,4 @@
-"""Canonical record every evaluation source parses into.
-
-A Segment is a contiguous, gap-free, 5-min-grid stretch of RAW events (see field comments
-for units).
-"""
+"""Canonical record every evaluation source parses into."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -10,19 +6,18 @@ from datetime import datetime, timedelta
 
 import numpy as np
 
-GRID_MIN: int = 5                       # minutes
+GRID_MIN: int = 5
 STEPS_PER_HOUR: int = 60 // GRID_MIN
-MGDL_PER_MMOL: float = 18.0156          # glucose mg/dL per mmol/L
-MAX_INTERP_GAP_MIN: int = 30            # CGM gaps ≤ this are linearly interpolated; beyond → split
-MIN_SEGMENT_STEPS: int = 60             # drop runt segments shorter than 5 h (60 × 5 min)
+MGDL_PER_MMOL: float = 18.0156
+MAX_INTERP_GAP_MIN: int = 30
+MIN_SEGMENT_STEPS: int = 60
 
 
 @dataclass
 class Segment:
     """A contiguous 5-minute-grid stretch of one patient's record.
 
-    All arrays share length N, aligned to a uniform grid from t0; cgm is finite everywhere.
-    carb_curve/insulin_curve: supplied together or both None; preferred over the kernel default.
+    carb_curve/insulin_curve, when supplied, are preferred over the kernel default.
     """
     dataset: str
     patient: str
@@ -54,7 +49,6 @@ class Segment:
         return len(self.cgm)
 
     def timestamps(self) -> list[datetime]:
-        """Per-step wall-clock timestamps (length N)."""
         return [self.t0 + timedelta(minutes=GRID_MIN * i) for i in range(len(self))]
 
     def hour_of_day(self) -> np.ndarray:
@@ -76,8 +70,7 @@ def segment_grid(
 ) -> list[Segment]:
     """Split a full uniform grid into gap-free Segments, each ≥ ``MIN_SEGMENT_STEPS`` long.
 
-    ``cgm`` (M,) mg/dL, NaN at missing steps: runs ≤ ``MAX_INTERP_GAP_MIN`` interpolate, longer
-    ones break the record. ``grid_t0`` is grid index 0's time; event channels are already gridded.
+    ``cgm`` (M,) mg/dL, NaN where missing: gaps ≤ ``MAX_INTERP_GAP_MIN`` interpolate, else split.
     """
     m = len(cgm)
     assert all(len(a) == m for a in (carb_grams, bolus_units, basal_rate))
@@ -88,13 +81,12 @@ def segment_grid(
         assert len(carb_curve) == m and len(insulin_curve) == m, (
             "pre-resolved curve length does not match the grid"
         )
-    max_gap = MAX_INTERP_GAP_MIN // GRID_MIN          # steps
+    max_gap = MAX_INTERP_GAP_MIN // GRID_MIN
 
     finite = np.isfinite(cgm)
     if not finite.any():
         return []
 
-    # trim leading/trailing NaN
     first, last = int(np.argmax(finite)), m - int(np.argmax(finite[::-1]))
     cgm = cgm[first:last].copy()
     named = [('carb_grams', carb_grams), ('bolus_units', bolus_units),
@@ -105,7 +97,7 @@ def segment_grid(
     seg_t0 = grid_t0 + timedelta(minutes=GRID_MIN * first)
     finite = np.isfinite(cgm)
 
-    split_after: list[int] = []        # last good index before an un-bridgeable gap
+    split_after: list[int] = []
     i = 0
     n = len(cgm)
     while i < n:
@@ -115,7 +107,7 @@ def segment_grid(
         j = i
         while j < n and not finite[j]:
             j += 1
-        gap_len = j - i                # steps
+        gap_len = j - i
         if i > 0 and j < n and gap_len <= max_gap:
             lo, hi = cgm[i - 1], cgm[j]
             for k in range(i, j):
@@ -151,11 +143,7 @@ def segment_grid(
 
 
 def lay_on_grid(grid_t0: datetime, n_steps: int, events: list[tuple[datetime, float]]) -> np.ndarray:
-    """Bin point events ``(timestamp, amount)`` into a ``(n_steps,)`` grid.
-
-    Nearest-index ``round``, the same placement every adapter uses for CGM, so an event and its
-    CGM sample share a cell. Events outside ``[grid_t0, grid_t0 + n_steps·GRID_MIN)`` are dropped.
-    """
+    """Bin ``(timestamp, amount)`` events to the nearest grid step; off-grid events are dropped."""
     out = np.zeros(n_steps, dtype=np.float64)
     for ts, amt in events:
         idx = int(round((ts - grid_t0).total_seconds() / (GRID_MIN * 60)))

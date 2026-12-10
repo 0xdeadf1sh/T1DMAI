@@ -107,8 +107,7 @@ def test_descriptor_kovatchev_block_tracks_the_live_transform():
 
 
 def test_descriptor_drops_the_retired_head_constants_and_names_the_decoder(tmp_path):
-    """The Rust runtime reads the descriptor and nothing else: a constant left behind
-    describes a head that is no longer there, and it would parse."""
+    """The Rust runtime reads the descriptor alone; a leftover head constant would still parse."""
     import config as cfg
     from exporters.head_weights import write_head_weights
     from model import T1DMAI

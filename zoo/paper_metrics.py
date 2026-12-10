@@ -1,7 +1,4 @@
-"""Per-horizon forecast metrics after Jacobs et al., IEEE RBME 2024.
-
-Accuracy, bias, glucose-specific error, clinical grids, hypo detection, time gain, paired tests.
-Inputs are mg/dL arrays."""
+"""Per-horizon forecast metrics after Jacobs et al., IEEE RBME 2024. Inputs are mg/dL arrays."""
 from __future__ import annotations
 
 import numpy as np

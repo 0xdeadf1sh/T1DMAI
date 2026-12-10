@@ -1,6 +1,5 @@
 """The fixed forecast protocol and the d axis every horizon figure is reported on.
 
-forecast: the trailing PREDICTION_PATCHES, scored vs persistence.
 d = patches from the last observed patch, 1..PREDICTION_PATCHES; never pool over d."""
 from __future__ import annotations
 
@@ -21,8 +20,8 @@ from config import (                                     # noqa: E402
     _PATCHES_PER_HOUR,
 )
 
-GRID_MIN = 5                                  # minutes
-SPAN_STEPS = PREDICTION_PATCHES * PATCH_SIZE  # steps in one forecast horizon
+GRID_MIN = 5
+SPAN_STEPS = PREDICTION_PATCHES * PATCH_SIZE
 
 
 # Selection thresholds, UNSET: no reference pretrain to measure a level against; fails closed.
@@ -30,7 +29,7 @@ THRESHOLDS: dict[str, float] = {}
 
 
 def threshold(name: str) -> float:
-    """The selection threshold named ``name``, or a loud failure — a default here is a guess."""
+    """The selection threshold named ``name``, or a loud failure."""
     if name in THRESHOLDS:
         return THRESHOLDS[name]
     raise LookupError(
@@ -42,9 +41,8 @@ def threshold(name: str) -> float:
 
 @dataclass(frozen=True)
 class Protocol:
-    """One fixed evaluation protocol: a mask rule, a column namespace, a baseline."""
     name: str
-    prefix: str                # column-name prefix ('' keeps the historical names)
+    prefix: str                # column-name prefix ('' keeps the existing names)
     baseline: str              # the ONLY baseline this protocol may be scored against
     sided: str
 
@@ -58,15 +56,13 @@ PROTOCOLS = (FORECAST,)
 
 
 def reachable_d(protocol: Protocol = FORECAST) -> tuple[int, ...]:
-    """The ``d`` bins the forecast populates: d = 1..PREDICTION_PATCHES, one patch each."""
     if protocol is not FORECAST:
         raise ValueError(f"unknown protocol {protocol!r}")
     return tuple(range(1, PREDICTION_PATCHES + 1))
 
 
 def column(protocol: Protocol, base: str, d: int | None = None) -> str:
-    """Column name for ``base``: the forecast keeps the existing name and takes no d suffix,
-    since its reported horizons already are the d bins."""
+    """Column name for ``base``; the forecast keeps the existing name and takes no d suffix."""
     if protocol is not FORECAST:
         raise ValueError(f"unknown protocol {protocol!r}")
     if d is not None:
@@ -80,12 +76,10 @@ def column(protocol: Protocol, base: str, d: int | None = None) -> str:
 
 
 def horizon_d() -> np.ndarray:
-    """``(PREDICTION_PATCHES,)`` int64 — the ``d`` of each horizon patch, in patch order."""
     return np.arange(1, PREDICTION_PATCHES + 1, dtype=np.int64)
 
 
 def persistence_baseline(anchor_bg: float, n_steps: int) -> np.ndarray:
-    """FORECAST's baseline: the last observed reading held flat."""
     return np.full(int(n_steps), float(anchor_bg), dtype=np.float64)
 
 
@@ -96,7 +90,6 @@ ELIGIBILITY_STEPS = (ELIGIBILITY_CONTEXT_PATCHES + PREDICTION_PATCHES) * PATCH_S
 
 
 def usable_steps(n_steps: int) -> int:
-    """Whole patches of a segment, in steps — the length the window loops use."""
     return (int(n_steps) // PATCH_SIZE) * PATCH_SIZE
 
 
@@ -106,7 +99,6 @@ def _window_count(n: int, footprint: int, stride: int) -> int:
 
 @dataclass(frozen=True)
 class CohortCensus:
-    """Kept and dropped segment / window counts for one cohort at one ``n_ctx``."""
     cohort: str
     n_ctx: int
     stride_patches: int
@@ -144,9 +136,8 @@ class CohortCensus:
 
 def census_segments(cohort: str, segment_steps: Iterable[int], n_ctx: int,
                     stride_patches: int = 8) -> CohortCensus:
-    """Kept and dropped segments and windows for one cohort. Eligibility is the pinned 24h
-    footprint, so the window set is fixed across ``n_ctx``; what a wider ``n_ctx`` can't serve
-    is reported as lost to ``n_ctx``, never dropped silently."""
+    """Eligibility is the pinned 24h footprint, so the window set is fixed across ``n_ctx``; what
+    a wider ``n_ctx`` can't serve is reported as lost to ``n_ctx``, never dropped silently."""
     stride = int(stride_patches) * PATCH_SIZE
     run_footprint = (int(n_ctx) + PREDICTION_PATCHES) * PATCH_SIZE
     n_seg = kept = ineligible = lost_seg = 0
@@ -171,8 +162,7 @@ def census_segments(cohort: str, segment_steps: Iterable[int], n_ctx: int,
 
 
 def context_note(n_ctx: int) -> str:
-    """One line naming the evaluated context width against the trained mixture: headline numbers
-    are measured at ``MAX_CONTEXT_PATCHES``, one width of the uniformly-sampled training mixture."""
+    """One line naming the evaluated context width against the trained mixture of widths."""
     widths = MAX_CONTEXT_PATCHES - MIN_CONTEXT_PATCHES + 1
     mean_p = (MAX_CONTEXT_PATCHES + MIN_CONTEXT_PATCHES) / 2.0
     return (
@@ -185,7 +175,6 @@ def context_note(n_ctx: int) -> str:
 
 @dataclass
 class RunReport:
-    """Everything an evaluation must print: n_ctx, the forecast window count, the census."""
     label: str
     n_ctx: int
     n_windows: int = 0
@@ -214,7 +203,6 @@ class RunReport:
 
 
 def main() -> None:
-    """Self-report: the forecast protocol's d axis and the thresholds."""
     print(f"  forecast: reachable d {reachable_d()}, baseline {FORECAST.baseline}, "
           f"columns = the existing names")
     print("  thresholds:", "UNSET" if not THRESHOLDS else THRESHOLDS)

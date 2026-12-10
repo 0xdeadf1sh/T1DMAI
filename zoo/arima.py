@@ -1,7 +1,7 @@
 """ARIMA and regression-with-ARIMA-errors (SARIMAX), one parameter set fitted on pooled windows.
 
 With parameters fixed and a gap-free context the Kalman forecast is affine in the window, so fit
-stores that map and predict is three matmuls. Fit needs statsmodels. No seasonal term.
+stores that map and predict is three matmuls. Fit needs statsmodels.
 """
 from __future__ import annotations
 
@@ -17,10 +17,7 @@ ABSORB_TAU_MIN = (20.0, 60.0, 180.0)
 
 
 def absorbed(dose: np.ndarray) -> np.ndarray:
-    """(L, n) doses -> (L, n * len(ABSORB_TAU_MIN)): dose taken up by step t from steps < t.
-
-    Uptake is first-order per time constant, so step t's column reads doses before t only.
-    """
+    """(L, n) doses -> (L, n * len(ABSORB_TAU_MIN)): dose taken up by step t from steps < t."""
     cols = []
     for tau in ABSORB_TAU_MIN:
         a = np.exp(-5.0 / tau)
@@ -36,8 +33,6 @@ def absorbed(dose: np.ndarray) -> np.ndarray:
 
 
 class StateSpace(Forecaster):
-    """Training windows strung into one NaN-separated series; maximum likelihood via statsmodels."""
-
     def __init__(self, order: tuple[int, int, int], exogenous: bool, ctx: int,
                  fit_windows: int = FIT_WINDOWS) -> None:
         self.order = tuple(order)

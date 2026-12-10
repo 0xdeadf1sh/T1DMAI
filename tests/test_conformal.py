@@ -47,7 +47,6 @@ def test_band_coverage_known_fan():
                      [150, 120],    # on-edge(in), in
                      [149, 91]])    # in, in
     cov = band_coverage(q, true, LO, HI)
-    # step0 4/4 in, step1 2/4 in
     assert np.allclose(cov, [1.0, 0.5]), cov
     print(f"\n[DUMP] band_coverage known fan -> {cov.tolist()} (expect [1.0, 0.5]) ✓")
 
@@ -64,10 +63,7 @@ def test_conformal_offset_finite_sample():
 
 
 def test_lower_edge_conservative_small_n():
-    """ceil on the lower edge escaped ~2x nominal at n=20; floor holds P(true<=edge) <= tau.
-
-    qk = 0, so the residual is the truth.
-    """
+    """qk = 0, so the residual is the truth; ceil on the lower edge escapes ~2x nominal at n=20."""
     rng = np.random.default_rng(11)
     for tau, n in [(0.05, 20), (0.10, 20)]:
         esc = []

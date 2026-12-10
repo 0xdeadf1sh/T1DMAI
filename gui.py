@@ -23,7 +23,7 @@ import torch
 
 from config import BG_HYPO_THRESHOLD, BG_HYPER_THRESHOLD, PATCH_SIZE
 
-from gui_renderer import ui_px  # used by the constants below
+from gui_renderer import ui_px
 import config as _config
 if _config.INPUT_LAYOUT != 'curves':
     raise SystemExit(
@@ -146,7 +146,6 @@ _DOSE_PAINTING_BUTTONS = frozenset({
 CONFIDENCE_BAND_SMOOTH_STEPS = 25
 MU_SMOOTH_STEPS = 13
 
-# the announceable channels, in output-channel order
 OUTPUT_CHANNEL_ORDER = ['carb_intake', 'insulin_combined']
 
 N_DISPLAY_CHANNELS = 3
@@ -1352,11 +1351,9 @@ class T1DMAIGui:
             self._run_rolling_async()
 
     def _painted_rolls(self, min_rolls: int, max_rolls: int) -> int:
-        """Fit-to-drawing roll count over ``self.state``."""
         return _painted_rolls_for_state(self.state, min_rolls, max_rolls)
 
     def _preview_horizon_patches(self) -> int:
-        """Announced-dose preview length in patches over ``self.state``."""
         return _preview_horizon_patches_for_state(self.state)
 
     def _do_long_predict(self) -> None:
@@ -1483,11 +1480,7 @@ class T1DMAIGui:
         self._needs_redraw = True
 
     def _reset_chart_view(self) -> None:
-        """Open on the trailing ``CHART_VIEW_HOURS``.
-
-        The context is days wide and illegible drawn end to end, the forecast most of all. A
-        viewport only — every patch is still fed to the forward.
-        """
+        """Open on the trailing ``CHART_VIEW_HOURS``: a viewport, every patch feeds the model."""
         if self.state.context is None:
             return
         from config import GUI_LONG_PREDICTION_HOURS, PREDICTION_HORIZON_HOURS
@@ -1938,7 +1931,6 @@ class T1DMAIGui:
                     overrides_fn=overrides_fn,
                     return_rolls=True,
                 )
-                # per-roll medians concatenated, with their per-τ envelope
                 self.state.prediction.median_bg = result['pred_bg'].cpu().numpy()
                 self.state.prediction.bands = result['bands'].cpu().numpy()
                 # Record every roll's inputs; the strips read whichever roll the user steps to.
@@ -1965,7 +1957,6 @@ class T1DMAIGui:
                 if self.state.has_edits():
                     self.state.prediction.is_what_if = True
                     self.state.mode_label = f"What-If (curves) · {self.state.active_band_label}"
-                    # the painted announcement over the rolled horizon, for the chart overlay
                     n_ctx = self.state.context.shape[0]
                     all_curve_events = (
                         list(self.state.curve_events)
@@ -2138,11 +2129,11 @@ class T1DMAIGui:
             if self.state.patient_summary else 0
         )
         card_h = (
-            ui_px(14)  # padding
-            + self._font_large.get_height() + ui_px(4)  # header
-            + self._font.get_height() + ui_px(4)        # seed row
+            ui_px(14)
+            + self._font_large.get_height() + ui_px(4)
+            + self._font.get_height() + ui_px(4)
             + n_summary_rows * LINE_GAP_SM
-            + ui_px(10)  # padding
+            + ui_px(10)
         )
         self._draw_panel_card(surface, inner_x, y, inner_w, card_h)
         cy = y + ui_px(10)
@@ -2232,8 +2223,8 @@ class T1DMAIGui:
             pred_card_h = (
                 ui_px(14)
                 + self._font_large.get_height() + ui_px(4)
-                + bar_h + ui_px(6)               # TIR bar
-                + self._font_small.get_height() + ui_px(8)  # TIR label
+                + bar_h + ui_px(6)
+                + self._font_small.get_height() + ui_px(8)
                 + 4 * LINE_GAP_SM
                 + SECTION_GAP_SM + 3 * LINE_GAP_SM  # Clock sub-block (up to 3 rows)
                 + ui_px(8)
@@ -2282,7 +2273,6 @@ class T1DMAIGui:
                           val_color=_bg_color(pred_end))
             cy += LINE_GAP_SM
 
-            # the probe's decoded origin hour beside the true one, with R as its confidence
             cy += SECTION_GAP_SM
             true_h = _hour_at_pred_start(self.state)
             self._draw_kv(surface, cx, cy, cw, "Origin (true)",

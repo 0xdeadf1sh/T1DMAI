@@ -1,8 +1,5 @@
-"""Shared descriptor emitter, engine-agnostic; each engine passes its own tag, version, filename.
-The descriptor JSON is the SOLE pre/post source for the on-device Rust core (PLAN §2.4): the
-app reads the artifact plus this and NEVER parses the .pt. Must carry normalization_stats and
-every decode-critical constant the checkpoint lacks.
-"""
+"""Shared descriptor emitter, engine-agnostic: the SOLE pre/post source for the on-device Rust
+core, which reads the artifact plus this and NEVER parses the .pt."""
 
 from __future__ import annotations
 
@@ -46,9 +43,8 @@ def build_descriptor(
     spread_tie_beta: float,
 ) -> dict[str, Any]:
     """Assemble the descriptor dict. Pure data, no I/O.
-    seq_len is the graph's fixed T (default cfg.MAX_SEQ_LEN); MAX_CONTEXT_PATCHES = T - P.
-    head is write_head_weights's block; absent, no adapter seam. model_card is display-only,
-    outside the Rust contract — parse_descriptor ignores it.
+    seq_len is the graph's fixed T. head is write_head_weights's block; absent, no adapter seam.
+    model_card is display-only, outside the Rust contract — parse_descriptor ignores it.
     """
     risk_lo = _KOVATCHEV_SCALE * (math.log(_BG_CLAMP_MIN) ** _KOVATCHEV_POWER - _KOVATCHEV_OFFSET)
     risk_hi = _KOVATCHEV_SCALE * (math.log(_BG_CLAMP_MAX) ** _KOVATCHEV_POWER - _KOVATCHEV_OFFSET)
@@ -74,7 +70,6 @@ def build_descriptor(
         "precision": precision,
         "arch_version": cfg.ARCH_VERSION,
 
-        # graph I/O contract (PLAN §2.4)
         "io": {
             "input_patches": {
                 "name": "patches", "shape": [1, T, cfg.PATCH_DIM], "dtype": precision,
@@ -121,7 +116,7 @@ def build_descriptor(
             },
         },
 
-        # Time-of-day probe (PLAN §7): hour-of-day per patch, no clock input, head_raw unchanged.
+        # Time-of-day probe: hour-of-day per patch, no clock input, head_raw unchanged.
         "time": {
             "output_index": 1,
             "output_name": "time_logits",
@@ -150,7 +145,6 @@ def build_descriptor(
                 "note": "R in [0,1]: R->1 a concentrated (confident) phase belief, "
                         "R->0 diffuse/ambiguous.",
             },
-            # Clock-face fusion (aggregate_origin_belief): de-rotate, average, renormalize.
             "alt_reduction": {
                 "name": "aggregate_origin_belief",
                 "advance_hours_per_patch":
@@ -177,7 +171,6 @@ def build_descriptor(
             "N_LAYERS": cfg.N_LAYERS,
             "N_HEADS": cfg.N_HEADS,
             "HEAD_DIM": cfg.HEAD_DIM,
-            # CHANNEL_NAMES: signal channels in feat order, keys of normalization_stats, no mask bit
             "CHANNEL_NAMES": list(CHANNEL_NAMES),
             "CHANNEL_TO_FEAT": {str(k): v for k, v in cfg.CHANNEL_TO_FEAT.items()},
             "NON_MASKABLE_FEATS": list(cfg.NON_MASKABLE_FEATS),
@@ -194,7 +187,7 @@ def build_descriptor(
         # REQUIRED, keyed by inputs.channels names: bg risk-space, doses log1p or log-ratio
         "normalization_stats": {n: normalization_stats[n] for n in CHANNEL_NAMES},
 
-        # decode-critical constants ABSENT from the checkpoint (PLAN §2.4)
+        # decode-critical constants ABSENT from the checkpoint
         "constants": {
             "ROPE_BASE": cfg.ROPE_BASE,
             "RMSNORM_EPS": 1e-6,
@@ -211,7 +204,6 @@ def build_descriptor(
             "PREDICTION_HORIZON_HOURS": cfg.PREDICTION_HORIZON_HOURS,
         },
 
-        # Kovatchev risk transform; the Rust f / f_inv reproduce these
         "kovatchev": {
             "SCALE": _KOVATCHEV_SCALE,
             "POWER": _KOVATCHEV_POWER,
@@ -224,7 +216,6 @@ def build_descriptor(
 
         # No smoother block by design: raw post-noise signals; Rust must apply no input FIR.
 
-        # conformal OFF for this real-data deployment (PLAN §2.4)
         "conformal": {
             "enabled": False,
             "note": "simulator-fit delta omitted for real CGM; raw bands are "
@@ -273,8 +264,7 @@ def _sim_reference_metrics(checkpoint: dict[str, Any]) -> dict[str, Any]:
 def build_model_card(model, checkpoint: dict[str, Any]) -> dict[str, Any]:
     """The display-only model_card: param count plus held-out reference metrics.
 
-    From checkpoint's val_history, the simulator validation the run selected on —
-    a reference, never on-device realized accuracy.
+    Simulator validation the run selected on: a reference, never on-device realized accuracy.
     """
     return {
         "param_count": int(sum(p.numel() for p in model.parameters())),
@@ -286,7 +276,6 @@ def build_model_card(model, checkpoint: dict[str, Any]) -> dict[str, Any]:
 
 
 def write_descriptor(descriptor: dict[str, Any], path: str) -> None:
-    """Write the descriptor to ``path`` as pretty JSON."""
     with open(path, "w") as f:
         json.dump(descriptor, f, indent=2)
         f.write("\n")
