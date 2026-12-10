@@ -1,7 +1,7 @@
 """Risk-space BG loss: pinball + (DILATE mixed with MSE), Kendall-Gal weighted."""
 
 import math
-from typing import Dict, Optional, Tuple
+from typing import Dict, Tuple
 
 import torch
 import torch.nn as nn
@@ -118,33 +118,14 @@ def _to_patch_major(x: torch.Tensor) -> torch.Tensor:
     return flat
 
 
-def mse_alpha_at(step: Optional[int]) -> float:
-    """MSE_ALPHA at a training step: 1 through the hold, cosine to MSE_ALPHA over the ramp.
-
-    soft-DTW is strongly concave at a flat median, where an untrained model starts; MSE first
-    gives the median shape. ``None`` (validation, finetune) is the target MSE_ALPHA.
-    """
-    target = float(config.MSE_ALPHA)
-    hold, ramp = int(config.MSE_ALPHA_HOLD_STEPS), int(config.MSE_ALPHA_RAMP_STEPS)
-    assert hold >= 0 and ramp >= 0, f"MSE_ALPHA hold/ramp must be >= 0, got {hold}/{ramp}"
-    if step is None or step >= hold + ramp:
-        return target
-    if step < hold:
-        return 1.0
-    w = 0.5 * (1.0 + math.cos(math.pi * (step - hold) / ramp))
-    return target + (1.0 - target) * w
-
-
 def risk_total_loss(
     q_tau: torch.Tensor,
     median: torch.Tensor,
     true_bg_mgdl: torch.Tensor,
     weighting: KendallGalWeighting,
-    step: Optional[int] = None,
 ) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
     """Pinball + DILATE/MSE on the forecast, Kendall-Gal weighted; target f-transformed once.
-    q_tau (B,P,S,Q) and median (B,P,S) in risk space; true_bg_mgdl (B,P,S) in mg/dL.
-    ``step`` schedules MSE_ALPHA (``mse_alpha_at``)."""
+    q_tau (B,P,S,Q) and median (B,P,S) in risk space; true_bg_mgdl (B,P,S) in mg/dL."""
     assert q_tau.dim() == 4, f"q_tau must be (B,P,S,Q), got {tuple(q_tau.shape)}"
     assert median.dim() == 3, f"median must be (B,P,S), got {tuple(median.shape)}"
     assert true_bg_mgdl.shape == median.shape, (
@@ -159,7 +140,7 @@ def risk_total_loss(
     median_loss = config.MEDIAN_LOSS
     assert median_loss in ("dilate", "dts"), f"MEDIAN_LOSS must be dilate|dts, got {median_loss!r}"
     # dts: alpha 1 skips DILATE; the MSE branch below is then swapped out.
-    alpha = 1.0 if median_loss == "dts" else mse_alpha_at(step)
+    alpha = 1.0 if median_loss == "dts" else float(config.MSE_ALPHA)
     assert 0.0 <= alpha <= 1.0, f"MSE_ALPHA must be in [0, 1], got {alpha}"
 
     # (b)->(c) target bridge, EXACTLY ONCE, shared by every term.
@@ -205,6 +186,5 @@ def risk_total_loss(
         "loss_D_tdi": loss_D_tdi.detach(),
         "log_sigma_Q": log_sigma_Q.detach(),
         "log_sigma_D": log_sigma_D.detach(),
-        "mse_alpha": torch.tensor(alpha),
     }
     return total, components

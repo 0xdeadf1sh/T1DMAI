@@ -2862,7 +2862,7 @@ def _train_log_columns() -> "list[tuple[str, int]]":
     return [
         ('step', 0), ('loss_total', 6), ('loss_ema', 6),
         ('loss_Q', 6), ('loss_D', 6), ('loss_D_shape', 6), ('loss_D_tdi', 6), ('loss_M', 6),
-        ('loss_DTS', 6), ('loss_C', 6), ('mse_alpha', 4),
+        ('loss_DTS', 6), ('loss_C', 6),
         ('loss_tod', 6), ('loss_tod_xwin', 6),
         ('log_sigma_Q', 6), ('log_sigma_D', 6),
         ('step_w_drift', 6), ('step_w_rowsum_dev', 6),
@@ -3155,8 +3155,6 @@ def train(
     import config as _config_mod
     training_config = {
         'arch_version': ARCH_VERSION, 'loss_schema': LOSS_SCHEMA, 'mse_alpha': MSE_ALPHA,
-        'mse_alpha_hold_steps': _config_mod.MSE_ALPHA_HOLD_STEPS,
-        'mse_alpha_ramp_steps': _config_mod.MSE_ALPHA_RAMP_STEPS,
         'curvature_lambda': CURVATURE_LAMBDA,
         'spread_tie_beta': SPREAD_TIE_BETA,
         # What a masked patch withheld; an absent key reads as announced.
@@ -3302,7 +3300,7 @@ def train(
             median = median.float()
 
             # f is applied to the target once, in the loss.
-            loss_total, parts = risk_total_loss(q_tau, median, targets, weighting, step=step)
+            loss_total, parts = risk_total_loss(q_tau, median, targets, weighting)
 
             # TOD probe loss rides the BACKWARD tensor only; loss_total and selection ignore it.
             _tod_extra = loss_total.new_zeros(())
@@ -3405,7 +3403,6 @@ def train(
             loss_m = float(parts.get('loss_M', float('nan')))
             loss_dts = float(parts.get('loss_DTS', float('nan')))
             loss_c = float(parts.get('loss_C', float('nan')))
-            mse_alpha_now = float(parts.get('mse_alpha', float('nan')))
             log_sigma_q = float(parts.get('log_sigma_Q', float('nan')))
             log_sigma_d = float(parts.get('log_sigma_D', float('nan')))
             loss_tod = _tod_loss_val
@@ -3416,8 +3413,7 @@ def train(
                 f"Step {step:>6}/{total_steps} | "
                 f"Loss: {loss_val:.4f} (ema={loss_ema:.4f}) | "
                 f"L_Q: {loss_q:.4f}  L_D: {loss_d:.4f} "
-                f"(sh={loss_d_shape:.4f} tdi={loss_d_tdi:.4f})  L_M: {loss_m:.4f} "
-                f"(α={mse_alpha_now:.3f}) | "
+                f"(sh={loss_d_shape:.4f} tdi={loss_d_tdi:.4f})  L_M: {loss_m:.4f} | "
                 + (f"L_C: {loss_c:.4f} | " if CURVATURE_LAMBDA > 0.0 else "") +
                 f"logσ: Q={log_sigma_q:+.4f} D={log_sigma_d:+.4f} | "
                 f"W: drift={step_w_drift:.4f} rowsum±{step_w_rowsum_dev:.4f} | "
@@ -3432,7 +3428,7 @@ def train(
                 'loss_total': loss_val, 'loss_ema': loss_ema,
                 'loss_Q': loss_q, 'loss_D': loss_d,
                 'loss_D_shape': loss_d_shape, 'loss_D_tdi': loss_d_tdi, 'loss_M': loss_m,
-                'loss_DTS': loss_dts, 'loss_C': loss_c, 'mse_alpha': mse_alpha_now,
+                'loss_DTS': loss_dts, 'loss_C': loss_c,
                 'loss_tod': loss_tod, 'loss_tod_xwin': loss_tod_xwin,
                 'log_sigma_Q': log_sigma_q, 'log_sigma_D': log_sigma_d,
                 'step_w_drift': step_w_drift, 'step_w_rowsum_dev': step_w_rowsum_dev,

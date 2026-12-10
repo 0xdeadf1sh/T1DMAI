@@ -224,32 +224,6 @@ def test_mse_alpha_mixes_dilate_and_mse(monkeypatch, alpha):
           f"total={float(total):.4f} ✓")
 
 
-def test_mse_alpha_schedule_holds_then_ramps_to_target(monkeypatch):
-    """MSE_ALPHA is 1 through the hold, falls monotonically over the ramp, then stays at target."""
-    import config
-    from risk_loss import mse_alpha_at, risk_total_loss, KendallGalWeighting
-    from utils import assemble_quantiles
-
-    monkeypatch.setattr(config, 'MSE_ALPHA', 0.2)
-    monkeypatch.setattr(config, 'MSE_ALPHA_HOLD_STEPS', 10)
-    monkeypatch.setattr(config, 'MSE_ALPHA_RAMP_STEPS', 20)
-    assert mse_alpha_at(0) == mse_alpha_at(9) == 1.0
-    ramp = [mse_alpha_at(s) for s in range(10, 31)]
-    assert ramp[0] == 1.0 and all(a > b for a, b in zip(ramp, ramp[1:]))
-    assert abs(mse_alpha_at(20) - 0.6) < 1e-12
-    assert mse_alpha_at(30) == mse_alpha_at(10_000) == mse_alpha_at(None) == 0.2
-
-    B, P, S = 2, config.PREDICTION_PATCHES, config.PATCH_SIZE
-    torch.manual_seed(1)
-    head_raw = torch.randn(B, P, S, 1 + 2 * ((config.N_QUANTILES - 1) // 2))
-    q_tau, median = assemble_quantiles(head_raw, torch.full((B,), 120.0), tie_beta=1.0)
-    true_bg = 90.0 + 80.0 * torch.rand(B, P, S)
-    _, held = risk_total_loss(q_tau, median, true_bg, KendallGalWeighting(), step=0)
-    assert float(held['mse_alpha']) == 1.0 and float(held['loss_D']) == 0.0
-    _, val = risk_total_loss(q_tau, median, true_bg, KendallGalWeighting())
-    assert abs(float(val['mse_alpha']) - 0.2) < 1e-6 and float(val['loss_D']) > 0.0
-
-
 @pytest.mark.parametrize("alpha", [0.0, 1.0])
 def test_curvature_lambda_penalises_the_median_second_difference(monkeypatch, alpha):
     """``CURVATURE_LAMBDA`` adds ``λ·L_C`` OUTSIDE the Kendall fusion, at every ``MSE_ALPHA``."""

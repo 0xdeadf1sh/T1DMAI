@@ -139,9 +139,7 @@ DILATE_GAMMA = 1.0
 DILATE_TDI_FD_EPS = (
     0.05  # FD step for TDI = d/dε sDTW(C+εΩ)|0; median grad exact to O(ε)
 )
-MSE_ALPHA = 0.0  # 0 = DILATE only (MSE skipped); 1 = MSE only (soft-DTW skipped)
-MSE_ALPHA_HOLD_STEPS = WARMUP_STEPS  # training steps at MSE_ALPHA = 1 before the ramp
-MSE_ALPHA_RAMP_STEPS = 2000  # cosine from 1 to MSE_ALPHA; risk_loss.mse_alpha_at
+MSE_ALPHA = 0.5  # 0 = DILATE only (MSE skipped); 1 = MSE only (soft-DTW skipped)
 MEDIAN_LOSS = "dilate"  # Kendall D slot: "dilate" (DILATE/MSE mix) | "dts" (risk_loss.dts_loss)
 DTS_ZONE_TEMP = 0.1  # |DTS risk| units; sigmoid width of each soft zone edge
 
@@ -171,7 +169,7 @@ KENDALL_LOGVAR_INIT = 0.0  # init for log_sigma_Q / log_sigma_D; clamped [-7, 7]
 
 # Provenance only: stamped into checkpoint/JSON/descriptor, compared by nothing at load time.
 ARCH_VERSION = "risk-v7"
-LOSS_SCHEMA = "kendall-pinball-dilate-mse-v6"
+LOSS_SCHEMA = "kendall-pinball-dilate-mse-v7"
 
 # mg/dL hypo/hyper cutoffs, also the CG-EGA/Clarke/TIR regions; TIR mirrors train.py's 70-180.
 BG_HYPO_THRESHOLD = 70.0
