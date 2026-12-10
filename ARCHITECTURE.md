@@ -445,11 +445,12 @@ level, DILATE shapes the trajectory.
 Shape and time distortion on the median only, in **one call per batch**. The
 horizon is flattened to `(B, P·PATCH_SIZE)` in patch-major order so the time axis
 stays monotone. Both sequences go in uncentred, so the gradient carries a level
-component alongside the shape. `H = P·PATCH_SIZE` is one fixed length, so
-`DILATE_ALPHA` weights one mixture.
+component alongside the shape. Shape and TDI are each divided by
+`H = P·PATCH_SIZE`, so `L_D` is a per-step loss like MSE, its scale does not grow
+with the horizon, and `DILATE_ALPHA` weights one mixture at any horizon.
 
 ```
-L_D = DILATE_ALPHA · shape + (1 − DILATE_ALPHA) · TDI
+L_D = DILATE_ALPHA · shape / H + (1 − DILATE_ALPHA) · TDI / H
 ```
 
 **Shape** is a soft-DTW *divergence*, `sDTW(m, y) − ½ sDTW(m, m) − ½ sDTW(y, y)`.
@@ -471,7 +472,7 @@ and `loss_D_tdi`.
 The dynamic program is a batched anti-diagonal recursion in `dilate.py`, with a
 max-subtracted log-sum-exp softmin. `DILATE_GAMMA` is a softness knob, not an
 overflow guard: a single cell peaks at
-`(f(BG_CLAMP_MAX) − f(BG_CLAMP_MIN))² = 99.6416`, the stabilised softmin is
+`(f(BG_CLAMP_MAX) − f(BG_CLAMP_MIN))² = 239.25`, the stabilised softmin is
 overflow-free in fp32 down to `γ = 1e-3`, and soft-DTW is 1-homogeneous in
 `(cost, γ)`. Smaller γ approaches a hard minimum with a peakier gradient.
 
@@ -535,8 +536,9 @@ what stops a weight collapsing to zero. The two scalars init at
 They live on a small `KendallGalWeighting` module, deliberately **not** on the
 model, which excludes them from the weight EMA structurally. They join AdamW in
 their own group at `weight_decay = 0` — a log-variance must not decay toward
-zero — and serialise under `weighting_state_dict`. Gradient clipping covers model
-and weighting parameters together.
+zero — and serialise under `weighting_state_dict`. Gradient clipping covers the
+model parameters only. A log-σ gradient is `1 − e^{−2s}·L`; inside the clip, a
+large `L` early in training would shrink every model gradient with it.
 
 This is the entire training objective for the forecast. The time-probe loss is
 added to the backward separately and never enters it.

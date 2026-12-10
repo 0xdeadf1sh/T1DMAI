@@ -88,7 +88,7 @@ def test_tdi_finite_difference_matches_exact_directional_derivative():
     cost = _pairwise_sq_cost(m, y).requires_grad_(True)
     (A,) = torch.autograd.grad(SoftDTWBatch.apply(cost, gamma).sum(), cost)
     omega = _omega_distance(H, m.device, m.dtype)
-    tdi_exact = float((A * omega.unsqueeze(0)).sum(dim=(1, 2)).mean())
+    tdi_exact = float((A * omega.unsqueeze(0)).sum(dim=(1, 2)).mean()) / H
 
     errs = [abs(float(dilate.dilate_loss(m, y, gamma=gamma, tdi_fd_eps=eps)[2]) - tdi_exact)
             for eps in (0.1, 0.01, 0.001)]

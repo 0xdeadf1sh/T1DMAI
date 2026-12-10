@@ -3538,9 +3538,9 @@ def train(
             step += 1
             continue
 
+        # Log-sigmas stay out: their gradient 1 - e^{-2s}·L would shrink the model's clip.
         grad_norm = torch.nn.utils.clip_grad_norm_(
-            list(model.parameters()) + list(weighting.parameters()),
-            gradient_clip_norm, error_if_nonfinite=False,
+            model.parameters(), gradient_clip_norm, error_if_nonfinite=False,
         )
 
         gn_val = float(grad_norm) if torch.is_tensor(grad_norm) else float(grad_norm)

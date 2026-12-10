@@ -676,7 +676,7 @@ def main() -> None:
         model, weighting, args.muon_lr, args.adam_lr, MUON_MOMENTUM, ADAM_WEIGHT_DECAY
     )
     ema = ModelEMA(model, decay=args.ema_decay)
-    clip_params = list(model.parameters()) + list(weighting.parameters())
+    clip_params = list(model.parameters())
 
     os.makedirs(args.out_dir, exist_ok=True)
     log_f = open(os.path.join(args.out_dir, "finetune_log.csv"), "w", newline="")

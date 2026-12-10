@@ -38,7 +38,7 @@ def _softmin(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor, gamma: float) ->
     """``-γ·logsumexp(-{a,b,c}/γ)`` elementwise over three (B, K) predecessors.
 
     Max-subtraction holds the exponentials in fp32 range at the single-cell risk-space
-    cost peak 99.6416; overflow-free down to ``gamma = 1e-3``.
+    cost peak 239.25; overflow-free down to ``gamma = 1e-3``.
     """
     stacked = torch.stack((a, b, c), dim=0) / -gamma           # (3, B, K)
     z, _ = stacked.max(dim=0, keepdim=True)                     # (1, B, K)
@@ -261,8 +261,8 @@ def dilate_loss(
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """``L = α·shape + (1-α)·tdi`` in risk space. m, y_risk ``(B, H)``; returns three scalars.
 
-    NOT scale-free in ``H``: shape grows with the horizon, so ``alpha`` weights a different
-    mixture at each ``H`` — combine calls at different ``H`` weighted and logged per bucket.
+    Shape and TDI are divided by ``H``, so ``L`` is per step like MSE and ``alpha`` weights
+    one mixture at any horizon.
     """
     assert m.dim() == 2 and y_risk.dim() == 2, "m and y_risk must be (B, H)"
     assert m.shape == y_risk.shape, "m and y_risk must share shape (B, H)"
@@ -294,14 +294,14 @@ def dilate_loss(
         sdtw_yy = SoftDTWBatch.apply(cost_yy, gamma)           # (B,)
 
     shape_per = sdtw_my - 0.5 * sdtw_mm - 0.5 * sdtw_yy        # (B,)
-    shape = shape_per.mean()
+    shape = shape_per.mean() / H
 
     # One extra forward approximates <A,Ω> to O(eps); autograd carries the exact TDI gradient.
     omega = _omega_distance(H, m.device, m.dtype)             # (H, H)
     sdtw_my_eps = SoftDTWBatch.apply(
         cost_my + tdi_fd_eps * omega.unsqueeze(0), gamma)      # (B,)
     tdi_per = (sdtw_my_eps - sdtw_my) / tdi_fd_eps             # (B,)
-    tdi = tdi_per.mean()
+    tdi = tdi_per.mean() / H
 
     loss = alpha * shape + (1.0 - alpha) * tdi
     return loss, shape, tdi
