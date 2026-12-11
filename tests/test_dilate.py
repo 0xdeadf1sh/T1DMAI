@@ -25,7 +25,7 @@ def test_softdtw_triton_matches_reference():
     """H sweeps patch multiples to 2x the dispatched horizon and both diagonal-walk boundaries."""
     from config import DILATE_GAMMA, PATCH_SIZE, PREDICTION_PATCHES
 
-    assert dilate._HAVE_TRITON, "triton missing: the CUDA fp32 path is untested"
+    assert dilate._HAVE_TRITON, "triton missing: the CUDA path is untested"
     torch.manual_seed(0)
     # dilate_loss rejects H=0/B=0, but a direct apply() reaches them; both sweeps must agree.
     assert not dilate._use_triton(torch.rand(3, 0, 0, device="cuda"))
@@ -34,28 +34,70 @@ def test_softdtw_triton_matches_reference():
 
     horizons = sorted({1, 2, 5}
                       | {L * PATCH_SIZE for L in range(1, 2 * PREDICTION_PATCHES + 1)})
-    worst_val = worst_grad = 0.0
+    worst_val = worst_grad = worst_val64 = worst_grad64 = 0.0
     for H in horizons:
         for B in (1, 7, 64):
             base = torch.rand(B, H, H, device="cuda") * 8.0
-            ref_c = base.clone().requires_grad_(True)
+            ref_c = base.double().cpu().requires_grad_(True)
             tri_c = base.clone().requires_grad_(True)
-            assert not dilate._use_triton(ref_c.double())
+            tri64_c = base.double().requires_grad_(True)
+            assert not dilate._use_triton(ref_c)
             assert dilate._use_triton(tri_c)
+            assert dilate._use_triton(tri64_c)
 
-            # fp64 selects the eager sweep, so the arms differ only in which sweep filled R and E.
-            ref_v = SoftDTWBatch.apply(ref_c.double(), DILATE_GAMMA).float()
+            # The CPU arm takes the eager sweep, so the arms differ only in which sweep filled R, E.
+            ref_v = SoftDTWBatch.apply(ref_c, DILATE_GAMMA)
             tri_v = SoftDTWBatch.apply(tri_c, DILATE_GAMMA)
+            tri64_v = SoftDTWBatch.apply(tri64_c, DILATE_GAMMA)
             g = torch.randn(B, device="cuda")
-            ref_v.backward(g)
+            ref_v.backward(g.double().cpu())
             tri_v.backward(g)
+            tri64_v.backward(g.double())
 
-            worst_val = max(worst_val, float((ref_v - tri_v).detach().abs().max()))
-            worst_grad = max(worst_grad, float((ref_c.grad - tri_c.grad).abs().max()))
-    print(f"[DUMP] triton vs reference: max |Δvalue|={worst_val:.3e} "
-          f"max |Δgrad|={worst_grad:.3e}")
-    assert worst_val < 1e-4
-    assert worst_grad < 1e-4
+            ref_val, ref_grad = ref_v.detach().cuda(), ref_c.grad.cuda()
+            # fp32 R grows with H, so its value error is relative.
+            rel = (ref_val - tri_v.detach()).abs() / ref_val.abs().clamp(min=1.0)
+            worst_val = max(worst_val, float(rel.max()))
+            worst_grad = max(worst_grad, float((ref_grad - tri_c.grad).abs().max()))
+            worst_val64 = max(worst_val64, float((ref_val - tri64_v.detach()).abs().max()))
+            worst_grad64 = max(worst_grad64, float((ref_grad - tri64_c.grad).abs().max()))
+    print(f"[DUMP] triton vs reference: max rel |Δvalue|={worst_val:.3e} "
+          f"max |Δgrad|={worst_grad:.3e} fp64 max |Δvalue|={worst_val64:.3e} "
+          f"max |Δgrad|={worst_grad64:.3e}")
+    # The fp32 arm checks the sweep's logic only; fp64, the path dilate_loss takes, is exact.
+    assert worst_val < 1e-5
+    assert worst_grad < 5e-3
+    assert worst_val64 < 1e-6
+    assert worst_grad64 < 1e-6
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_dilate_fp32_gradient_matches_fp64_at_long_horizon(device):
+    """An 8 h horizon with a large error: the fp32 caller's gradient is the fp64 one."""
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("no CUDA")
+    torch.manual_seed(0)
+    B, H = 8, 96
+    y = torch.cumsum(torch.randn(B, H, dtype=torch.float64) * 0.2, dim=1)
+    worst = 1.0
+    for err in (0.1, 1.0, 4.0):
+        m64 = y + err * torch.cumsum(torch.randn(B, H, dtype=torch.float64) * 0.2, dim=1)
+        grads = []
+        for dtype in (torch.float64, torch.float32):
+            m = m64.to(device=device, dtype=dtype).clone().requires_grad_(True)
+            loss, _, _ = dilate_loss(m, y.to(device=device, dtype=dtype),
+                                     alpha=0.15, gamma=0.01, tdi_fd_eps=0.0005)
+            assert loss.dtype == dtype
+            loss.backward()
+            assert m.grad.dtype == dtype
+            grads.append(m.grad.double().flatten().cpu())
+        cos = float(torch.dot(grads[0], grads[1]) / (grads[0].norm() * grads[1].norm()))
+        ratio = float(grads[1].norm() / grads[0].norm())
+        print(f"[DUMP] dilate fp32 vs fp64 H={H} err={err} {device}: cos={cos:.6f} "
+              f"norm ratio={ratio:.6f}")
+        worst = min(worst, cos)
+        assert abs(ratio - 1.0) < 0.05
+    assert worst > 0.99
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="Triton sweep is CUDA-only")

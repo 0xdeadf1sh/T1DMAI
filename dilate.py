@@ -10,7 +10,7 @@ try:
 except ImportError:
     DILATE_TDI_FD_EPS = 0.05
 
-# Triton carries the DP on CUDA fp32 only; absent, the eager reference is complete alone.
+# Triton carries the DP on CUDA; absent, the eager reference is complete alone.
 try:
     import triton
     import triton.language as tl
@@ -40,8 +40,8 @@ def _softmin(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor, gamma: float) ->
 
 
 def _use_triton(cost: torch.Tensor) -> bool:
-    """fp32 CUDA only; ``H > 0`` is correctness, since an ``H = 0`` launch fails to compile."""
-    return (_HAVE_TRITON and cost.is_cuda and cost.dtype == torch.float32
+    """CUDA only; ``H > 0`` is correctness, since an ``H = 0`` launch fails to compile."""
+    return (_HAVE_TRITON and cost.is_cuda and cost.dtype in (torch.float32, torch.float64)
             and 0 < cost.shape[1] <= _TRITON_MAX_H)
 
 
@@ -244,11 +244,10 @@ def dilate_loss(
     assert 0.0 <= alpha <= 1.0, "alpha must be in [0, 1]"
     assert gamma > 0.0, "gamma must be positive"
     assert tdi_fd_eps > 0.0, "tdi_fd_eps must be positive"
-    # PROMOTE fp16/bf16 only, never downcast: .float() would truncate fp64 and break gradcheck.
-    if m.dtype in (torch.float16, torch.bfloat16):
-        m = m.float()
-    if y_risk.dtype in (torch.float16, torch.bfloat16):
-        y_risk = y_risk.float()
+    # fp32 rounding of R, divided by gamma and tdi_fd_eps, swamps the TDI gradient by H = 96.
+    out_dtype = torch.float64 if m.dtype == torch.float64 else torch.float32
+    m = m.double()
+    y_risk = y_risk.double()
     B, H = m.shape
 
     cost_my = _pairwise_sq_cost(m, y_risk)
@@ -273,4 +272,4 @@ def dilate_loss(
     tdi = tdi_per.mean() / H
 
     loss = alpha * shape + (1.0 - alpha) * tdi
-    return loss, shape, tdi
+    return loss.to(out_dtype), shape.to(out_dtype), tdi.to(out_dtype)
