@@ -15,7 +15,7 @@ from config import (BG_HYPER_THRESHOLD, BG_HYPO_THRESHOLD, HYPER_ALARM_QUANTILE_
                     QUANTILE_LEVELS)
 from finetune_data import HORIZON_MINUTES, HORIZON_STEPS
 from T1DMSIM.simulator import BG_CLAMP_MAX, BG_CLAMP_MIN
-from tools.publish_hf import DISCLAIMER, MODELS, SOURCE, SPEC
+from tools.publish_hf import DISCLAIMER, DROID, METABONET, MODELS, SOURCE, SPEC
 
 LO, HI = QUANTILE_LEVELS.index(METRIC_BAND_TAU_LO), QUANTILE_LEVELS.index(METRIC_BAND_TAU_HI)
 HYPO_EDGE = QUANTILE_LEVELS.index(HYPO_ALARM_QUANTILE_TAU)
@@ -432,8 +432,8 @@ def render(key: str, descs: dict, tracks, scores: dict, figs: list[str], anchore
 minutes, in mg/dL: a median, and a band at quantile levels
 {', '.join(str(q) for q in d['quantile_levels'])} placed around it by fixed per-step offsets.
 
-{upstream}Trained on the MetaboNet training split and DiaData. Part of the
-[T1DMAI]({SOURCE}) zoo; runs on Android in T1DMDROID.
+{upstream}Trained on the [MetaboNet]({METABONET}) training split and DiaData. Part of the
+[T1DMAI]({SOURCE}) zoo; runs on Android in [T1DMDROID]({DROID}).
 
 ## Files
 
@@ -446,7 +446,7 @@ ExecuTorch, XNNPACK, fp32. Descriptor format `{d['format']}`, defined in
 
 ## Evaluation
 
-MetaboNet live leaderboard. {reach} {doses}
+[MetaboNet]({METABONET}) live leaderboard. {reach} {doses}
 
 Each forecast is scored twice: the median, and the band projection, the point of the 25-75 band
 nearest the CGM value. Hypo is below {BG_HYPO_THRESHOLD:.0f} mg/dL and hyper above

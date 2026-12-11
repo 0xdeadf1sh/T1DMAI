@@ -12,6 +12,8 @@ import os
 COLLECTION = 'blood-glucose-forecasters'
 SPEC = 'https://github.com/0xdeadf1sh/T1DMCOMMON/blob/main/SPEC/zoo.md'
 SOURCE = 'https://github.com/0xdeadf1sh/T1DMAI'
+DROID = 'https://github.com/0xdeadf1sh/T1DMDROID'
+METABONET = 'https://metabo-net.org/'
 
 CHRONOS = ('Apache-2.0', 'amazon/chronos-bolt-{}')
 TIMESTRAL = ('Apache-2.0', 'mistralai/Timestral-{}')
