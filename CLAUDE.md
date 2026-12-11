@@ -96,8 +96,8 @@ horizon patch.
 ## Architecture gotchas
 
 - **Capacity.** `D_MODEL = 16`, `N_LAYERS = 16`, `N_HEADS = 1`, `FFN_DIM = 1×D_MODEL`,
-  `BG_HEAD_HIDDEN = 1×D_MODEL` — 31,947 parameters under `events` and two buffers,
-  `spread_tie_beta` and `spread_growth`. `ARCH_VERSION = 'risk-v7'`. Don't bake those numbers into other code or comments: `resize_model.py`
+  `BG_HEAD_HIDDEN = 1×D_MODEL` — 31,977 parameters under `events` at a 2 h horizon and one buffer,
+  `spread_tie_beta`. `ARCH_VERSION = 'risk-v7'`. Don't bake those numbers into other code or comments: `resize_model.py`
   rewrites them, preserving `HEAD_DIM = D_MODEL // N_HEADS` and the symbolic `FFN_DIM = k·D_MODEL` /
   `BG_HEAD_HIDDEN = k·D_MODEL` relations.
 - **Patch = 6 timesteps = 30 min.** Patches are the attention/loss unit; the BG head emits
@@ -198,7 +198,7 @@ horizon patch.
     `_build_optimizers` puts it in its own AdamW group at weight decay 0 (Muon would
     orthogonalise it; decay pulls it to zero, not to the spline). EMA covers it; LoRA freezes
     it. `training_log.csv` carries `step_w_drift` (`‖W − W₀‖_F`) and `step_w_rowsum_dev`
-    (`utils.step_weight_departure`). The head file ships it as its last tensor, and the
+    (`utils.step_weight_departure`). The head file ships it after the MLP's tensors, and the
     descriptor's `head.decoder` is `learned-step-weights` — a consumer must read it, never
     rebuild the spline.
   - **Assembly.** `head_raw (B, P, S, 1 + 2·N_SPREADS)` goes to
@@ -207,8 +207,12 @@ horizon patch.
     (.25/.1/.05). `anchor = f(anchor_bg).detach()`; `spread = horizon_mean(softplus(raw) +
     BG_QUANTILE_SPREAD_MIN)·g·(1 + β·|Δm|)`, `Δm` detached, `β` the model's `spread_tie_beta` buffer
     (from `SPREAD_TIE_BETA`), so the edges follow the median's shape and pinball sets only their
-    width. `g = √n / horizon-mean √n` (`utils._spread_growth`), `n` the steps from the origin, so
-    the band opens `√n`;
+    width. `g` is `(P, S, 6)`, per level: `utils.spread_growth_table(model.spread_growth)` =
+    `√d · lerp(softplus(knots))` with each level's horizon mean normalised to 1, `d` the steps from
+    the origin. `model.spread_growth` is a free `(P+1, 6)` parameter, one knot per patch boundary,
+    started where the table is `√d / mean √d` (`utils.spread_growth_init`, no RNG draw). Like
+    `step_weight` it is 2-D but NOT a Muon matrix: it sits alone in the fourth AdamW group, zero
+    decay. The head file ships the normalised table as its last tensor, `spread_growth`;
     `q(τ>.5) = m + hypot(c_up, cumsum(d+))`,
     `q(τ<.5) = m − hypot(c_dn, cumsum(d−))`; the fan is ascending by construction.
     `BG_HEAD_INIT_SCALE = 1e-2` with zero bias ⇒ small deltas ⇒ `median ≈ f(anchor_bg)` at init (the
@@ -216,8 +220,9 @@ horizon patch.
     `N_QUANTILES = 7`. Output is RISK space; inference owns `f_inv → mg/dL`.
   - **A checkpoint without `spread_tie_beta` or `spread_growth` is refused.** Its strict load
     fails, and `exporters/modified_forward.load_model` asserts on both; the descriptor carries
-    `constants.SPREAD_TIE_BETA` and `constants.SPREAD_GROWTH`, which T1DMDROID requires. A run
-    trained before the growth (e.g. `models/t1dm-v0.1.0`) cannot be exported.
+    `constants.SPREAD_TIE_BETA` and `constants.SPREAD_GROWTH = "learned-step-table"`. A run
+    trained with the fixed `√d` growth holds a scalar `spread_growth` marker: it fails the strict
+    load on shape and the exporter refuses it.
   - **`carry_spread` is DEAD at runtime** (risk space, default 0.0) and **PER LEVEL**: six offsets
     in the spread columns' own layout, `[.75 .9 .95 | .25 .1 .05]`, `c_up`/`c_dn` above; a scalar
     widens all six alike. It seeds the cumulative-spread base on both sides of the median, and

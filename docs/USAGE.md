@@ -350,8 +350,8 @@ it.
 
 `resize_model.py` instantiates a capacity and prints its exact trainable
 parameter count at `PATCH_DIM = PATCH_SIZE × N_INPUT_FEATURES = 24`, computed
-from the architecture rather than targeted; the model's two buffers,
-`spread_tie_beta` and `spread_growth`, are scalars outside that count.
+from the architecture rather than targeted; the model's one buffer,
+`spread_tie_beta`, is a scalar outside that count.
 
 Accuracy, wall-clock and peak-memory figures are not listed: none has been
 measured against this architecture, and this repository publishes no checkpoint

@@ -356,9 +356,19 @@ only the width.
 
 **The band grows away from the origin.** A horizon mean alone is one width for
 every step, so the band would be too wide at the forecast's first step and too
-narrow at its last. A fixed profile `g = √n / mean √n` (`utils._spread_growth`),
-`n` the steps from the forecast origin, restores that growth without parameters:
-random-walk error, `√n` wider at the horizon than at the origin.
+narrow at its last. A growth table `g` (`utils.spread_growth_table`) restores that
+growth: one positive factor per step and per level, each level averaging 1 over
+the horizon, shared by every window.
+
+The table is learned. `model.spread_growth` holds `(P + 1) × 6` raw knots, one
+per patch boundary from the origin to the horizon's end, and
+`g = √d · lerp(softplus(knots))`, `d` the steps from the forecast origin, then
+normalised per level. The knots start where the multiplier is 1, so training
+begins at the random-walk profile `√d / mean √d` and pinball moves it from there.
+Glucose error does not grow like a random walk over a long horizon: it rises
+faster than `√d` in the first hour and saturates later, and a fixed `√d` over 8 h
+leaves the band too narrow in the middle and too wide at the end. A window still
+sets one width per level, so pinball cannot shape one window's band.
 
 **The median is anchored, not integrated.** A step's median is `f(anchor_bg)`
 plus the head's offset for that step, so it cannot accumulate across patches and
@@ -559,10 +569,11 @@ added to the backward separately and never enters it.
 ### Parameter split
 
 Muon takes every parameter with `ndim ≥ 2`, the patch-embedding matrix included,
-except `step_weight`. AdamW takes the 1-D parameters — norm gains and biases —
-plus two zero-decay groups: the Kendall-Gal scalars, and `step_weight`, which is
-an interpolation map rather than a weight matrix, so neither orthogonalisation
-nor decay toward zero applies to it. Muon orthogonalises the
+except `step_weight` and `spread_growth`. AdamW takes the 1-D parameters — norm
+gains and biases — plus three zero-decay groups: the Kendall-Gal scalars,
+`step_weight`, and `spread_growth`. The last two are an interpolation map and a
+table of knots rather than weight matrices, so neither orthogonalisation nor
+decay toward zero applies to them. Muon orthogonalises the
 momentum buffer with a few Newton-Schulz iterations, which equalises an
 anisotropic gradient spectrum; the operation is only meaningful for matrices,
 which is why the 1-D parameters go elsewhere.
@@ -1063,7 +1074,7 @@ downstream of it — the anchor, the assembly, the decode — is the consumer's.
 `NEG_FILL` rather than `-inf` keeps an fp16 NPU softmax finite, and underflows to
 the same zero in fp32. Beside `head_raw` and the time probe's logits the graph
 emits `hidden`, the final-normed hidden state of every patch, and the export writes
-`bg_head`'s weights and `step_weight` out with it — together they let a consumer
+`bg_head`'s weights, `step_weight` and the `spread_growth` table out with it — together they let a consumer
 take the last `P + 1` rows of `hidden` as the nodes, apply `step_weight`, re-run the
 head outside the graph, and adapt it on the node states without re-exporting.
 The descriptor is `schema_version` 2 and names `SPLINE_NODES = P + 1` and the
@@ -1080,7 +1091,7 @@ dominated by the FFN at `3 · D_MODEL · FFN_DIM` and attention at `4 · D_MODEL
 the norms are negligible. Multiply by `N_LAYERS` and add the patch embedding and
 the two heads. The glucose head is applied per step with shared weights, so the
 horizon length enters the count only through `step_weight`, at
-`P · PATCH_SIZE · (P + 1)`.
+`P · PATCH_SIZE · (P + 1)`, and `spread_growth`, at `(P + 1) · 2 · N_SPREADS`.
 
 `resize_model.py` with no flags instantiates the model on the `meta` device and
 prints the current architecture and its exact count.
