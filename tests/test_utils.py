@@ -228,7 +228,7 @@ def _get_stats():
 
 
 def test_assemble_quantiles_index_for_index_and_gap():
-    from utils import assemble_quantiles, kovatchev_f
+    from utils import assemble_quantiles, spread_growth_init, spread_growth_table, kovatchev_f
     from config import (N_QUANTILES, N_SPREADS, QUANTILE_LEVELS,
                         BG_QUANTILE_SPREAD_MIN)
 
@@ -237,7 +237,7 @@ def test_assemble_quantiles_index_for_index_and_gap():
     head_raw = torch.randn(B, P, S, 1 + 2 * N_SPREADS)
     last_bg = torch.tensor([90.0, 180.0])
 
-    q_tau, median = assemble_quantiles(head_raw, last_bg, tie_beta=1.0)
+    q_tau, median = assemble_quantiles(head_raw, last_bg, tie_beta=1.0, growth=spread_growth_table(spread_growth_init(P), S))
     assert q_tau.shape == (B, P, S, N_QUANTILES), f"bad q_tau shape {q_tau.shape}"
     assert median.shape == (B, P, S), f"bad median shape {median.shape}"
 
@@ -258,12 +258,12 @@ def test_assemble_quantiles_index_for_index_and_gap():
 
 def test_assemble_quantiles_init_is_persistence():
     """Head output ≈ 0 (``BG_HEAD_INIT_SCALE`` init) puts the median at f(last_bg): persistence."""
-    from utils import assemble_quantiles, kovatchev_f, kovatchev_f_inv
+    from utils import assemble_quantiles, spread_growth_init, spread_growth_table, kovatchev_f, kovatchev_f_inv
 
     B, P, S = 2, 2, 3
     head_raw = torch.zeros(B, P, S, 7)   # 1 + 2*N_SPREADS with N_SPREADS=3
     last_bg = torch.tensor([95.0, 160.0])
-    _, median = assemble_quantiles(head_raw, last_bg, tie_beta=1.0)
+    _, median = assemble_quantiles(head_raw, last_bg, tie_beta=1.0, growth=spread_growth_table(spread_growth_init(P), S))
     anchor = kovatchev_f(last_bg).view(B, 1, 1).expand(B, P, S)
     assert torch.allclose(median, anchor, atol=1e-6), "zero-delta median must == anchor"
     recovered = kovatchev_f_inv(median)
@@ -273,15 +273,15 @@ def test_assemble_quantiles_init_is_persistence():
 
 def test_assemble_quantiles_carry_spread_default_is_identity():
     """``model.py`` and every training caller keep the default and must observe no change."""
-    from utils import assemble_quantiles
+    from utils import assemble_quantiles, spread_growth_init, spread_growth_table
 
     B, P, S = 2, 3, 4
     torch.manual_seed(7)
     head_raw = torch.randn(B, P, S, 7)
     last_bg = torch.tensor([85.0, 200.0])
 
-    q_default, m_default = assemble_quantiles(head_raw, last_bg, tie_beta=1.0)
-    q_zero, m_zero = assemble_quantiles(head_raw, last_bg, carry_spread=0.0, tie_beta=1.0)
+    q_default, m_default = assemble_quantiles(head_raw, last_bg, tie_beta=1.0, growth=spread_growth_table(spread_growth_init(P), S))
+    q_zero, m_zero = assemble_quantiles(head_raw, last_bg, carry_spread=0.0, tie_beta=1.0, growth=spread_growth_table(spread_growth_init(P), S))
     assert torch.equal(q_default, q_zero), "carry_spread=0.0 must be bit-identical to default"
     assert torch.equal(m_default, m_zero)
     print("\n[DUMP] assemble_quantiles | carry_spread default == 0.0 (bit-identical) ✓")
@@ -289,7 +289,7 @@ def test_assemble_quantiles_carry_spread_default_is_identity():
 
 def test_assemble_quantiles_carry_spread_widens_band():
     """``carry_spread`` leaves the median untouched, which is what keeps a roll's fan monotone."""
-    from utils import assemble_quantiles
+    from utils import assemble_quantiles, spread_growth_init, spread_growth_table
     from config import QUANTILE_LEVELS
 
     B, P, S = 2, 2, 3
@@ -299,8 +299,8 @@ def test_assemble_quantiles_carry_spread_widens_band():
     median_idx = QUANTILE_LEVELS.index(0.5)
 
     carry = 0.4
-    q0, m0 = assemble_quantiles(head_raw, last_bg, carry_spread=0.0, tie_beta=1.0)
-    qc, mc = assemble_quantiles(head_raw, last_bg, carry_spread=carry, tie_beta=1.0)
+    q0, m0 = assemble_quantiles(head_raw, last_bg, carry_spread=0.0, tie_beta=1.0, growth=spread_growth_table(spread_growth_init(P), S))
+    qc, mc = assemble_quantiles(head_raw, last_bg, carry_spread=carry, tie_beta=1.0, growth=spread_growth_table(spread_growth_init(P), S))
 
     assert torch.allclose(m0, mc, atol=1e-6), "carry must not move the median"
     assert torch.allclose(qc[..., median_idx], q0[..., median_idx], atol=1e-6)
@@ -324,7 +324,7 @@ def test_assemble_quantiles_carry_spread_widens_band():
 
 def test_assemble_quantiles_carry_spread_is_per_level():
     """One carry shared by the levels seeds .75 from .95's accumulation: the roll-seam defect."""
-    from utils import assemble_quantiles
+    from utils import assemble_quantiles, spread_growth_init, spread_growth_table
     from config import QUANTILE_LEVELS, N_SPREADS
 
     B, P, S = 2, 2, 3
@@ -334,8 +334,8 @@ def test_assemble_quantiles_carry_spread_is_per_level():
     median_idx = QUANTILE_LEVELS.index(0.5)
 
     carry = torch.tensor([0.1, 0.2, 0.3, 0.4, 0.5, 0.6])   # up .75/.9/.95 | dn .25/.1/.05
-    q0, m0 = assemble_quantiles(head_raw, last_bg, carry_spread=0.0, tie_beta=1.0)
-    qc, mc = assemble_quantiles(head_raw, last_bg, carry_spread=carry, tie_beta=1.0)
+    q0, m0 = assemble_quantiles(head_raw, last_bg, carry_spread=0.0, tie_beta=1.0, growth=spread_growth_table(spread_growth_init(P), S))
+    qc, mc = assemble_quantiles(head_raw, last_bg, carry_spread=carry, tie_beta=1.0, growth=spread_growth_table(spread_growth_init(P), S))
 
     assert torch.allclose(m0, mc, atol=1e-6), "carry must not move the median"
     assert torch.allclose(qc[..., median_idx], q0[..., median_idx], atol=1e-6)
@@ -351,9 +351,9 @@ def test_assemble_quantiles_carry_spread_is_per_level():
     assert torch.allclose(qc[..., :median_idx], want_dn, atol=1e-6), (
         "lower edges must compose with their OWN carry")
 
-    q_scalar, _ = assemble_quantiles(head_raw, last_bg, carry_spread=0.37, tie_beta=1.0)
+    q_scalar, _ = assemble_quantiles(head_raw, last_bg, carry_spread=0.37, tie_beta=1.0, growth=spread_growth_table(spread_growth_init(P), S))
     q_vector, _ = assemble_quantiles(
-        head_raw, last_bg, carry_spread=torch.full((2 * N_SPREADS,), 0.37), tie_beta=1.0)
+        head_raw, last_bg, carry_spread=torch.full((2 * N_SPREADS,), 0.37), tie_beta=1.0, growth=spread_growth_table(spread_growth_init(P), S))
     assert torch.allclose(q_scalar, q_vector, atol=1e-6), (
         "a scalar carry must equal the same value in every level slot")
     print("\n[DUMP] assemble_quantiles | per-level carry [.75 .9 .95 | .25 .1 .05] ✓")

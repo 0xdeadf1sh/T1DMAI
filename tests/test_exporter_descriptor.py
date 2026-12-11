@@ -128,8 +128,11 @@ def test_descriptor_drops_the_retired_head_constants_and_names_the_decoder(tmp_p
     assert head["decoder"] == "learned-step-weights"
     assert head["out_dim"] == 1 + 2 * cfg.N_SPREADS
     assert [t["name"] for t in head["tensors"]] == [
-        "l0.weight", "l0.bias", "l1.weight", "l1.bias", "l2.weight", "l2.bias", "step_weight"]
-    assert head["tensors"][-1]["shape"] == [
+        "l0.weight", "l0.bias", "l1.weight", "l1.bias", "l2.weight", "l2.bias", "step_weight",
+        "spread_growth"]
+    assert head["tensors"][-2]["shape"] == [
         cfg.PREDICTION_PATCHES * cfg.PATCH_SIZE, cfg.PREDICTION_PATCHES + 1]
+    assert head["tensors"][-1]["shape"] == [
+        cfg.PREDICTION_PATCHES * cfg.PATCH_SIZE, 2 * cfg.N_SPREADS]
     assert desc["io"]["output_hidden"]["name"] == "hidden"
     assert desc["arch_version"] == cfg.ARCH_VERSION

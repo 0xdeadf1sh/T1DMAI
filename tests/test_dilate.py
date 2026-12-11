@@ -188,12 +188,12 @@ def test_dilate_dc_invariant_after_centring():
 def _risk_inputs(B: int = 2):
     """``(head_raw, q_tau, median, true_bg_mgdl)`` in the head's risk-space contract."""
     import config
-    from utils import assemble_quantiles
+    from utils import assemble_quantiles, spread_growth_init, spread_growth_table
     P, S = config.PREDICTION_PATCHES, config.PATCH_SIZE
     torch.manual_seed(0)
     head_raw = torch.randn(B, P, S, 1 + 2 * config.N_SPREADS, requires_grad=True)
     last_bg = torch.full((B,), 120.0)
-    q_tau, median = assemble_quantiles(head_raw, last_bg, tie_beta=1.0)
+    q_tau, median = assemble_quantiles(head_raw, last_bg, tie_beta=1.0, growth=spread_growth_table(spread_growth_init(P), S))
     true_bg = torch.full((B, P, S), 110.0) + 20.0 * torch.randn(B, P, S)
     true_bg = true_bg.clamp(40.0, 300.0)
     return head_raw, q_tau, median, true_bg
@@ -202,13 +202,13 @@ def _risk_inputs(B: int = 2):
 def test_risk_loss_dilate_centring_drops_median_dc_gradient():
     """The uncentred pinball term, not L_D, pins the median's level."""
     import config
-    from utils import assemble_quantiles
+    from utils import assemble_quantiles, spread_growth_init, spread_growth_table
     P, S = config.PREDICTION_PATCHES, config.PATCH_SIZE
 
     torch.manual_seed(1)
     head_raw = torch.randn(2, P, S, 1 + 2 * config.N_SPREADS)
     last_bg = torch.full((2,), 120.0)
-    q_tau, median = assemble_quantiles(head_raw, last_bg, tie_beta=1.0)
+    q_tau, median = assemble_quantiles(head_raw, last_bg, tie_beta=1.0, growth=spread_growth_table(spread_growth_init(P), S))
     true_bg = torch.full((2, P, S), 130.0)
 
     dc = torch.zeros((), requires_grad=True)

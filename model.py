@@ -16,7 +16,8 @@ from config import (
     TIME_PROBE_ENABLED, TIME_PROBE_HIDDEN, TIME_PROBE_DETACH, TIME_PROBE_INIT_SCALE,
     TIME_PROBE_N_BINS, SPREAD_TIE_BETA,
 )
-from utils import assemble_quantiles, forecast_step_weights, step_states
+from utils import (assemble_quantiles, forecast_step_weights, spread_growth_init,
+                   spread_growth_table, step_states)
 
 
 class RMSNorm(nn.Module):
@@ -189,8 +190,8 @@ class T1DMAI(nn.Module):
 
         # β travels in the state dict: the exporter reads it; a checkpoint without it won't load.
         self.register_buffer('spread_tie_beta', torch.tensor(float(SPREAD_TIE_BETA)))
-        # Marks the √-distance spread growth (§8.1): a checkpoint trained without it won't load.
-        self.register_buffer('spread_growth', torch.tensor(1.0))
+        # Raw (P+1, 2N) knots of the learned spread growth (§8.1), started at √-distance; no RNG.
+        self.spread_growth = nn.Parameter(spread_growth_init())
 
         # Built under saved/restored RNG state so its draws consume ZERO of the init stream.
         if TIME_PROBE_ENABLED:
@@ -286,7 +287,8 @@ class T1DMAI(nn.Module):
         ), f"head_raw shape {tuple(head_raw.shape)} unexpected"
 
         q_tau, median = assemble_quantiles(
-            head_raw, anchor_bg.detach(), tie_beta=self.spread_tie_beta)
+            head_raw, anchor_bg.detach(), tie_beta=self.spread_tie_beta,
+            growth=spread_growth_table(self.spread_growth))
         if not return_time:
             return q_tau, median
         time_pred = None

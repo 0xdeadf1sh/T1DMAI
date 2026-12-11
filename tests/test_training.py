@@ -148,13 +148,13 @@ def test_kendall_gal_weighting_combine():
     from risk_loss import risk_total_loss, KendallGalWeighting
     from config import (PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES, MSE_ALPHA,
                         CURVATURE_LAMBDA)
-    from utils import assemble_quantiles
+    from utils import assemble_quantiles, spread_growth_init, spread_growth_table
 
     B, P, S = 2, PREDICTION_PATCHES, PATCH_SIZE
     torch.manual_seed(0)
     head_raw = torch.randn(B, P, S, 1 + 2 * ((N_QUANTILES - 1) // 2))
     last_bg = torch.full((B,), 120.0)
-    q_tau, median = assemble_quantiles(head_raw, last_bg, tie_beta=1.0)
+    q_tau, median = assemble_quantiles(head_raw, last_bg, tie_beta=1.0, growth=spread_growth_table(spread_growth_init(P), S))
     true_bg = torch.full((B, P, S), 130.0)
     true_bg[:, : P // 2] = 70.0
 
@@ -187,13 +187,13 @@ def test_mse_alpha_mixes_dilate_and_mse(monkeypatch, alpha):
     """MSE_ALPHA weights the D slot (1−α)·L_D + α·L_M; loss_M is the median's risk-space MSE."""
     import config
     from risk_loss import risk_total_loss, KendallGalWeighting
-    from utils import assemble_quantiles, kovatchev_f_target
+    from utils import assemble_quantiles, spread_growth_init, spread_growth_table, kovatchev_f_target
 
     monkeypatch.setattr(config, 'MSE_ALPHA', alpha)
     B, P, S = 2, config.PREDICTION_PATCHES, config.PATCH_SIZE
     torch.manual_seed(1)
     head_raw = torch.randn(B, P, S, 1 + 2 * ((config.N_QUANTILES - 1) // 2))
-    q_tau, median = assemble_quantiles(head_raw, torch.full((B,), 120.0), tie_beta=1.0)
+    q_tau, median = assemble_quantiles(head_raw, torch.full((B,), 120.0), tie_beta=1.0, growth=spread_growth_table(spread_growth_init(P), S))
     true_bg = 90.0 + 80.0 * torch.rand(B, P, S)
 
     total, comp = risk_total_loss(q_tau, median, true_bg, KendallGalWeighting())
@@ -229,12 +229,12 @@ def test_curvature_lambda_penalises_the_median_second_difference(monkeypatch, al
     """``CURVATURE_LAMBDA`` adds ``λ·L_C`` OUTSIDE the Kendall fusion, at every ``MSE_ALPHA``."""
     import config
     from risk_loss import risk_total_loss, KendallGalWeighting
-    from utils import assemble_quantiles
+    from utils import assemble_quantiles, spread_growth_init, spread_growth_table
 
     B, P, S = 2, config.PREDICTION_PATCHES, config.PATCH_SIZE
     torch.manual_seed(2)
     head_raw = torch.randn(B, P, S, 1 + 2 * ((config.N_QUANTILES - 1) // 2))
-    q_tau, median = assemble_quantiles(head_raw, torch.full((B,), 120.0), tie_beta=1.0)
+    q_tau, median = assemble_quantiles(head_raw, torch.full((B,), 120.0), tie_beta=1.0, growth=spread_growth_table(spread_growth_init(P), S))
     true_bg = 90.0 + 80.0 * torch.rand(B, P, S)
     monkeypatch.setattr(config, 'MSE_ALPHA', alpha)
 
@@ -266,14 +266,14 @@ def test_risk_total_loss_f_applied_once_and_finite():
     """The target is mg/dL, NOT f-transformed; kovatchev_f_target is applied once inside."""
     from risk_loss import risk_total_loss, KendallGalWeighting
     from config import (PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES, QUANTILE_LEVELS)
-    from utils import assemble_quantiles
+    from utils import assemble_quantiles, spread_growth_init, spread_growth_table
     import T1DMSIM.simulator as sim
 
     B, P, S = 2, PREDICTION_PATCHES, PATCH_SIZE
     torch.manual_seed(0)
     head_raw = torch.randn(B, P, S, 1 + 2 * ((N_QUANTILES - 1) // 2), requires_grad=True)
     last_bg = torch.full((B,), 120.0)
-    q_tau, median = assemble_quantiles(head_raw, last_bg, tie_beta=1.0)
+    q_tau, median = assemble_quantiles(head_raw, last_bg, tie_beta=1.0, growth=spread_growth_table(spread_growth_init(P), S))
 
     true_bg = torch.full((B, P, S), 130.0)
     true_bg[:, : P // 2] = 70.0
@@ -298,7 +298,7 @@ def test_risk_total_loss_lower_when_matched():
     """Lower when the median tracks the f'd target than when it is anti-signed."""
     from risk_loss import risk_total_loss, KendallGalWeighting
     from config import PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES
-    from utils import assemble_quantiles, kovatchev_f
+    from utils import assemble_quantiles, spread_growth_init, spread_growth_table, kovatchev_f
 
     B, P, S = 2, PREDICTION_PATCHES, PATCH_SIZE
     weighting = KendallGalWeighting()
@@ -318,7 +318,7 @@ def test_risk_total_loss_lower_when_matched():
             for s in range(S):
                 tgt_risk = kovatchev_f(true_bg[:, p, s])
                 head[:, p, s, 0] = delta_sign * (tgt_risk - anchor)
-        q, m = assemble_quantiles(head, last_bg, tie_beta=1.0)
+        q, m = assemble_quantiles(head, last_bg, tie_beta=1.0, growth=spread_growth_table(spread_growth_init(P), S))
         tot, _ = risk_total_loss(q, m, true_bg, weighting)
         return float(tot.detach())
 

@@ -413,10 +413,26 @@ def step_states(x: torch.Tensor, weights: "torch.Tensor | None" = None) -> torch
     return h.reshape(B, P, S, D)
 
 
-def _spread_growth(P: int, S: int, dtype: torch.dtype, device: torch.device) -> torch.Tensor:
-    """(P, S) g = √d / mean √d, d the steps from the forecast origin (§8.1)."""
-    root = torch.arange(1, P * S + 1, dtype=dtype, device=device).sqrt()
-    return (root / root.mean()).reshape(P, S)
+def spread_growth_init(P: "int | None" = None) -> torch.Tensor:
+    """(P+1, 2N) raw knots whose softplus is 1, so the table starts at √d / mean √d."""
+    from config import N_SPREADS, PREDICTION_PATCHES
+    P = PREDICTION_PATCHES if P is None else P
+    return torch.full((P + 1, 2 * N_SPREADS), math.log(math.e - 1.0))
+
+
+def spread_growth_table(raw: torch.Tensor, S: "int | None" = None) -> torch.Tensor:
+    """Raw knots (P+1, L) -> the (P, S, L) growth table of §8.1, each level's mean 1.
+    ``g = √d · lerp(softplus(raw))``: knot k sits k patches from the origin, d = 1..P·S steps."""
+    from config import PATCH_SIZE
+    import torch.nn.functional as F
+    assert raw.ndim == 2 and raw.shape[0] >= 2, f"raw knots must be (P+1, L), got {tuple(raw.shape)}"
+    P, S = raw.shape[0] - 1, (PATCH_SIZE if S is None else S)
+    knots = F.softplus(raw)
+    frac = torch.arange(1, S + 1, dtype=raw.dtype, device=raw.device) / S
+    mult = knots[:-1, None, :] + (knots[1:, None, :] - knots[:-1, None, :]) * frac[None, :, None]
+    root = torch.arange(1, P * S + 1, dtype=raw.dtype, device=raw.device).sqrt()
+    g = root.reshape(P, S, 1) * mult
+    return g / g.mean(dim=(0, 1), keepdim=True)
 
 
 def _carry_is_zero(carry_spread: "torch.Tensor | float") -> bool:
@@ -429,11 +445,11 @@ def _carry_is_zero(carry_spread: "torch.Tensor | float") -> bool:
 def assemble_quantiles(
     head_raw: torch.Tensor, anchor_bg_mgdl: torch.Tensor,
     carry_spread: "torch.Tensor | float" = 0.0,
-    *, tie_beta: "torch.Tensor | float",
+    *, tie_beta: "torch.Tensor | float", growth: torch.Tensor,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Assemble the BG head's raw output into an ascending risk-space quantile fan.
     head_raw (B, P, S, 1+2N): 0 median delta, 1..N tau>.5 .75/.9/.95, N+1..2N tau<.5 .25/.1/.05.
-    anchor_bg_mgdl (B,) is mg/dL."""
+    anchor_bg_mgdl (B,) is mg/dL; growth (P, S, 2N) is ``spread_growth_table``'s."""
     from config import N_SPREADS, N_QUANTILES, BG_QUANTILE_SPREAD_MIN
     import torch.nn.functional as F
     assert head_raw.ndim == 4 and head_raw.shape[-1] == 1 + 2 * N_SPREADS, (
@@ -456,8 +472,10 @@ def assemble_quantiles(
     beta = torch.as_tensor(tie_beta, dtype=spread.dtype, device=spread.device)
     # Detached: the median's shape is DILATE's/MSE's; pinball may not bend it through the band.
     scale = 1.0 + beta * delta_med.detach().abs()
-    growth = _spread_growth(P_, S_, spread.dtype, spread.device)
-    spread = span_mean * (growth * scale).unsqueeze(-1)
+    assert growth.shape == (P_, S_, 2 * N_SPREADS), (
+        f"growth must be (P, S, 2N)=({P_}, {S_}, {2 * N_SPREADS}), got {tuple(growth.shape)}"
+    )
+    spread = span_mean * growth.to(spread.dtype) * scale.unsqueeze(-1)
     d_up = spread[..., :N_SPREADS]
     d_dn = spread[..., N_SPREADS:]
     c_up = c_dn = carry_spread

@@ -112,8 +112,11 @@ def load_model(ckpt_path: str) -> "tuple[T1DMAI, dict]":
     for key in ("spread_tie_beta", "spread_growth"):
         assert key in merged, (
             f"checkpoint carries no {key}: its fan predates SPEC/inference.md §8.1's span-tied, "
-            "√-distance-grown spreads, the only decode a consumer reads; refusing to export"
+            "table-grown spreads, the only decode a consumer reads; refusing to export"
         )
+    assert merged["spread_growth"].ndim == 2, (
+        "checkpoint's spread_growth is the √-distance marker, not §8.1's learned growth knots; "
+        "refusing to export")
 
     # T1DMAI reads dims from config globals; a drift else surfaces as an opaque shape error.
     tc = ck.get("training_config") or {}

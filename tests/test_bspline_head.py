@@ -100,7 +100,7 @@ def test_step_states_read_the_last_context_patch_and_the_horizon_only():
     """Nodes are x[:, T-P-1:]; anything left of them, pad or context, cannot enter."""
     from utils import forecast_step_weights, step_states
 
-    T = 16
+    T = L + 12
     torch.manual_seed(4)
     x = torch.randn(2, T, D_MODEL)
     h = step_states(x)
@@ -195,7 +195,7 @@ def test_seam_step_and_slope_change_track_the_interior(scaled_model, forecast_ba
 
 def test_a_per_patch_constant_decode_fails_that_band(scaled_model, forecast_batch):
     """The band is not vacuous: a per-patch-constant decode puts every change on the edges."""
-    from utils import assemble_quantiles
+    from utils import assemble_quantiles, spread_growth_table
 
     patches, attn, anchor_bg = forecast_batch
     cap: dict[str, torch.Tensor] = {}
@@ -212,7 +212,8 @@ def test_a_per_patch_constant_decode_fails_that_band(scaled_model, forecast_batc
     with torch.no_grad():
         head_raw = scaled_model.bg_head(node.unsqueeze(2).expand(B, L, S, D_MODEL))
         _q, median = assemble_quantiles(
-            head_raw, anchor_bg, tie_beta=scaled_model.spread_tie_beta)
+            head_raw, anchor_bg, tie_beta=scaled_model.spread_tie_beta,
+            growth=spread_growth_table(scaled_model.spread_growth))
     r_step, r_curv = _seam_ratios(median.reshape(ROWS, L * S))
     print(f"\n[DUMP] per-patch-constant control | step {r_step:.3g} slope change {r_curv:.3g}")
 
