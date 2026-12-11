@@ -335,17 +335,26 @@ def _write_dense(table: object, dense: np.ndarray, qdense: np.ndarray, levels: t
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    out = table.select(["id", "source_file", "date"])
-    for s in range(dense.shape[1]):
-        m = 5 * (s + 1)
-        v = dense[:, s]
-        out = out.append_column(f"pred_{m}", pa.array(v, mask=np.isnan(v), type=pa.float64()))
-        for k, tau in enumerate(levels):
-            v = qdense[:, s, k]
-            out = out.append_column(f"q{round(100 * tau):02d}_{m}",
-                                    pa.array(v, mask=np.isnan(v), type=pa.float64()))
-    pq.write_table(out, out_path)
-    print(f"wrote {out_path}  {out.num_rows} rows, {dense.shape[1]} steps", flush=True)
+    keys = table.select(["id", "source_file", "date"])
+    writer = None
+    # Row chunks keep peak memory flat; the whole table is ~4 GB at full template size.
+    for lo in range(0, keys.num_rows, 1 << 18):
+        out = keys.slice(lo, 1 << 18)
+        hi = lo + out.num_rows
+        for s in range(dense.shape[1]):
+            m = 5 * (s + 1)
+            v = dense[lo:hi, s]
+            out = out.append_column(f"pred_{m}", pa.array(v, mask=np.isnan(v), type=pa.float64()))
+            for k, tau in enumerate(levels):
+                v = qdense[lo:hi, s, k]
+                out = out.append_column(f"q{round(100 * tau):02d}_{m}",
+                                        pa.array(v, mask=np.isnan(v), type=pa.float64()))
+        if writer is None:
+            writer = pq.ParquetWriter(out_path, out.schema)
+        writer.write_table(out)
+    if writer is not None:
+        writer.close()
+    print(f"wrote {out_path}  {keys.num_rows} rows, {dense.shape[1]} steps", flush=True)
 
 
 def main() -> None:
