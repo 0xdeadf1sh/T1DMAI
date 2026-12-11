@@ -476,6 +476,12 @@ overflow guard: a single cell peaks at
 overflow-free in fp32 down to `γ = 1e-3`, and soft-DTW is 1-homogeneous in
 `(cost, γ)`. Smaller γ approaches a hard minimum with a peakier gradient.
 
+`dilate_loss` runs the dynamic program in fp64 whatever the caller's dtype, and
+returns its scalars in the caller's dtype. The accumulated cost grows with the
+horizon and the error, and its fp32 rounding, divided by `γ` in the backward
+recursion and by `DILATE_TDI_FD_EPS` in the finite difference, exceeds the TDI
+gradient at an 8 h horizon.
+
 ### MSE
 
 The median's mean squared error in risk space over every `(patch, step)` in the

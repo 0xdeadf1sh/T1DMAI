@@ -263,9 +263,9 @@ Other details worth knowing:
 - **Raw signals throughout.** There is no smoother on the inputs or on the
   target. The same raw post-noise glucose is the input, the target and the
   anchor, so train and deployment distributions match by construction.
-- **fp32 everywhere.** No autocast, no bf16 or fp16, no gradient checkpointing —
-  though the default CUDA path leaves TF32 matmul on; `DETERMINISTIC = True`
-  turns it off.
+- **fp32 everywhere but the soft-DTW.** No autocast, no bf16 or fp16, no gradient
+  checkpointing — though the default CUDA path leaves TF32 matmul on;
+  `DETERMINISTIC = True` turns it off. DILATE's dynamic program runs in fp64.
 - **Disjoint partitions.** In cache mode, train, validation and
   conformal-calibration draws are carved into non-overlapping slabs of the pool,
   so a held-out seed cannot reproject onto a training row. On the fly, the seed
