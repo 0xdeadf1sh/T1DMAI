@@ -53,12 +53,8 @@ MODELS = {
 }
 
 DISCLAIMER = """> [!CAUTION]
-> **Research and educational use only - not a medical device.** This model is a research
-> artifact. It is **not** clinically validated, has **no** regulatory clearance, and its output is
-> a forecast of research signals, not medical advice. It **must not** be used to make medical,
-> diagnostic, or treatment decisions, to calculate or adjust insulin doses, or to manage diabetes
-> in any way. For medical guidance consult a qualified healthcare professional. The weights are
-> provided "as is", without warranty of any kind."""
+> Research use only: not a medical device, not clinically validated, and never to be used for
+> treatment or insulin-dosing decisions."""
 
 
 def repo_name(key: str) -> str:
