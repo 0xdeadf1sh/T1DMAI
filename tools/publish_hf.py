@@ -93,7 +93,11 @@ def main() -> None:
         api.create_commit(repo, [CommitOperationAdd(remote, local) for local, remote in files],
                           commit_message=f'Publish {MODELS[key][0]} trained on MetaboNet')
         if collection is None:
-            collection = api.create_collection(COLLECTION, private=not args.public, exists_ok=True)
+            # The Hub rate-limits create_collection even when exists_ok finds one.
+            collection = next((c for c in api.list_collections(owner=user, limit=100)
+                               if c.title == COLLECTION), None)
+        if collection is None:
+            collection = api.create_collection(COLLECTION, private=not args.public)
         api.add_collection_item(collection.slug, repo, 'model', exists_ok=True)
         print(f'{repo}: published', flush=True)
     if collection is not None:
