@@ -39,7 +39,7 @@ htmlcov/
 checkpoints/
 checkpoints_blind/
 
-# --- Exported runtime artifacts (shipped as GitHub Release assets; keep exporters/*.py) ---
+# --- Exported runtime artifacts (zoo models ship on Hugging Face; keep exporters/*.py) ---
 *.pte
 *.tflite
 exported/
