@@ -1,4 +1,4 @@
-"""Finetune a checkpoint on the patient's own phone record, as cached by t1dmdroid_converter.py.
+"""Finetune a checkpoint on the patient's own phone record, as cached by polyphemus_converter.py.
 finetune.py's loop and flags with other defaults; any flag given wins. The run lands in
 models/<capacity>_omar/checkpoints, so deploy_model.sh names the export after it."""
 
@@ -11,7 +11,7 @@ import finetune
 CHECKPOINT = os.path.join('models', 'd16_rmse', 'checkpoints', 't1dmai_best.pt')
 # One patient's weeks: far fewer steps than MetaboNet, scored often, on every test window.
 DEFAULTS = {
-    '--cache': os.path.join('datasets', 't1dmdroid', 't1dm-omar'),
+    '--cache': os.path.join('datasets', 'polyphemus', 't1dm-omar'),
     '--checkpoint': CHECKPOINT,
     '--total-steps': '2000',
     '--warmup-steps': '200',

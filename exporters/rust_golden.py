@@ -1,4 +1,4 @@
-"""The pipeline golden T1DMDROID's fp64 Rust pre/post is pinned against; regenerate on change."""
+"""The pipeline golden Polyphemus's fp64 Rust pre/post is pinned against; regenerate on change."""
 
 from __future__ import annotations
 
@@ -171,7 +171,7 @@ def build_case(name: str, model, stats, n_ctx: int, gaps=None,
 def dose_events_fixture() -> dict:
     """App-shaped dose rows -> the converter's point descriptors and per-step event channels."""
     import finetune_data as fd
-    import t1dmdroid_converter as conv
+    import polyphemus_converter as conv
     step = conv.STEP_MS
     t0 = step * 5_866_667
     n = 96
@@ -252,7 +252,7 @@ def main() -> None:
     ]
 
     doc = {
-        "_comment": "Golden for T1DMDROID's fp64 Rust pre/post pipeline. Regenerate with "
+        "_comment": "Golden for Polyphemus's fp64 Rust pre/post pipeline. Regenerate with "
                     "T1DMAI/exporters/rust_golden.py whenever the contract moves.",
         "arch_version": cfg.ARCH_VERSION,
         "input_layout": cfg.INPUT_LAYOUT,

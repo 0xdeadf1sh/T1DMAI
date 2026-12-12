@@ -1,4 +1,4 @@
-"""Convert a T1DMDROID ``.t1dmbak`` backup into a finetune cache, last N days held out as test.
+"""Convert a Polyphemus ``.t1dmbak`` backup into a finetune cache, last N days held out as test.
 BG: measured, NORMAL-flagged grid samples, one subject per sensor, cut at the test boundary.
 Carb/insulin: logged events per SPEC/invariants.md §5, curves and point events; ``exg`` skipped."""
 
@@ -227,17 +227,17 @@ def convert(path: str, out_dir: str, test_days: int, source: str, sid: str,
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument('backup', help='.t1dmbak file exported by T1DMDROID')
+    p.add_argument('backup', help='.t1dmbak file exported by Polyphemus')
     p.add_argument('--test-days', type=int, default=TEST_DAYS,
                    help='trailing days held out as test')
-    p.add_argument('--out', default=None, help='cache directory; default datasets/t1dmdroid/<stem>')
-    p.add_argument('--source', default='t1dmdroid', help='sub-dataset name in the cache')
+    p.add_argument('--out', default=None, help='cache directory; default datasets/polyphemus/<stem>')
+    p.add_argument('--source', default='polyphemus', help='sub-dataset name in the cache')
     p.add_argument('--sid', default=None, help='subject id; default the backup file stem')
     p.add_argument('--grid-only', action='store_true',
                    help='skip the per-sensor subjects; the authoritative grid alone')
     a = p.parse_args()
     stem = os.path.splitext(os.path.basename(a.backup))[0]
-    convert(a.backup, a.out or os.path.join('datasets', 't1dmdroid', stem), a.test_days,
+    convert(a.backup, a.out or os.path.join('datasets', 'polyphemus', stem), a.test_days,
             a.source, a.sid or stem, a.grid_only)
 
 

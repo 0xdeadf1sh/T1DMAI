@@ -1,6 +1,6 @@
 # curvegen
 
-Reads `T1DMDROID`'s insulin preset catalogue and emits each preset's
+Reads `Polyphemus`'s insulin preset catalogue and emits each preset's
 per-five-minute action curve as JSON, for `metrics/whatif.py --insulin-curve-json`.
 
 ## Why it exists
@@ -14,7 +14,7 @@ and prints its output, so the probe consumes data and T1DMAI carries no formula.
 
 ## Use
 
-Needs a `T1DMDROID` checkout beside this one and a Rust toolchain.
+Needs a `Polyphemus` checkout beside this one and a Rust toolchain.
 
 ```sh
 cargo run --release > presets/all.json          # the whole catalogue
@@ -31,7 +31,7 @@ lengthens with dose, so it matches a 5 U bolus.
 
 ## Boundary
 
-Only `curve.rs` is read, and it is present on T1DMDROID's public `main`. Nothing is
+Only `curve.rs` is read, and it is present on Polyphemus's public `main`. Nothing is
 vendored. `Cargo.lock` is gitignored on purpose: a lock resolved against a checkout
-sitting on T1DMDROID's local-only branch would enumerate that branch's dependency
+sitting on Polyphemus's local-only branch would enumerate that branch's dependency
 tree, and this repository is public.

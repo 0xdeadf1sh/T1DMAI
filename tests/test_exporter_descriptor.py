@@ -34,7 +34,7 @@ def _unit_stats() -> dict:
 
 
 def test_the_inputs_block_names_the_layout_policy_and_every_channel_transform():
-    """T1DMDROID builds the patch row from this block alone; feat order is the list order."""
+    """Polyphemus builds the patch row from this block alone; feat order is the list order."""
     import config as cfg
     from normalization import (
         CHANNEL_NAMES, LOG_RATIO_REFS, RISK_SPACE_CHANNELS, SPARSE_LOG1P_CHANNELS,

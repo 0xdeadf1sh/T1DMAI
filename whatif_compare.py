@@ -21,7 +21,7 @@ from config import PATCH_SIZE
 from day_curves import load_model
 from metrics.core.horizons import HORIZONS
 from metrics.core.schema import segment_grid
-from t1dmdroid_converter import custom_curve, live_events, read_archive, record_channels
+from polyphemus_converter import custom_curve, live_events, read_archive, record_channels
 
 SIDES = (('carb', 'hypo'), ('insulin', 'hyper'))
 

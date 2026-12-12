@@ -249,7 +249,7 @@ def draw_architecture(t: Theme, path: Path) -> None:
          "what-if plans, rolling forecast", accent=t.slate, sub_size=8.2, mono_sub=False)
     _box(ax, t, R - cw, 0.036, cw, 0.056, "Exporters",
          ".pte / .tflite + descriptor", accent=t.slate, sub_size=8.2, mono_sub=False)
-    ax.text(R - cw / 2, 0.028, "loaded on device by T1DMDROID", ha="center", va="top",
+    ax.text(R - cw / 2, 0.028, "loaded on device by Polyphemus", ha="center", va="top",
             fontsize=8.0, color=t.muted, style="italic")
 
     fig.savefig(path, bbox_inches="tight", pad_inches=0.18, facecolor=t.paper)

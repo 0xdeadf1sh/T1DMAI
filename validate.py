@@ -17,7 +17,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument('--backup', default=None,
                    help='.t1dmbak scored on its test days; omitted = simulator patients')
     p.add_argument('--test-days', type=int, default=None,
-                   help="trailing backup days scored; default t1dmdroid_converter's TEST_DAYS")
+                   help="trailing backup days scored; default polyphemus_converter's TEST_DAYS")
     p.add_argument('--cache-path', default=None,
                    help='simulator cache whose val partition is drawn; omitted = simulate live')
     p.add_argument('--n-windows', type=int, default=config.VALIDATION_N_PATIENTS)
@@ -44,7 +44,7 @@ def parse_args() -> argparse.Namespace:
 def backup_stretches(path: str, test_days: int) -> list[dict[str, np.ndarray]]:
     """The test days' gap-free runs, keyed as ``data._build_sample`` reads a simulator run.
     Hour and day are local, per step from its own sample's ``tz`` (SPEC/invariants.md §2)."""
-    from t1dmdroid_converter import STEP_MS, held_out_start, read_archive, record_channels
+    from polyphemus_converter import STEP_MS, held_out_start, read_archive, record_channels
     kinds = read_archive(path)
     r = record_channels(kinds)
     n = len(r['bg'])
@@ -166,7 +166,7 @@ def main() -> None:
             gap_scenario=a.gap,
         )
     else:
-        from t1dmdroid_converter import STEPS_PER_DAY, TEST_DAYS
+        from polyphemus_converter import STEPS_PER_DAY, TEST_DAYS
         test_days = TEST_DAYS if a.test_days is None else a.test_days
         dataset = BackupWindows(backup_stretches(a.backup, test_days), a.n_windows, stats,
                                 master_seed, blind, a.gap)

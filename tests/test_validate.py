@@ -9,7 +9,7 @@ import torch
 
 from config import MIN_CONTEXT_PATCHES, PATCH_SIZE, PREDICTION_PATCHES
 from normalization import load_normalization_stats
-from t1dmdroid_converter import STEP_MS, STEPS_PER_DAY
+from polyphemus_converter import STEP_MS, STEPS_PER_DAY
 from validate import BackupWindows, backup_stretches
 
 T0_MS = 1_750_032_000_000  # a UTC midnight

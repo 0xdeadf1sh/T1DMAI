@@ -119,7 +119,7 @@ to support daily management. Two companion projects serve it:
 
 - [T1DMSIM](https://github.com/0xdeadf1sh/T1DMSIM) generates the synthetic CGM traces used for
   pretraining, as a faster alternative to the UVA/Padova simulator.
-- [T1DMDROID](https://github.com/0xdeadf1sh/T1DMDROID) runs the models on an Android phone and
+- [Polyphemus](https://github.com/0xdeadf1sh/Polyphemus) runs the models on an Android phone and
   can read glucose from several CGMs at once.
 
 Evaluation follows the recommendations of Jacobs et al., IEEE Reviews in Biomedical Engineering,
@@ -169,7 +169,7 @@ split.
 | Output | 7 quantiles (5% to 95%) for every 5 minute step of the next 2 hours |
 | History | up to 7 days |
 | Simulator training | 1M simulated people, 7 days each, 10000 steps of batch 512 |
-| Runtime | ExecuTorch or LiteRT, on the phone in T1DMDROID |
+| Runtime | ExecuTorch or LiteRT, on the phone in Polyphemus |
 
 More in [docs/USAGE.md](docs/USAGE.md) and [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -216,18 +216,18 @@ causal one that sees past doses only. Each model card has its scores and figures
 ### Datasets
 
 [t1d-cgm-insulin-meals](https://huggingface.co/datasets/0xdeadf1sh/t1d-cgm-insulin-meals):
-150 days of my own CGM, insulin and meal records from T1DMDROID, as CSV files. Public
+150 days of my own CGM, insulin and meal records from Polyphemus, as CSV files. Public
 domain (CC0 1.0).
 
 ## 5. Data
 
-**My data.** 115 days from T1DMDROID: days 1 to 80 for training, 81 to 115 for testing.
+**My data.** 115 days from Polyphemus: days 1 to 80 for training, 81 to 115 for testing.
 Non-blind: the models see the insulin and carbs logged after the forecast moment
 ([Terms](#9-terms)).
 
 | Source | Subjects | Person-days | Forecasts | CGM coverage % | Mean mg/dL | CV % | < 54 % | < 70 % | 70-180 % | > 180 % | > 250 % |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| t1dmdroid | 1 | 35 | 9764 | 97 | 130 | 28 | 0.4 | 3.0 | 89 | 8 | 0 |
+| polyphemus | 1 | 35 | 9764 | 97 | 130 | 28 | 0.4 | 3.0 | 89 | 8 | 0 |
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-glucose-dark.png">
@@ -843,5 +843,5 @@ Chronos-Bolt (Zhang et al. 2026) and N-HiTS (Potosnak et al. 2025; Sergazinov et
 ## License
 
 Copyright 2026 0xdeadf1sh. [MIT](LICENSE). See also [T1DMSIM](https://github.com/0xdeadf1sh/T1DMSIM),
-[T1DMDROID](https://github.com/0xdeadf1sh/T1DMDROID) and
+[Polyphemus](https://github.com/0xdeadf1sh/Polyphemus) and
 [T1DMCOMMON](https://github.com/0xdeadf1sh/T1DMCOMMON).

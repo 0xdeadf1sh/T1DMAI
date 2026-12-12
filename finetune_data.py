@@ -638,7 +638,7 @@ def _require_events(cache: 'FinetuneCache') -> None:
     """Under the events layout a curves-only phone subject would read as dose-free."""
     if INPUT_LAYOUT == 'events' and _curves_only_phone(cache):
         raise ValueError(f'{cache.cache_dir}: phone-pool subjects carry no point events; '
-                         're-run t1dmdroid_converter.py')
+                         're-run polyphemus_converter.py')
 
 
 _BG_GAP_FILL_MGDL = 120.0  # written only into masked patches, whose bg input is zeroed

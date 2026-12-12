@@ -433,7 +433,7 @@ minutes, in mg/dL: a median, and a band at quantile levels
 {', '.join(str(q) for q in d['quantile_levels'])} placed around it by fixed per-step offsets.
 
 {upstream}Trained on the [MetaboNet]({METABONET}) training split and DiaData. Part of the
-[T1DMAI]({SOURCE}) zoo; runs on Android in [T1DMDROID]({DROID}).
+[T1DMAI]({SOURCE}) zoo; runs on Android in [Polyphemus]({DROID}).
 
 ## Files
 

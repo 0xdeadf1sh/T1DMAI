@@ -8,7 +8,7 @@ own uncertainty. The trailing case is the next two hours.
 
 Trained on synthetic traces from the [T1DMSIM](https://github.com/0xdeadf1sh/T1DMSIM)
 behavioural simulator. The trained model exports to ExecuTorch or LiteRT and runs
-on-device in [T1DMDROID](https://github.com/0xdeadf1sh/T1DMDROID).
+on-device in [Polyphemus](https://github.com/0xdeadf1sh/Polyphemus).
 
 > [!CAUTION]
 > Research use only: not a medical device, not clinically validated, and never to be used for
@@ -433,8 +433,8 @@ file is absent. It is checked in, and is regenerated after any change to T1DMSIM
 its own architecture, masked-channel policy and normalization statistics.
 Without `--backup` it scores the validation patients training draws for the
 checkpoint's master seed, simulated live or read from `--cache-path`. With
-`--backup` it scores the trailing `--test-days` of a T1DMDROID backup, the days
-`t1dmdroid_converter.py` holds out; no window crosses a missing reading.
+`--backup` it scores the trailing `--test-days` of a Polyphemus backup, the days
+`polyphemus_converter.py` holds out; no window crosses a missing reading.
 
 
 ## Simulator cache
@@ -529,13 +529,13 @@ values; with one they default ten times lower. `--inputs` must match a
 checkpoint's layout. `--no-carbs` blanks the carbohydrate input. `--iobp2-like`
 trains and validates on the closed-loop sources that log no carbohydrate.
 
-`t1dmdroid_converter.py` turns a T1DMDROID `.t1dmbak` backup into a cache of the
+`polyphemus_converter.py` turns a Polyphemus `.t1dmbak` backup into a cache of the
 same format, with the trailing `--test-days` held out as the test period. It
 writes curves, point events and both statistics files.
 
 ```bash
-python t1dmdroid_converter.py record.t1dmbak        # -> datasets/t1dmdroid/record
-python finetune.py --cache datasets/t1dmdroid/record --inputs events --blind \
+python polyphemus_converter.py record.t1dmbak        # -> datasets/polyphemus/record
+python finetune.py --cache datasets/polyphemus/record --inputs events --blind \
     --out-dir checkpoints_phone
 ```
 
@@ -614,7 +614,7 @@ reference every other engine is measured against; the Vulkan module also reports
 how much of the graph the backend delegates versus falls back to CPU.
 
 `./deploy_model.sh <checkpoint> [model-id]` runs the XNNPACK export and pushes
-the artifact, head file and descriptor to an attached T1DMDROID phone over `adb`.
+the artifact, head file and descriptor to an attached Polyphemus phone over `adb`.
 `config` binds the input layout at import, so an export runs under
 `T1DMAI_INPUT_LAYOUT` set to the checkpoint's layout; `deploy_model.sh` reads it
 from the checkpoint. The descriptor's `inputs` block names the layout, the
@@ -871,7 +871,7 @@ alone.
 
 - **[T1DMSIM](https://github.com/0xdeadf1sh/T1DMSIM)** — the behavioural
   simulator that generates this model's pretraining corpus.
-- **[T1DMDROID](https://github.com/0xdeadf1sh/T1DMDROID)** — the Android app that
+- **[Polyphemus](https://github.com/0xdeadf1sh/Polyphemus)** — the Android app that
   runs the exported artifact on-device against a live CGM feed.
 - **[T1DMCOMMON](https://github.com/0xdeadf1sh/T1DMCOMMON)** — the shared
   specification the three projects are built against.
