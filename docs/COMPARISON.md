@@ -1,9 +1,9 @@
 # Cross-model comparison
 
 `compare.py` at the repository root reads the trained-model tree under
-`models/`, one directory per capacity, and writes a single comparison under
-`comparison/`. Keeping one trained-checkpoint root is what stops the GUI and this
-script from disagreeing about which checkpoint `medium` names.
+`models/`, one directory per capacity, and writes one comparison under
+`comparison/`. A single trained-checkpoint root keeps the GUI and this script
+agreed on which checkpoint `medium` names.
 
 ## Layout
 
@@ -23,9 +23,8 @@ comparison/                     written by compare.py
 └── data/                       7 JSON files
 ```
 
-`.gitignore` excludes the trained-model trees and `comparison/`; `compare.py` and
-this document are not excluded. The excluded paths are produced by training,
-evaluation and `compare.py` respectively.
+`.gitignore` excludes the trained-model trees and `comparison/`, which training,
+evaluation and `compare.py` produce. `compare.py` and this document are tracked.
 
 ## The capacity ladder
 
@@ -35,21 +34,25 @@ evaluation and `compare.py` respectively.
 | small | D=64, 4L, 4H, FFN=256 | 282,583 |
 | medium | D=128, 8L, 8H, FFN=512 | 2,171,799 |
 
-The column is trainable parameters, measured at `PATCH_DIM = PATCH_SIZE ×
-N_INPUT_FEATURES = 24` by instantiating each capacity. The head's step-state
-weights are a fixed cached matrix, not a stored tensor, and the head's final `Linear` emits `1 + 2·N_SPREADS` values for one 5-minute
-step, so its width does not scale with `PATCH_SIZE`. Each capacity is set by `D_MODEL`,
-`N_LAYERS` and `N_HEADS` alone — `FFN_DIM`, `BG_HEAD_HIDDEN` and `TIME_PROBE_HIDDEN`
-are multiples of `D_MODEL` and follow it — and `resize_model.py`
-prints the count for any of them. Wall-clock and peak-memory figures are not listed because none has been measured
-against this architecture: position is RoPE alone, the attention mask reaches SDPA as a
-bool rather than as a per-layer additive float, and the BG head reads the trailing
-`PREDICTION_PATCHES` rows by slice.
+Trainable parameters, measured by instantiating each capacity at
+`PATCH_DIM = PATCH_SIZE × N_INPUT_FEATURES = 24`.
+
+- The head's step-state weights are a fixed cached matrix, not a stored tensor.
+- The head's final `Linear` emits `1 + 2·N_SPREADS` values for one 5-minute
+  step, so its width does not scale with `PATCH_SIZE`.
+- A capacity is set by `D_MODEL`, `N_LAYERS` and `N_HEADS`; `FFN_DIM`,
+  `BG_HEAD_HIDDEN` and `TIME_PROBE_HIDDEN` are multiples of `D_MODEL`.
+  `resize_model.py` prints the count for any of them.
+
+Wall-clock and peak memory are not listed: none has been measured on this
+architecture (RoPE-only position, a bool attention mask passed to SDPA rather
+than a per-layer additive float, and a BG head that slices the trailing
+`PREDICTION_PATCHES` rows).
 
 ## Evaluation source
 
-Fresh polyphemus-sim patients, drawn at seeds disjoint from the calibration pool. Headline
-horizons are 30, 60 and 120 minutes; the horizon sweep extends to 480 minutes.
+Fresh polyphemus-sim patients, at seeds disjoint from the calibration pool.
+Headline horizons: 30, 60 and 120 minutes. The horizon sweep reaches 480 minutes.
 
 ## compare.py
 
@@ -58,29 +61,28 @@ python compare.py                      # writes comparison/
 python compare.py --out DIR --dpi 300
 ```
 
-Reads the checkpoints, the metric directories and the training logs; writes figures
-and JSON. It produces no markdown. Palette and figure chrome come from
-`metrics/figstyle.py`, the suite's single copy.
+Reads checkpoints, metric directories and training logs; writes figures and
+JSON, no markdown. Palette and figure chrome come from `metrics/figstyle.py`, the
+suite's single copy.
 
-A capacity whose checkpoint is absent is skipped rather than reported: its parameter
-count and architecture version are null in `models.json`.
+A capacity with no checkpoint is skipped; its parameter count and architecture
+version are null in `models.json`.
 
 ### Reporting basis
 
-`metrics/core/suite.py` scores each horizon on two bases, and they are not
+`metrics/core/suite.py` scores each horizon on two bases, which are not
 interchangeable:
 
-- **median line** — the point forecast `f_inv(median)`. This is the basis published
-  point-forecast numbers use, and the basis `compare.py` reports as headline accuracy
-  for RMSE, MAE, MARD, Clarke zones and skill.
-- **band-scored** — computed on `clip(true, q_lo, q_hi)`, which charges zero error
-  wherever the truth falls inside the 50% band. A band-geometry diagnostic, not
-  comparable to a point forecast.
+- **median line** — the point forecast `f_inv(median)`. Published point-forecast
+  numbers use this basis; `compare.py` reports it as headline accuracy for RMSE,
+  MAE, MARD, Clarke zones and skill.
+- **band-scored** — computed on `clip(true, q_lo, q_hi)`, which charges zero
+  error wherever the truth lies inside the 50% band. A band-geometry diagnostic,
+  not comparable to a point forecast.
 
-Two families have no median-line counterpart and are reported band-scored: CG-EGA,
-which scores the band projection, and hypo/hyper detection, which keys off the τ alarm
-band edges. Every record in `comparison/data/` carries a `basis` field naming which of
-these it was measured on.
+Two families have no median-line form and are band-scored: CG-EGA, which scores
+the band projection, and hypo/hyper detection, which keys off the τ alarm band
+edges. Every record in `comparison/data/` has a `basis` field.
 
 ### Figures
 
@@ -107,11 +109,10 @@ these it was measured on.
 | `fig22_whatif_quality` | sign correctness and monotonicity of that response |
 | `fig27_ranking` | every capacity ranked by pooled RMSE |
 
-The numbering has gaps. It is the filename, and a stable filename outlives the
-figure beside it — renumbering would silently repoint every link that ever named
-one. `fig23_empty_future` is written only where a source carries raw carb/bolus
-events to strip; on simulator segments the arm is not probed and the figure is
-skipped rather than shipped blank.
+Numbers have gaps: the number is part of a stable filename, so links to it stay
+valid. `fig23_empty_future` is written only where a source carries raw
+carb/bolus events to strip; simulator segments do not probe that arm, so the
+figure is skipped.
 
 ### Data
 

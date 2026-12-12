@@ -1,9 +1,7 @@
 # HOWTO
 
-Running a pretraining job: choosing a capacity, choosing a context window,
-pairing the normalization statistics to the pool, and starting the run.
-
-`docs/USAGE.md` describes what the model is. This file is the operating procedure.
+Operating procedure for a pretraining job: capacity, context window,
+normalization statistics, run. `docs/USAGE.md` describes the model.
 
 ---
 
@@ -15,27 +13,27 @@ cd ~/Desktop/polyphemus-ai
 # 1. capacity — writes config.py
 venv/bin/python resize_model.py --d-model 128 --heads 8 --layers 8
 
-# 2. statistics must match the pool you are about to train on
+# 2. statistics must match the pool
 cp ~/Desktop/polyphemus-sim/cache_balanced_cf/normalization_stats.json normalization_stats.json
 
-# 3. gate: refuses to pass if anything is mismatched
+# 3. gate: fails on any mismatch
 venv/bin/python scratch/preflight.py ~/Desktop/polyphemus-sim/cache_balanced_cf
 
 # 4. run
 venv/bin/python train.py --cache-path ~/Desktop/polyphemus-sim/cache_balanced_cf
 ```
 
-Always `venv/bin/python`. A bare `python` has no `blosc2` — it dies only once it
-reaches the cache — and runs a different torch than the one the venv pins. The
-exporters run under `.venv-export` (§5), and the zoo's Chronos-2, TimesFM 2.5 and
-Timestral under `.venv-zoo` (`requirements-zoo.txt`).
+Always `venv/bin/python`. A bare `python` lacks `blosc2` (it fails only on
+reaching the cache) and runs a different torch than the venv pins. The exporters
+run under `.venv-export` (§5); the zoo's Chronos-2, TimesFM 2.5 and Timestral
+under `.venv-zoo` (`requirements-zoo.txt`).
 
 ---
 
 ## 1. Capacity
 
-Three rungs. `resize_model.py` rewrites `config.py`; there is no CLI flag,
-because every module reads its dimensions from `config` at import.
+`resize_model.py` rewrites `config.py`. There is no CLI flag, because every
+module reads its dimensions from `config` at import.
 
 | rung | command | parameters |
 | --- | --- | ---: |
@@ -43,29 +41,21 @@ because every module reads its dimensions from `config` at import.
 | small | `--d-model 64 --heads 4 --layers 4` | 278,547 |
 | medium | `--d-model 128 --heads 8 --layers 8` | 2,155,539 |
 
-```bash
-venv/bin/python resize_model.py --d-model 32 --heads 2 --layers 2
-```
+`FFN_DIM`, `BG_HEAD_HIDDEN` and `TIME_PROBE_HIDDEN` are multiples of `D_MODEL`.
+`HEAD_DIM = D_MODEL // N_HEADS` is 16 at all three rungs. The model carries no
+buffers.
 
-`FFN_DIM`, `BG_HEAD_HIDDEN` and `TIME_PROBE_HIDDEN` are multiples of `D_MODEL`
-and follow it; `HEAD_DIM = D_MODEL // N_HEADS` is 16 at all three rungs. The model
-carries no buffers.
-
-**`--report-only` prints the projection and writes nothing.** Use it to compare
-rungs without touching the tree:
+`--report-only` prints the projection and writes nothing:
 
 ```bash
 venv/bin/python resize_model.py --d-model 32 --heads 2 --layers 2 --report-only
 ```
 
-Without that flag the file is rewritten, which is the intended behaviour and
-also the way an unattended command has twice replaced a working configuration.
-
 ---
 
 ## 2. Context window
 
-A patch is 30 minutes, so the window is set in patches.
+A patch is 30 minutes.
 
 | window | `--max-context-patches` | `MAX_SEQ_LEN` |
 | --- | ---: | ---: |
@@ -73,58 +63,50 @@ A patch is 30 minutes, so the window is set in patches.
 | 48 h | 96 | 100 |
 | 72 h | 144 | 148 |
 
-Every window, at any width, carries the same horizon: its last
-`PREDICTION_PATCHES` patches, one at each of `d = 1..4`.
+Every window ends in the same horizon: its last `PREDICTION_PATCHES` patches,
+one at each of `d = 1..4`.
 
 ```bash
 venv/bin/python resize_model.py --min-context-patches 48 --max-context-patches 96
 ```
 
-Three properties of that table are worth knowing before choosing.
-
-**Pass `--min-context-patches` as well.** Training draws `n_ctx` uniformly from
-`[MIN, MAX]`, and every evaluation entry point scores at `MAX_CONTEXT_PATCHES`.
-Raising only the ceiling leaves the *mean* training context far below it, while
-the reported number stays pinned to the ceiling — a mixture scored only at its
-widest point. The live pair is 168 / 336 patches. Moving
-both keeps the two together.
-
-**48, 96 and 144 are the arithmetically clean widths.** Hour-of-day coverage is
-exactly uniform when `n_candidates % 48 == 0`, where
-`n_candidates = N/PATCH_SIZE − PREDICTION_PATCHES − n_ctx + 1`.
-That arithmetic applies to a trajectory a window is cropped from anywhere. A
-cache row's boundary is fixed and its warm-up offset is drawn uniformly over the
-day instead, so hour-of-day coverage comes from the pool, not from the width.
-
-**Evaluation sets shrink with the window.** `metrics/core/calibrate.py` drops any
-segment shorter than the context plus the horizon, and segments are cut at every
-CGM gap over 30 minutes. Figures from two different context widths therefore
-describe two different window sets.
-
-Attention cost is quadratic in `MAX_SEQ_LEN`: 100 is about 3.7× the attention
-memory of 52, and 148 about 8.1×.
+- **Set `--min-context-patches` too.** Training draws `n_ctx` uniformly from
+  `[MIN, MAX]`; every evaluation entry point scores at `MAX_CONTEXT_PATCHES`.
+  Raising only the ceiling leaves the mean training context far below the
+  scored width. The live pair is 168 / 336 patches.
+- **48, 96 and 144 are the clean widths.** Hour-of-day coverage is exactly
+  uniform when `n_candidates % 48 == 0`, where
+  `n_candidates = N/PATCH_SIZE − PREDICTION_PATCHES − n_ctx + 1`. This holds for
+  a window cropped anywhere from a trajectory. A cache row has a fixed boundary
+  and a warm-up offset drawn uniformly over the day, so its hour-of-day coverage
+  comes from the pool, not the width.
+- **Evaluation sets shrink with the window.** `metrics/core/calibrate.py` drops
+  segments shorter than context plus horizon, and segments are cut at every CGM
+  gap over 30 minutes. Two context widths are scored on two different window
+  sets.
+- **Attention cost is quadratic in `MAX_SEQ_LEN`:** 100 costs about 3.7× the
+  attention memory of 52; 148 about 8.1×.
 
 ---
 
 ## 3. Pool and statistics
 
-Two pools, both at 10⁶ rows. Neither loads: they predate the counterfactual tails,
-and `data.py` refuses a cache whose `cache_format` is not `blosc2-ndarray-v5`, or
-whose `tail_steps` is not the forecast horizon. Rebuild them with the current
-`polyphemus-sim/cache_simulator.py`, whose defaults are the contract geometry.
+Two pools, both 10⁶ rows. Neither loads: they predate the counterfactual tails,
+and `data.py` refuses a cache whose `cache_format` is not `blosc2-ndarray-v5` or
+whose `tail_steps` is not the forecast horizon. Rebuild with the current
+`polyphemus-sim/cache_simulator.py`; its defaults are the contract geometry.
 
 | pool | `hypo_oversample` | steps below 70 mg/dL |
 | --- | ---: | ---: |
 | `cache_balanced_cf` | 0.0 | 5.90% |
 | `cache_hypo_cf` | 0.5 | 11.29% |
 
-`normalization_stats.json` in the repository root is **per pool**, and `train.py`
-loads whatever sits there regardless of `--cache-path`. Nothing raises on a
-mismatch: the file yields a fully formed sample against either pool, so a run
-trains in a z-space that does not describe its own data. `|z_bal − z_hypo|`
-reaches 0.767 at `f(10)` — largest exactly where hypoglycaemia lives.
+`normalization_stats.json` in the repository root is **per pool**, and
+`train.py` loads it regardless of `--cache-path`. A mismatch raises nothing: the
+run trains in a z-space that does not describe its data. `|z_bal − z_hypo|`
+reaches 0.767 at `f(10)`, in the hypoglycaemic range.
 
-Switching pools therefore means switching two things:
+Switching pools switches both:
 
 ```bash
 cp ~/Desktop/polyphemus-sim/cache_hypo_cf/normalization_stats.json normalization_stats.json
@@ -133,9 +115,8 @@ venv/bin/python scratch/preflight.py ~/Desktop/polyphemus-sim/cache_hypo_cf
 
 ### What preflight checks
 
-`scratch/preflight.py <cache>` exits 0 when a run is safe to start. It covers the
-four conditions that produce a complete and plausible validation table when they
-are wrong:
+`scratch/preflight.py <cache>` exits 0 when a run is safe to start. Each check
+covers a fault that otherwise yields a complete, plausible validation table:
 
 | check | what is otherwise silent |
 | --- | --- |
@@ -144,7 +125,7 @@ are wrong:
 | pool is complete | the `.partial` staging files are full-size from the first byte, so a half-built cache looks finished by size alone |
 | statistics well-formed | one entry per channel, each `std > 0`; a zero std divides by `0 + 1e-8` and scales that channel by about 1e8 |
 
-It is advisory. Nothing calls it for you.
+It is advisory; nothing calls it automatically.
 
 ---
 
@@ -154,8 +135,8 @@ It is advisory. Nothing calls it for you.
 venv/bin/python train.py --cache-path ~/Desktop/polyphemus-sim/cache_balanced_cf
 ```
 
-Useful overrides — CLI beats `config.py`, and the run prints the resolved
-configuration and its source before it starts:
+CLI overrides `config.py`; the run prints the resolved configuration and each
+value's source before starting:
 
 ```bash
 venv/bin/python train.py \
@@ -167,12 +148,11 @@ venv/bin/python train.py \
     --warmup-steps 200
 ```
 
-`--batch-size` defaults to 512. On an 8 GB card, start at 128 and work up.
+`--batch-size` defaults to 512. On an 8 GB card, 128 is the starting point.
 
-**`--run-dir` is the per-run isolation.** `checkpoints/` and `logs/` are created
-inside it, so two runs kept apart write nowhere in common. Without it they both
-land in the repository root, interleave their CSVs, and the damage looks like a
-short file rather than an error.
+**`--run-dir` isolates a run.** `checkpoints/` and `logs/` are created inside it.
+Without it, runs share the repository root and interleave their CSVs; the damage
+shows as a short file, not an error.
 
 ```bash
 venv/bin/python train.py \
@@ -180,13 +160,13 @@ venv/bin/python train.py \
     --run-dir runs/baseline
 ```
 
-`--max-bolus-only-u U` caps the TRAINING draw: a sample drawing the bolus-only
-arm from a row whose intended boundary bolus exceeds `U` redraws its arm
-uniformly over the other three. `bolus_carbs` is untouched, the validation and
-calibration slabs refuse the setting, and the value lands in the checkpoint's
-`training_config` and in `<run-dir>/logs/resolved_config.json`. It needs a cache
-built with `cache_simulator.py --events`, which is where the per-row boundary
-doses live.
+`--max-bolus-only-u U` caps the training draw: a sample that draws the
+bolus-only arm from a row whose intended boundary bolus exceeds `U` redraws
+uniformly over the other three arms. `bolus_carbs` is untouched; the validation
+and calibration slabs refuse the setting. The value is stored in the
+checkpoint's `training_config` and in `<run-dir>/logs/resolved_config.json`. It
+needs a cache built with `cache_simulator.py --events`, which stores the per-row
+boundary doses.
 
 ### Output
 
@@ -197,32 +177,32 @@ doses live.
 | `<run-dir>/logs/training_log.csv` | per-step losses |
 | `<run-dir>/logs/validation_log.csv` | one row per validation |
 
-The validation table prints every `--validation-interval` steps. `@30/@60/@90/@120`
-minutes are `d = 1/2/3/4` — the distance in patches to the nearest visible
-evidence. A parenthesised count such as `(76st)` is that row's event count; some
-bins are small enough that the count changes how the percentage reads.
+Selection is on `val_loss_total`, from the full-window forward.
 
-A second box follows it from a cache run: the forecast figures by tail arm and by
-boundary-dose size, the truth's own roughness beside the model's, and the two
-paired rescue lines — `none` against `carbs` below 70 mg/dL, `none` against
-`bolus` above 180 — each carrying the truth's share, the model's, and an n for
-both. Those are the run's only rescue figures. Its columns are
-`arm_<group>_<metric>` and `arm_rescue_<side>_<tag>_<stat>` in the CSV.
+The validation table prints every `--validation-interval` steps.
+`@30/@60/@90/@120` minutes are `d = 1/2/3/4`, the distance in patches to the
+nearest visible evidence. A parenthesised count such as `(76st)` is the row's
+event count; some bins are small.
+
+On a cache run a second box follows: forecast figures by tail arm and by
+boundary-dose size, the truth's roughness beside the model's, and two paired
+rescue lines — `none` vs `carbs` below 70 mg/dL, `none` vs `bolus` above 180 —
+each with the truth's share, the model's, and an n for both. These are the run's
+only rescue figures. CSV columns: `arm_<group>_<metric>` and
+`arm_rescue_<side>_<tag>_<stat>`.
 
 Every `ref` on a counterfactual row, and the target on both `median_roughness`
-rows, comes from `sim_dose_reference.json` — the simulator's own dose response and
-noise-free tail roughness, measured rather than written down. Regenerate it after
-any change to polyphemus-sim, from the polyphemus-ai checkout, and commit the result; the table
-prints `ref unknown` while the file is missing.
+rows, comes from `sim_dose_reference.json`: the simulator's measured dose
+response and noise-free tail roughness. It is regenerated from the polyphemus-ai
+checkout after any polyphemus-sim change, and committed; while it is missing the
+table prints `ref unknown`.
 
 ```bash
 venv/bin/python sim_dose_reference.py --rows 240 --workers 8
 ```
 
-The table is a reading surface, not the record: `logs/validation_log.csv` carries
-every metric on every row, including the families the table does not print.
-
-Selection is on `val_loss_total`, computed from the full-window forward.
+The table is a summary. `logs/validation_log.csv` carries every metric on every
+row, including families the table omits.
 
 ### Checking a finished run
 
@@ -230,42 +210,41 @@ Selection is on `val_loss_total`, computed from the full-window forward.
 venv/bin/python scratch/smoke_report.py
 ```
 
-Reports whether every logged loss stayed finite, whether `loss_ema` fell, whether
-the per-`d` columns are populated, and whether a best checkpoint was written. A
-missing checkpoint is the visible symptom of a NaN reaching validation, since
-`nan < best` is False against an initial infinity.
+Reports whether every logged loss stayed finite, `loss_ema` fell, the per-`d`
+columns are populated, and a best checkpoint was written. A missing checkpoint
+signals a NaN reaching validation: `nan < best` is False against the initial
+infinity.
 
 ---
 
 ## 5. Release
 
-The export ships raw bands. The descriptor's `conformal` block is disabled, and
+The export ships raw bands. The descriptor's `conformal` block is disabled;
 polyphemus-android fits its own correction per patient
 ([polyphemus-common/SPEC/inference.md](https://github.com/0xdeadf1sh/polyphemus-common/blob/main/SPEC/inference.md) §8.4).
-`calibrate_conformal.py` writes `conformal_delta` into the checkpoint for host-side
-inference, and `inference.predict` applies it when given one:
+`calibrate_conformal.py` writes `conformal_delta` into the checkpoint for
+host-side inference; `inference.predict` applies it when given one:
 
 ```bash
 venv/bin/python calibrate_conformal.py --checkpoint checkpoints/polyphemus_best.pt
 ```
 
-A delta fitted on a different checkpoint is not transferable: the correction is a
-property of those weights on that partition, and applying one to another set of
-weights gives a band that is finite, plausible and wrong. `--no-write` reports the
-fit without touching the checkpoint.
+A delta is tied to the weights and partition it was fitted on; on other weights
+it gives a finite, plausible, wrong band. `--no-write` reports the fit without
+writing the checkpoint.
 
-The exporters run under `.venv-export`, not `venv`: they need `executorch`, whose
-`torch>=2.12` and CPython 3.10–3.13 bounds conflict with the training
-environment's. `requirements-export.txt` pins it:
+The exporters need `executorch`, whose `torch>=2.12` and CPython 3.10–3.13
+bounds conflict with the training environment, so they run under
+`.venv-export`, pinned by `requirements-export.txt`:
 
 ```bash
 python3.11 -m venv .venv-export
 .venv-export/bin/pip install -r requirements-export.txt
 ```
 
-`deploy_model.sh` exports and pushes the result to an attached phone. Its model
-id defaults to the capacity directory of a checkpoint under `models/`; a
-checkpoint outside that tree names the id explicitly:
+`deploy_model.sh` exports and pushes to an attached phone. The model id defaults
+to the capacity directory of a checkpoint under `models/`; elsewhere, pass it
+explicitly:
 
 ```bash
 .venv-export/bin/python -m exporters.executorch_xnnpack \
@@ -305,6 +284,6 @@ venv/bin/python scratch/smoke_report.py
 venv/bin/python -m pytest tests/ -v -s
 ```
 
-`-s` is worth keeping: the `[DUMP]` lines carry numbers that catch a silent
-numerical change. Run from the repository root and name `tests/` — a bare
-`pytest` also collects the `polyphemus_sim` symlink's own suite.
+`-s` keeps the `[DUMP]` lines, whose numbers catch silent numerical changes. Run
+from the repository root and name `tests/`; a bare `pytest` also collects the
+`polyphemus_sim` symlink's suite.

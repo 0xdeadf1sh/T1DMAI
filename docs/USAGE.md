@@ -1,14 +1,13 @@
 # polyphemus-ai — usage
 
-An encoder-only transformer that forecasts blood glucose for Type 1 Diabetes.
-It reads the three signals a phone can actually observe — CGM, the carbohydrate
-the patient guessed, the insulin they think they took — and returns a fan of seven
-quantiles over any withheld stretch of glucose, so every prediction carries its
-own uncertainty. The trailing case is the next two hours.
+An encoder-only transformer that forecasts blood glucose for Type 1 Diabetes
+from what a phone can observe: CGM, the carbohydrate the patient guessed, and
+the insulin they think they took. It returns seven quantiles over any withheld
+stretch of glucose; the trailing case is the next two hours.
 
-Trained on synthetic traces from the [polyphemus-sim](https://github.com/0xdeadf1sh/polyphemus-sim)
-behavioural simulator. The trained model exports to ExecuTorch or LiteRT and runs
-on-device in [polyphemus-android](https://github.com/0xdeadf1sh/polyphemus-android).
+Trained on synthetic traces from [polyphemus-sim](https://github.com/0xdeadf1sh/polyphemus-sim).
+Exports to ExecuTorch or LiteRT and runs on-device in
+[polyphemus-android](https://github.com/0xdeadf1sh/polyphemus-android).
 
 > [!CAUTION]
 > Research use only: not a medical device, not clinically validated, and never to be used for
@@ -54,61 +53,47 @@ on-device in [polyphemus-android](https://github.com/0xdeadf1sh/polyphemus-andro
   <img alt="Architecture diagram" src="../screenshots/architecture.png">
 </picture>
 
-Six consecutive 5-minute samples become one 30-minute token. A pre-norm
-transformer stack attends over those tokens with rotary position embeddings and
-QK-normalisation. Every token is visible or
-masked: the horizon's tokens are masked, and so is a context token whose glucose
-was not measured. Visible tokens attend among themselves and are blocked from
-reading a masked one, so no prediction feeds the evidence; a masked token reads
-everything real. The mask reaches attention as a boolean, per sample, built from
-the bit each masked patch carries.
+- **Tokens**: six 5-minute samples per 30-minute token; pre-norm transformer
+  with rotary position embeddings and QK-normalisation.
+- **Mask**: horizon tokens and context tokens with no measured glucose are
+  masked. Visible tokens cannot read masked ones, so no prediction feeds the
+  evidence; masked tokens read every real token. The mask is a per-sample
+  boolean built from each masked patch's bit.
+- **Glucose head**: per 5-minute step over the horizon (the last four tokens).
+  Each step's input is a learned weighted sum of five nodes (last context token
+  plus four horizon tokens), initialised as a uniform cubic B-spline at the
+  step's position. One shared MLP maps it to a median offset from the anchor and
+  six spreads. At initialisation the forecast is flat persistence.
+- **Quantiles**: spreads pass a softplus and a floor, then accumulate, so the
+  seven levels are strictly ordered. The band widens with the square root of
+  distance from the origin.
+- **Anchor**: the last observed glucose, final step of the last context patch.
+- **Time-of-day probe**: classifies each horizon patch into twelve two-hour
+  bins with no clock input. It does not touch the forecast; its gradient makes
+  the shared trunk encode circadian phase.
+- **Patient-agnostic**: no per-patient vector; identity comes from the
+  24–168 hour context.
 
-Two heads read the horizon's tokens, the last four of the window. The glucose
-head runs per 5-minute step rather than per patch. The last context token and
-the four horizon tokens are the nodes; each step's input is a learned weighted
-sum of them, and one shared MLP maps it to a median offset from the anchor and to
-six spreads. The weights start as a uniform cubic B-spline read at the step's own
-position and are trained with the rest of the model. At initialisation the forecast is a flat persistence line. Spreads
-pass through a softplus and a floor, then accumulate, so the seven quantiles are
-strictly ordered by construction, and the band widens with the square root of the
-distance from the forecast origin.
-
-The whole horizon is anchored on one reading: the last observed glucose, the
-final step of the last context patch.
-
-The second head is a time-of-day probe: it classifies each horizon patch into one
-of twelve two-hour bins. There is no clock input, so it has to infer the hour
-from the trajectory alone. It never touches the forecast, but its gradient does
-reach the shared trunk, which pushes the same representations the glucose head
-reads to encode circadian phase.
-
-The model is patient-agnostic. There is no learned per-patient vector; identity
-is whatever the 24–168 hour context window implies.
-
-Every dimension lives in `config.py`, and `resize_model.py` rewrites it.
+Every dimension is in `config.py`; `resize_model.py` rewrites it.
 
 
 ## Forecast objective
 
-A window is a context of 24–168 hours followed by a two-hour horizon, the
-window's last `PREDICTION_PATCHES` patches. A horizon patch withholds its glucose
-and announces that it did, through a bit the model reads; the carbohydrate and
-insulin channels keep their announced values there as everywhere else. The head
-emits a quantile fan for every horizon patch, and all of them are decoded in one
-pass. The model has no other task.
+A window is 24–168 hours of context plus a two-hour horizon (the last
+`PREDICTION_PATCHES` patches). Horizon patches withhold glucose and set a bit
+saying so; carbohydrate and insulin keep their announced values. The head emits
+a fan for every horizon patch in one pass. There is no other task.
 
-On a simulator-cache sample the horizon is the row's behaviour-off counterfactual
-tail, so its doses and its glucose come from the same arm.
+On a simulator-cache sample the horizon is the row's behaviour-off
+counterfactual tail, so its doses and glucose come from one arm.
 
-The same bit marks a context patch whose glucose was not measured — a sensor gap
-in a real-data window. A gap patch withholds its glucose, keeps its logged doses,
-is hidden from the visible patches by the attention mask, and is not predicted.
-The last context patch is never a gap, because the anchor is read off it.
+The same bit marks a context sensor gap. A gap patch keeps its logged doses, is
+hidden from visible patches, and is not predicted. The last context patch is
+never a gap, since the anchor is read off it.
 
-The contract this implements — the horizon, the attention rule, the anchor,
-the decode — is specified once for the whole suite in
+Specified suite-wide in
 [polyphemus-common/SPEC/inference.md](https://github.com/0xdeadf1sh/polyphemus-common/blob/main/SPEC/inference.md);
-[docs/INFERENCE.md](INFERENCE.md) maps it onto this repository.
+mapped onto this repository in [docs/INFERENCE.md](INFERENCE.md).
 
 
 ## Risk space
@@ -119,20 +104,15 @@ the decode — is specified once for the whole suite in
   <img alt="The Kovatchev risk transform and the loss asymmetry it creates" src="../screenshots/risk-space.png">
 </picture>
 
-The model does not forecast mg/dL. It forecasts the Kovatchev risk transform of
-mg/dL — a warp of the glucose axis that stretches the hypoglycemic range and
-compresses the high one. Here it is re-anchored to the 40–400 mg/dL device range
-so that `f(40) = −√10` and `f(400) = +√10`, putting zero risk near 128 mg/dL.
-Glucose is clamped to the simulator's physical bounds before the transform, and
-those reach further below the low anchor than above the high one, so the realised
-risk range is asymmetric.
+The model forecasts the Kovatchev risk transform of mg/dL, which stretches the
+hypoglycemic range and compresses the high one. It is re-anchored so
+`f(40) = −√10` and `f(400) = +√10`, zero near 128 mg/dL. Glucose is clamped to
+the simulator's physical bounds first; those reach further below 40 than above
+400, so the realised range is asymmetric.
 
-The consequence is the whole point: the same absolute error is worth several
-times more loss at 60 mg/dL than at 300. Nothing in the objective mentions
-hypoglycemia, and no term is focally reweighted — the clinical asymmetry is
-carried entirely by the geometry the loss is measured in. Glucose enters the
-model through the same transform, so input, output, target and loss all share
-one space. Only the reporting layer converts back to mg/dL.
+An error at 60 mg/dL costs several times more loss than the same error at 300.
+No loss term targets hypoglycemia; the asymmetry is the geometry alone. Input,
+output, target and loss share this space; only reporting converts to mg/dL.
 
 
 ## Inputs and outputs
@@ -146,34 +126,21 @@ Four features per 5-minute step:
 | insulin (basal + bolus) | U / step | `log1p`, then z-score |
 | glucose withheld | bit | none |
 
-The carbohydrate is the patient's guessed grams at their guessed glycaemic index,
-and the insulin is the dose they injected — not what the site delivered.
-
-`log1p` is near-linear near zero, so the dense basal baseline survives while
-rare meal and bolus spikes are compressed into the bulk of the distribution.
-
-The fourth feature is a bit rather than a signal: it is written into every step
-column of a patch whose glucose is withheld — every horizon patch, and a context
-patch with no measurement — to say that the glucose slot there is blank. It carries
-no normalization statistics, so there are three normalized channels behind four
-input features. A patch is `PATCH_DIM = PATCH_SIZE × N_INPUT_FEATURES` values,
-laid out step-major.
-
-Insulin sensitivity and hepatic glucose output are simulator latents. A real CGM
-cannot supply them, so they are deliberately withheld: the model only ever sees
-what deployment will give it. There are no time-of-day features either.
-
-At a horizon patch the glucose slot is blanked — it is what the model predicts —
-while the carbohydrate and insulin slots carry the meals and doses as their
-absorption and action curves, per step, in the units
-above. The model is therefore *always* conditioned on a declared plan, which is
-what makes the what-if mode a property of the forward pass rather than a separate
-mode.
+- Carbohydrate is guessed grams at guessed glycaemic index; insulin is the dose
+  injected, not what the site delivered.
+- `log1p` keeps the dense basal baseline near-linear and compresses rare spikes.
+- The withheld bit is set on every step of a horizon patch or unmeasured context
+  patch, and has no normalization statistics (three normalized channels).
+- A patch is `PATCH_DIM = PATCH_SIZE × N_INPUT_FEATURES` values, step-major.
+- Simulator latents (insulin sensitivity, hepatic glucose output) and
+  time-of-day are not inputs: a real CGM cannot supply them.
+- Horizon patches carry the plan's absorption and action curves, so the model is
+  always conditioned on a declared plan and what-if needs no separate mode.
 
 ### Point-event layout
 
-`--inputs events` on `train.py` and `finetune.py` replaces the two curves with
-each dose at the step it was taken, ten features per step:
+`--inputs events` on `train.py` and `finetune.py` puts each dose at its step
+instead of as a curve, ten features per step:
 
 | Feature | Units | Transform |
 | --- | --- | --- |
@@ -184,111 +151,80 @@ each dose at the step it was taken, ten features per step:
 | `bolus_dur_h`, `basal_dur_h` | hours of action | `ln(x / 5)` on a dosed step, 0 elsewhere |
 | glucose withheld | bit | none |
 
-Doses sharing a step are summed and their descriptors dose-weighted. A pump's
-per-step basal carries its rapid insulin's descriptors; a long-acting injection
-carries its own. The channel list is `polyphemus_sim.simulator.EVENT_CHANNELS`.
-`config.INPUT_LAYOUT_DEFAULT` is the layout when `--inputs` is omitted. A
-checkpoint is stamped with its layout and accepts only that one.
+Same-step doses are summed, descriptors dose-weighted. Pump basal carries its
+rapid insulin's descriptors; a long-acting injection its own. Channel list:
+`polyphemus_sim.simulator.EVENT_CHANNELS`; default layout:
+`config.INPUT_LAYOUT_DEFAULT`. A checkpoint accepts only the layout it is
+stamped with.
 
-The output is `(q_tau, median)` in risk space: a seven-level quantile fan at
-every 5-minute step of the horizon, anchored on the last observed reading. The
-levels and their ascending order belong to
+The output is `(q_tau, median)` in risk space: a seven-level fan per 5-minute
+horizon step, anchored on the last reading. Levels and their ascending order are
+fixed in
 [polyphemus-common/SPEC/invariants.md](https://github.com/0xdeadf1sh/polyphemus-common/blob/main/SPEC/invariants.md)
-§6, which fixes them for the whole suite because
-every consumer indexes the fan positionally. Inference inverts it to mg/dL.
+§6, since consumers index the fan by position. Inference inverts to mg/dL.
 
 
 ## Training
 
-Batches are simulated on the fly, or drawn from a pre-generated cache. Every
-window ends at its row's boundary, where the counterfactual tail begins; the
-context length is re-rolled per sample between 84 and 168 hours, and the horizon
-is the two hours that follow. Day and night are learned by one model without a
-band restriction, because each row starts at a random hour, so the boundaries
-spread over the clock.
+Batches are simulated on the fly or drawn from a cache. Each window ends at its
+row's boundary, where the counterfactual tail begins; context is re-rolled per
+sample between 84 and 168 hours. Rows start at a random hour, so one model
+covers day and night.
 
-`config.BLIND`, or `--blind` on `train.py` and `finetune.py`, selects the blind
-masked-channel policy: a horizon patch withholds its carbohydrate and insulin as
-well as its glucose, at each channel's no-dose value; a context gap patch keeps
-its logged doses. Validation withholds them on the same patches and skips the
-counterfactual probe. The checkpoint records
-`masked_channel_policy`; a resume or fine-tune across policies is refused.
+- **Blind policy** (`config.BLIND` or `--blind` on `train.py`/`finetune.py`):
+  horizon patches also withhold carbohydrate and insulin at their no-dose value;
+  context gaps keep logged doses. Validation matches and skips the
+  counterfactual probe. Stored as `masked_channel_policy`; resume or fine-tune
+  across policies is refused.
+- **Curves-only tools**: `calibrate_conformal.py`, `metrics/`, `gui.py`,
+  `make_readme_figures.py` and the `inference.py` demo exit under `events`,
+  naming `POLYPHEMUS_INPUT_LAYOUT`. They refuse a checkpoint of the other layout
+  or another `max_context_patches`; those that announce horizon doses refuse a
+  blind checkpoint. `model_health.py` restarts under the checkpoint's layout.
 
-The tools that drive the simulator bridge — `calibrate_conformal.py`, the
-`metrics/` drivers, `gui.py`, `make_readme_figures.py` and the `inference.py`
-demo — build action curves and run under the `curves` layout only; under
-`events` each exits naming `POLYPHEMUS_INPUT_LAYOUT`. Their loaders also refuse a
-checkpoint trained on the other layout or at another `max_context_patches`, and
-those that announce horizon doses refuse a blind checkpoint. `model_health.py`
-restarts itself under the checkpoint's layout.
+Loss, all in risk space:
 
-The loss has four terms, all in risk space:
+| Term | On | Notes |
+| --- | --- | --- |
+| Pinball | all seven levels | calibrates each level, pins the median |
+| DILATE | median | soft-DTW divergence + temporal distortion: an excursion a step early is not scored as wrong; temporal term is a directional derivative, no alignment matrix |
+| MSE | median | shares DILATE's slot: `(1 − MSE_ALPHA)·DILATE + MSE_ALPHA·MSE`, `MSE_ALPHA` 0 = DILATE only, 1 = MSE only, default 0.5 |
+| Curvature | median | mean squared second difference × `CURVATURE_LAMBDA`; prices the texture warping-invariant soft-DTW would buy, against the simulator's noise-free roughness; outside the fusion; inert at 0 |
 
-- **Pinball loss** over all seven quantile levels, which calibrates each level to
-  its coverage and pins the median pointwise.
-- **DILATE** on the median — a shape term built from a soft dynamic-time-warping
-  divergence plus a temporal-distortion term, so a forecast that predicts the
-  right excursion a step early is not punished as though it predicted the wrong
-  excursion. The temporal term is evaluated as a directional derivative of the
-  soft-DTW value, which avoids materialising the alignment matrix.
-- **MSE** on the median, in risk space, sharing DILATE's slot as
-  `(1 − MSE_ALPHA)·DILATE + MSE_ALPHA·MSE`. `MSE_ALPHA` in `config.py`:
-  0 is DILATE only, 1 is MSE only; the default is 0.5.
-- **Curvature** on the median — its mean squared second difference over the
-  horizon, weighted by `CURVATURE_LAMBDA` in `config.py`. Soft-DTW is warping-invariant,
-  so it will buy per-step texture the physiology does not have; this term prices
-  it, against the simulator's own noise-free roughness. It is added outside the
-  fusion below, so that weight is the whole trade. At 0 it is inert.
+Pinball and the DILATE/MSE slot are fused by Kendall-Gal homoscedastic
+uncertainty weights (two learned log-variance scalars).
 
-Pinball and the DILATE/MSE slot are fused by learned Kendall-Gal homoscedastic
-uncertainty weights: two log-variance scalars, trained alongside the model, so the trade-off is learned
-rather than fixed.
+- **Optimisers**: Muon for `ndim ≥ 2` (patch embedding included); AdamW for
+  1-D parameters and the two loss scalars. Muon decay is schedule-corrected
+  (AdamC), removing the end-of-schedule gradient-norm rise; equal to plain
+  decoupled decay at peak LR.
+- **Weight EMA** for validation, since threshold metrics such as hypo recall
+  react to parameter jitter; training uses live weights.
+- **Raw signals**: no smoothing; the same post-noise glucose is input, target
+  and anchor.
+- **Precision**: fp32, no autocast or gradient checkpointing. CUDA leaves TF32
+  matmul on unless `DETERMINISTIC = True`. DILATE's DP runs in fp64.
+- **Disjoint partitions**: train, validation and conformal calibration use
+  non-overlapping pool slabs (cache) or disjoint seed bands (on the fly), so a
+  held-out seed cannot reproject onto a training row.
 
-Other details worth knowing:
+### Validation
 
-- **Muon** for every parameter with `ndim ≥ 2`, the patch-embedding matrix
-  included; AdamW for the 1-D ones — norm scales and biases — and the two
-  loss-weighting scalars. Muon's decay on the normalised matrices is
-  schedule-corrected (AdamC), which removes the end-of-schedule gradient-norm
-  rise; at peak learning rate it is identical to plain decoupled decay.
-- **Weight EMA** for evaluation. Threshold-crossing metrics like hypo recall are
-  sensitive to small parameter jitter, so validation runs under a shadow copy
-  and training continues on the live weights.
-- **Raw signals throughout.** There is no smoother on the inputs or on the
-  target. The same raw post-noise glucose is the input, the target and the
-  anchor, so train and deployment distributions match by construction.
-- **fp32 everywhere but the soft-DTW.** No autocast, no bf16 or fp16, no gradient
-  checkpointing — though the default CUDA path leaves TF32 matmul on;
-  `DETERMINISTIC = True` turns it off. DILATE's dynamic program runs in fp64.
-- **Disjoint partitions.** In cache mode, train, validation and
-  conformal-calibration draws are carved into non-overlapping slabs of the pool,
-  so a held-out seed cannot reproject onto a training row. On the fly, the seed
-  bands are separated by construction.
+Every `VALIDATION_INTERVAL` steps, one forward per batch; the checkpoint is
+selected on the validation training objective. `logs/validation_log.csv` is the
+full record. The printed table shows per-horizon RMSE/MAE/MARD, band coverage
+and width, median roughness, amplitude and excursion shape, the conformal
+probe, Clarke and DTS zones (pooled and per horizon), CG-EGA by region,
+band-edge hypo/hyper detection (pooled and per 30 minutes), the nocturnal pair,
+time-in-range error, the counterfactual dose-response probe and the clock probe.
+CSV only: the [proper scoring rules](#scoring-rules-and-protocols), the hypo
+alarm curve, and nocturnal duplicates.
 
-Validation runs every `VALIDATION_INTERVAL` steps. Every metric is appended to
-`logs/validation_log.csv`, which is the record. The table printed beside it is a
-reading surface at that cadence and carries a subset: per-horizon RMSE, MAE and
-MARD, band coverage with the width that bought it, median roughness, the
-amplitude and excursion-shape block, the in-training conformal probe, all five
-zones of both error grids (Clarke and DTS) pooled and per horizon, CG-EGA by
-glycemic region, hypo and hyper detection off the band edges both pooled and per
-30-minute bucket, the nocturnal pair, time-in-range error, a counterfactual
-dose-response probe and the clock probe in full. The
-[proper scoring rules](#scoring-rules-and-protocols), the hypo alarm operating
-curve and the nocturnal duplicates of the all-sample metrics are in the CSV and
-not on the page.
-
-Each validation batch runs one forward. The training objective is the forecast,
-so the selection loss and the horizon-keyed clinical numbers are read off the
-same pass, and the checkpoint is chosen on the validation value of the training
-objective.
-
-From a cache, the forecast figures are also broken down by the tail arm each
-window's horizon came from and by the size of that arm's boundary dose, with the
-truth's own roughness printed beside the model's. Beside it sits a paired
-reading: over rows whose `none` arm drops below 70 mg/dL, the share whose `carbs`
-arm does not, once off the truth and once off the model's two median forecasts. A
-window with no cache row behind it carries arm `-1` and joins no group.
+From a cache, figures are also split by tail arm and boundary dose size, with
+the truth's roughness beside the model's. A paired reading gives, over rows
+whose `none` arm drops below 70 mg/dL, the share whose `carbs` arm does not —
+off the truth and off the model's two medians. Windows with no cache row carry
+arm `-1` and join no group.
 
 ```bash
 # simulate on the fly
@@ -301,56 +237,42 @@ python train.py --cache-path simulator_cache --total-steps 100000
 python train.py --cache-path simulator_cache --run-dir runs/baseline
 ```
 
-`--max-bolus-only-u U` is an experimental training-only draw cap, off by default:
-a sample drawing the bolus-only arm from a row whose intended boundary bolus
-exceeds `U` redraws its arm uniformly over the other three. `bolus_carbs` is not
-capped, and the validation and calibration slabs never are, so a capped and an
-uncapped run are scored on the same windows.
+`--max-bolus-only-u U` (experimental, off by default): a bolus-only draw from a
+row whose boundary bolus exceeds `U` redraws over the other three arms.
+`bolus_carbs`, validation and calibration are never capped, so capped and
+uncapped runs score on the same windows.
 
-A checkpoint is stamped `arch_version` (`risk-v7`); a resume and the exporter
-refuse one stamped otherwise.
+Checkpoints are stamped `arch_version` `risk-v7`; resume and export refuse any
+other.
 
 
 ## Inference modes
 
-All three go through `inference.py`. [docs/INFERENCE.md](INFERENCE.md) maps
-where each part of the inference contract is implemented here and points at the
-suite-wide specification in
-[polyphemus-common](https://github.com/0xdeadf1sh/polyphemus-common), which is what a
-non-PyTorch runtime implements against.
+All through `inference.py`; [docs/INFERENCE.md](INFERENCE.md) maps the contract
+and points at the suite-wide specification in
+[polyphemus-common](https://github.com/0xdeadf1sh/polyphemus-common), which
+non-PyTorch runtimes implement.
 
-**Single pass.** Given 24–168 hours of context, forecast the next two hours as
-seven quantiles per 5-minute step. Upcoming carbohydrate and insulin
-can be announced to condition the forecast. A context patch flagged as withheld
-passes through as a CGM gap; the last context patch must be measured, since the
-anchor is read off it.
-
-**What-if.** The same forward pass with a different declared plan written into
-the horizon patches' plan channels — "what happens if I eat 40 g at six". A
-baseline forecast with no doses is just another call.
-
-**Rolling.** For horizons past one window, the median forecast is fed back as
-context and the model runs again. Each quantile level carries its own accumulated
-offset across a roll boundary and composes it with the next roll's spread in
-quadrature, so uncertainty grows monotonically instead of resetting
-at each seam.
+- **Single pass**: 24–168 h of context in, two hours of seven quantiles per
+  5-minute step out. Upcoming doses may be announced. Withheld context patches
+  are CGM gaps; the last context patch must be measured.
+- **What-if**: the same forward with a different horizon plan ("40 g at six").
+  A no-dose baseline is another call.
+- **Rolling**: beyond one window, the median is fed back and the model reruns.
+  Each level carries its accumulated offset across the seam and adds the next
+  spread in quadrature, so uncertainty grows monotonically.
 
 
 ## Capacity
 
-Capacity is set by `D_MODEL`, `N_LAYERS` and `N_HEADS` alone: `FFN_DIM`,
-`BG_HEAD_HIDDEN` and `TIME_PROBE_HIDDEN` are multiples of `D_MODEL` and follow
-it.
+Set by `D_MODEL`, `N_LAYERS`, `N_HEADS`; `FFN_DIM`, `BG_HEAD_HIDDEN` and
+`TIME_PROBE_HIDDEN` scale with `D_MODEL`. `resize_model.py` prints the exact
+trainable count at `PATCH_DIM = PATCH_SIZE × N_INPUT_FEATURES = 24`; the scalar
+buffer `spread_tie_beta` is excluded.
 
-`resize_model.py` instantiates a capacity and prints its exact trainable
-parameter count at `PATCH_DIM = PATCH_SIZE × N_INPUT_FEATURES = 24`, computed
-from the architecture rather than targeted; the model's one buffer,
-`spread_tie_beta`, is a scalar outside that count.
-
-Accuracy, wall-clock and peak-memory figures are not listed: none has been
-measured against this architecture, and this repository publishes no checkpoint
-to re-derive them from. `metrics/` scores a locally trained one, and
-`compare.py` tabulates cost and accuracy across a populated `models/` tree.
+No accuracy, speed or memory figures are listed: none is measured and no
+checkpoint is published. `metrics/` scores a local checkpoint; `compare.py`
+tabulates cost and accuracy across a populated `models/` tree.
 
 
 ## Scoring rules and protocols
@@ -361,29 +283,26 @@ to re-derive them from. `metrics/` scores a locally trained one, and
 bash metrics/rebuild_all.sh
 ```
 
-Two scoring bases appear throughout and are not interchangeable. The **median
-line** is the genuine point forecast, and the basis every comparison against
-published work uses. The **band** basis scores `clip(true, q₂₅, q₇₅)`, charging
-zero error wherever the truth lies inside the band; it describes band geometry,
-not point accuracy. Every record names the basis it was measured on.
+Every record names one of two bases:
 
-`metrics/scoring.py` scores the fan itself, in mg/dL: CRPS, the Winkler interval
-score, coverage reported beside the sharpness that bought it, joint coverage over
-the whole horizon as distinct from per-step marginal coverage, and an alarm
-operating curve carrying detection rate, false alarms per day and the median lead
-time in minutes together.
+- **Median line**: the point forecast; used for all comparison with published
+  work.
+- **Band**: scores `clip(true, q₂₅, q₇₅)`, zero inside the band; band geometry,
+  not point accuracy.
 
-Everything is binned on `d`, the horizon patch number: `d = 1..4` is 30 / 60 /
-90 / 120 minutes ahead. Each rule also reports a pooled figure, which averages
-over horizons rather than over a difficulty and is labelled as not comparable.
+`metrics/scoring.py` scores the fan in mg/dL: CRPS, Winkler score, coverage
+with sharpness, joint whole-horizon coverage (vs per-step marginal), and an
+alarm curve (detection rate, false alarms per day, median lead minutes).
 
-`metrics/protocols.py` fixes the one protocol a run is compared on:
+Binned on `d = 1..4` (30 / 60 / 90 / 120 minutes). The pooled figure averages
+over horizons and is labelled not comparable.
+
+`metrics/protocols.py` fixes the comparison protocol; each window gives one
+patch per `d`:
 
 | Protocol | Withheld | Baseline |
 | --- | --- | --- |
 | forecast | the trailing `PREDICTION_PATCHES` patches | persistence |
-
-Each window supplies exactly one patch at each `d`.
 
 ```bash
 python metrics/protocols.py    # the forecast protocol's d axis and thresholds
@@ -399,51 +318,39 @@ python sim_dose_reference.py --rows 240 --workers 8
 python make_figures.py && python make_card.py
 ```
 
-`calibrate_conformal.py` fits a per-step, per-quantile additive band correction
-on a disjoint calibration partition and stores it in the checkpoint; it holds
-the median fixed and keeps the fan monotone, and must be re-fit per target
-distribution. The fit is region-binned (`mondrian.py`): one correction per bin,
-keyed on where the median line is heading rather than on the last reading, since
-a fan bound for hypoglycemia and one bound for hyperglycemia leave residuals a
-pooled offset gets wrong in both directions. The bin edge sits inside the
-euglycemic band and not on a clinical threshold, which would split the windows
-that decide an alarm across two separate fits; a bin with too few windows to
-support its own extreme order statistic takes the marginal correction instead and
-is recorded as having done so.
-
-`model_health.py` audits each architecture knob and the context window for
-over-provisioning or saturation and prints the `resize_model.py` command each
-verdict implies. With `--data N` it streams cached windows through the model and
-scores every head, sublayer and block by ablation, the context by truncation and
-every width by a keep-top-k ladder, each as the change in pinball loss on the
-same windows.
-
-`sim_dose_reference.py` measures the simulator's own dose response and the
-roughness of its noise-free expected tail, and writes them to
-`sim_dose_reference.json`. It deep-copies the simulator at each of 240 cache-row
-boundaries, turns patient behaviour off, injects one arm against an undosed twin
-that carries identical noise, and divides the 120-minute difference by the dose's
-logged curve mass inside the horizon, as the validation table's counterfactual
-probe does. Every `ref`
-that table prints, and the target on both roughness rows, is read from that file,
-so none of them is a written-down number; the rows read `ref unknown` while the
-file is absent. It is checked in, and is regenerated after any change to polyphemus-sim.
-
-`validate.py` prints the training-time validation table for one checkpoint, at
-its own architecture, masked-channel policy and normalization statistics.
-Without `--backup` it scores the validation patients training draws for the
-checkpoint's master seed, simulated live or read from `--cache-path`. With
-`--backup` it scores the trailing `--test-days` of a polyphemus-android backup, the days
-`polyphemus_converter.py` holds out; no window crosses a missing reading.
+- **`calibrate_conformal.py`**: fits a per-step, per-quantile additive band
+  correction on a disjoint partition and stores it in the checkpoint. Median
+  fixed, fan monotone; re-fit per target distribution. Region-binned
+  (`mondrian.py`) on where the median is heading, since hypo- and hyper-bound
+  fans have residuals a pooled offset gets wrong both ways. The bin edge is
+  inside the euglycemic band so alarm-deciding windows are not split across
+  fits. A bin too small for its extreme order statistic uses the marginal
+  correction and records it.
+- **`model_health.py`**: audits each architecture knob and the context for
+  over-provisioning or saturation and prints the implied `resize_model.py`
+  command. `--data N` scores, as pinball change on the same cached windows,
+  heads/sublayers/blocks by ablation, context by truncation, widths by a
+  keep-top-k ladder.
+- **`sim_dose_reference.py`**: at 240 cache-row boundaries, deep-copies the
+  simulator, turns behaviour off, injects one arm against an undosed twin with
+  identical noise, and divides the 120-minute difference by the dose's logged
+  in-horizon curve mass (as the validation probe does). Writes
+  `sim_dose_reference.json`, the source of every `ref` and roughness target in
+  the validation table (`ref unknown` without it). Checked in; regenerated after
+  any polyphemus-sim change.
+- **`validate.py`**: prints the validation table for one checkpoint at its own
+  architecture, policy and statistics. Default: the checkpoint seed's validation
+  patients, live or from `--cache-path`. `--backup`: the trailing `--test-days`
+  of a polyphemus-android backup (what `polyphemus_converter.py` holds out); no
+  window crosses a missing reading.
 
 
 ## Simulator cache
 
-The simulator is a Python loop and starves a fast GPU. The shared generator
-pre-builds a pool of post-warmup trajectories once; training then skips the
-simulator entirely. This repository ships no cache; training reads a pool built
-locally by `polyphemus-sim/cache_simulator.py`. The pools polyphemus-sim publishes are earlier
-geometries, which `data.py` rejects at load against the accepted one.
+The simulator is a Python loop that starves a fast GPU, so training reads a
+pre-built pool. None ships here; build it with `polyphemus-sim/cache_simulator.py`.
+polyphemus-sim's published pools use earlier geometries, which `data.py`
+rejects.
 
 ```bash
 python polyphemus_sim/cache_simulator.py --out-dir simulator_cache --pool-size 1000000
@@ -454,51 +361,36 @@ python polyphemus_sim/cache_simulator.py --out-dir simulator_cache --pool-size 1
 python train.py --inputs events --cache-path simulator_cache --total-steps 100000
 ```
 
-`--events` appends the point-event channels after the curves and fits
-`normalization_stats_events.json` beside `normalization_stats.json`. The event
-layout reads its statistics from the pool, so it requires `--cache-path`.
-
-A row is 2016 steps of context — 7 days at 5-minute resolution, after a 48 h
-warm-up and a random extra offset that lands its boundary on a uniform hour — then
-four paired 24-step continuations with the patient's behaviour switched off: one
-with nothing at the boundary, one with a bolus, one with carbohydrate, one with
-both. A sample takes one arm, so its horizon's announced doses and its ground
-truth are the same counterfactual. `cache_simulator.py`'s defaults are that
-geometry, and a pool built to any other is rejected at load.
-
-`--hypo-oversample` weights the pool toward hypoglycemia; it reads the context
-alone. `--tail-reject-below` re-draws a row whose tail dips below it in any arm
-(`SPEC/cache.md` §5). Each pool directory carries a `DATASET.md`
-describing what is in it and the `normalization_stats.json` fitted on that pool,
-over the context and all four tails.
-
-Each channel is a chunked blosc2 array with byte-shuffle and zstd. Byte-shuffle
-groups the high-entropy mantissa bytes of each float apart from the low-entropy
-exponent bytes, which gives zstd a far more compressible stream than raw IEEE-754
-layout. On a million-row balanced pool that is about 1.3–1.7× on the dense
-physiologic channels and 27–539× on the near-constant ones — hour-of-day 309×,
-day index 539× — for roughly 2.4× over the pool as a whole.
-
-A draw varies only the arm and the context width: the window ends at the row's
-boundary, so 4 arms × 169 widths is 676 distinct windows per row, and the target
-is one of that row's four tails. At 10⁶ rows a 100,000-step run at batch 512
-draws each row about 64 times and lands on about 61 of its 676 windows, so
-roughly 4.5% of draws repeat a (row, window) pair, and a repeated pair still
-draws its own mask. The dataset checks
-the cache's `meta.json` — format, channel list, tail geometry and arm order,
-warmup, `dt`, the
-uniform-sample probability — and each channel's shape against the runtime config,
-and refuses to train on divergent data. The generation parameters under `params`
-are not checked, so two pools built with different hypoglycemia oversampling are
-both accepted.
+- `--events` appends event channels and fits `normalization_stats_events.json`
+  beside `normalization_stats.json`; the event layout therefore needs
+  `--cache-path`.
+- **Row**: 2016 context steps (7 days) after a 48 h warm-up and a random offset
+  placing the boundary on a uniform hour, then four paired 24-step
+  behaviour-off tails: none, bolus, carbs, both. A sample takes one arm, so its
+  horizon doses and truth match. Other geometries are rejected at load.
+- `--hypo-oversample` weights toward hypoglycemia, judged on context only.
+  `--tail-reject-below` re-draws a row whose tail dips below it in any arm
+  (`SPEC/cache.md` §5).
+- Each pool has a `DATASET.md` and a `normalization_stats.json` fitted over
+  context and all four tails.
+- **Storage**: chunked blosc2 per channel, byte-shuffle + zstd (shuffle
+  separates mantissa from exponent bytes). On a million-row balanced pool:
+  1.3–1.7× on dense channels, 27–539× on near-constant ones (hour-of-day 309×,
+  day index 539×), about 2.4× overall.
+- **Sampling**: 4 arms × 169 context widths = 676 windows per row. At 10⁶ rows,
+  100,000 steps at batch 512 draw each row about 64 times over about 61 windows;
+  about 4.5% of draws repeat a (row, window) pair, each with its own mask.
+- **Load checks**: `meta.json` format, channels, tail geometry and arm order,
+  warmup, `dt`, uniform-sample probability, and each channel's shape must match
+  the runtime config. `params` (generation settings such as hypo oversampling)
+  is not checked.
 
 
 ## Real-world data: MetaboNet
 
-`finetune_data.py` merges MetaboNet's `train.parquet` and `test.parquet` (and,
-unless skipped, the DiaData archive) into one flat cache. Logged meals and doses
-become the suite's curves and, beside them, point events; the cache holds
-both layouts and both statistics files. It needs `pyarrow` and `pandas`.
+`finetune_data.py` merges MetaboNet's `train.parquet` and `test.parquet` (plus
+the DiaData archive unless skipped) into one cache holding both layouts and both
+statistics files. Needs `pyarrow` and `pandas`.
 
 ```bash
 # <dir> holds train.parquet, test.parquet and, for DiaData, archive.zip
@@ -506,10 +398,9 @@ python finetune_data.py build --metabonet-dir <dir> --out <dir>/cache [--skip-di
 python finetune_data.py fit-stats --cache <dir>/cache      # refit the statistics only
 ```
 
-`finetune.py` trains on the cache's train-period steps and validates on windows
-drawn from its test period, printing DTS zone-A share, RMSE and MARD at 30, 60,
-90 and 120 minutes, pooled and per sub-dataset. It keeps the checkpoint with the
-highest mean zone-A share.
+`finetune.py` trains on the train period and validates on test-period windows,
+printing DTS zone-A share, RMSE and MARD at 30/60/90/120 minutes, pooled and per
+sub-dataset. It keeps the checkpoint with the highest mean zone-A share.
 
 ```bash
 # fine-tune a pretrained checkpoint: architecture, statistics and layout come from it
@@ -524,14 +415,15 @@ python finetune.py --cache <dir>/cache --train-dataset Loop,IOBP2 --test-dataset
 python finetune.py --cache <dir>/cache --iobp2-like
 ```
 
-Without `--checkpoint` the learning rates default to `config.py`'s from-scratch
-values; with one they default ten times lower. `--inputs` must match a
-checkpoint's layout. `--no-carbs` blanks the carbohydrate input. `--iobp2-like`
-trains and validates on the closed-loop sources that log no carbohydrate.
+- Learning rates: `config.py`'s from-scratch values; ten times lower with
+  `--checkpoint`.
+- `--inputs` must match the checkpoint's layout.
+- `--no-carbs` blanks carbohydrate input.
+- `--iobp2-like` uses the closed-loop sources that log no carbohydrate.
 
-`polyphemus_converter.py` turns a polyphemus-android `.t1dmbak` backup into a cache of the
-same format, with the trailing `--test-days` held out as the test period. It
-writes curves, point events and both statistics files.
+`polyphemus_converter.py` turns a polyphemus-android `.t1dmbak` backup into the
+same cache format (curves, events, both statistics), holding out the trailing
+`--test-days`.
 
 ```bash
 python polyphemus_converter.py record.t1dmbak        # -> datasets/polyphemus/record
@@ -539,9 +431,9 @@ python finetune.py --cache datasets/polyphemus/record --inputs events --blind \
     --out-dir checkpoints_phone
 ```
 
-`export_submission.py` renders the leaderboard's `predictions.parquet` from a
-checkpoint and then scores it. A row's forecast zone opens one step after its
-`date`, so `pred_30` is the reading thirty minutes later.
+`export_submission.py` writes the leaderboard's `predictions.parquet` and scores
+it. The forecast zone opens one step after `date`, so `pred_30` is the reading
+30 minutes later.
 
 ```bash
 python export_submission.py --checkpoint checkpoints_finetune/finetune_best.pt \
@@ -560,12 +452,11 @@ python export_submission.py --checkpoint <ckpt> --template <dir>/test.parquet --
 | `--every N` | keeps every Nth template row; for scoring, not for a file to submit |
 | `--truth PATH` | scores against it; defaults to `test.parquet` beside `--cache`, skipped when absent |
 
-A checkpoint whose `masked_channel_policy` is `blind` withholds doses on every
-masked patch, the forecast zone and context CGM gaps alike, as in its training.
+A `blind` checkpoint withholds doses on every masked patch, as in training.
 
-`score_submission.py` scores any predictions file on its own: the median-line DTS
-zone-A share, RMSE and MARD per horizon, over the rows whose truth — the CGM
-reading nearest `date` plus the horizon, within half a step — was measured.
+`score_submission.py` scores any predictions file: median-line DTS zone-A
+share, RMSE and MARD per horizon, over rows with a measured truth (CGM reading
+nearest `date` + horizon, within half a step).
 
 ```bash
 python score_submission.py predictions.parquet --truth <dir>/test.parquet --by-source
@@ -573,8 +464,8 @@ python score_submission.py predictions.parquet --truth <dir>/test.parquet --by-s
 
 ## Resizing the model
 
-`resize_model.py` rewrites `config.py` from explicit override flags. With no
-flags it prints the current architecture and parameter count and exits.
+`resize_model.py` rewrites `config.py` from flags; with none it prints the
+current architecture and parameter count.
 
 ```bash
 python resize_model.py                                       # inspect
@@ -583,24 +474,16 @@ python resize_model.py --layers 12
 python resize_model.py --d-model 256 --heads 4 --report-only  # preview only
 ```
 
-It instantiates the candidate on the `meta` device to count parameters — the
-count is computed from the architecture, never targeted — and prints a
-before → after diff. It refuses to write unless `HEAD_DIM ∈ {16, 32, 64, 128}`
-(so attention dispatches a fused kernel instead of materialising the full T×T
-matrix) and an integer number of patches tiles the hour.
+It counts parameters on the `meta` device and prints a before → after diff. It
+refuses to write unless `HEAD_DIM ∈ {16, 32, 64, 128}` (so attention uses a
+fused kernel, not a full T×T matrix) and a whole number of patches tiles the
+hour.
 
 
 ## Exporting for on-device inference
 
-`exporters/` turns a checkpoint into a runtime artifact plus a descriptor. The
-engine-agnostic parts — the modified forward, checkpoint loading, the descriptor
-emitter — are shared; each engine module owns only its own lowering. Each writes
-its artifact and then checks it on host against the eager forward, exiting
-non-zero if the delta exceeds tolerance — so a failed export still leaves the
-artifact on disk. XNNPACK and LiteRT run the lowered artifact itself; the pip
-ExecuTorch runtime carries no Vulkan backend, so that path checks the exported
-graph through a portable-CPU lowering and gates the GPU numerics on-device
-against the fp32 reference.
+`exporters/` writes a runtime artifact plus a descriptor. Forward, checkpoint
+loading and descriptor emission are shared; each engine owns its lowering.
 
 | Engine | Module | Emits |
 | --- | --- | --- |
@@ -608,58 +491,57 @@ against the fp32 reference.
 | LiteRT (NPU path) | `exporters.litert_npu --fp16` | `.tflite` + descriptor |
 | ExecuTorch Vulkan (GPU) | `exporters.executorch_vulkan --write-pte --fp16` | `.vulkan.pte` + descriptor |
 
-Run them as modules from the repository root. All three take `--checkpoint`,
-`--model-id` and `--out-dir`. CPU fp32 is the
-reference every other engine is measured against; the Vulkan module also reports
-how much of the graph the backend delegates versus falls back to CPU.
+- Run as modules from the repo root, with `--checkpoint`, `--model-id`,
+  `--out-dir`.
+- Each checks its artifact on host against the eager forward and exits non-zero
+  past tolerance; the artifact stays on disk either way.
+- CPU fp32 is the reference. XNNPACK and LiteRT check the lowered artifact. Pip
+  ExecuTorch has no Vulkan backend, so Vulkan is checked via a portable-CPU
+  lowering and its GPU numerics are gated on-device against fp32; it also reports delegated
+  vs CPU-fallback graph share.
 
 `./deploy_model.sh <checkpoint> [model-id]` runs the XNNPACK export and pushes
-the artifact, head file and descriptor to an attached polyphemus-android phone over `adb`.
-`config` binds the input layout at import, so an export runs under
-`POLYPHEMUS_INPUT_LAYOUT` set to the checkpoint's layout; `deploy_model.sh` reads it
-from the checkpoint. The descriptor's `inputs` block names the layout, the
-masked-channel policy and each channel's transform (`kovatchev`, `log1p`, or
-`log_ratio` with its `ref`), in feature order.
+artifact, head file and descriptor to an attached polyphemus-android phone over
+`adb`. `config` binds the layout at import, so exports run with
+`POLYPHEMUS_INPUT_LAYOUT` set to the checkpoint's layout, which
+`deploy_model.sh` reads from the checkpoint. The descriptor's `inputs` block
+gives the layout, masked-channel policy and each channel's transform
+(`kovatchev`, `log1p`, or `log_ratio` with its `ref`) in feature order.
 
-The exported graph runs the forecast at one fixed sequence length and takes two
-inputs: the patches, and the attention mask as an additive float built outside
-the graph, with the horizon and any flagged context gap masked. The head reads
-the window's last `PREDICTION_PATCHES` rows. The descriptor is `schema_version`
-2, and a checkpoint whose `arch_version` is not `risk-v7` is refused. `--seq-len` exports a
-shorter window as a cheaper artifact with a shorter memory. The contract is in
+The graph:
+
+- runs one fixed sequence length; `--seq-len` exports a shorter, cheaper window;
+- takes the patches and an additive float attention mask built outside it
+  (horizon and flagged gaps masked);
+- reads the head from the last `PREDICTION_PATCHES` rows and is cut at the raw
+  head output;
+- also emits every patch's trunk hidden state, so with the head weights written
+  beside it a consumer can rebuild step states and re-run or adapt the head
+  without re-exporting;
+- leaves anchor, softplus and floor, inverse transform and quantile assembly
+  outside; the descriptor (`schema_version` 2) is the sole contract for them;
+- refuses a checkpoint not stamped `risk-v7`.
+
+Contract:
 [polyphemus-common/SPEC/inference.md](https://github.com/0xdeadf1sh/polyphemus-common/blob/main/SPEC/inference.md).
+**An artifact and its descriptor are one unit**: a mismatched descriptor decodes
+risk space with the wrong constants, undetectably.
 
-The graph is cut at the raw head output and also emits the trunk hidden state for
-every patch, which — with the head weights written beside the artifact — lets a
-consumer rebuild the step states, re-run the head, and adapt it without
-re-exporting. The anchor, the softplus and floor, the inverse transform and the
-quantile assembly all run outside it — and the descriptor is the sole contract for that pre- and
-post-processing. **An artifact and its descriptor are one unit**: a graph served
-against a descriptor from a different architecture decodes risk space with the
-wrong constants, and nothing downstream can detect it.
+| File | Venv | For | Pins |
+| --- | --- | --- | --- |
+| `requirements.txt` | training | training, evaluation, GUI, tests | `torch>=2.4`, Python 3.10+ |
+| `requirements-export.txt` | `.venv-export` | `exporters/`, `deploy_model.sh` | `executorch` 1.3.1 (the consuming runtime's; needs `torch>=2.12`, wheels for CPython 3.10–3.13 only) with matching `torch`, `torchao`, `numpy`, `blosc2` |
+| `requirements-zoo.txt` | `.venv-zoo` | `zoo/` | training set + `chronos-forecasting`, `timesfm` (with JAX, for covariate regression), `timestral` (GitHub, pinned commit) |
 
-There are three environments. `requirements.txt` is the training one — training,
-evaluation, the GUI and the tests — at `torch>=2.4` on Python 3.10 or newer.
-`requirements-export.txt` is `.venv-export`, which `exporters/` and
-`deploy_model.sh` run under: it pins `executorch` to the version the consuming
-runtime bundles (1.3.1, which requires `torch>=2.12` and publishes wheels for
-CPython 3.10–3.13 only) together with `torch`, `torchao`, `numpy` and `blosc2` at
-the versions that resolve against it. Those bounds conflict with the training
-environment's, so neither file lists the other's packages. The LiteRT path adds
-`litert-torch`, which neither file pins.
+Training and export bounds conflict, so neither file lists the other's
+packages. LiteRT adds `litert-torch`, unpinned. `zoo/foundation.py` registers
+Chronos-2, TimesFM 2.5 and the four Timestral sizes only where they import, so
+under `venv` the zoo lists none.
 
 ```bash
 python3.11 -m venv .venv-export
 .venv-export/bin/pip install -r requirements-export.txt
-```
 
-`requirements-zoo.txt` is `.venv-zoo`: the training requirements plus
-`chronos-forecasting`, `timesfm` (with JAX, for its covariate regression) and
-`timestral` (from GitHub, pinned to a commit). `zoo/foundation.py` registers
-Chronos-2, TimesFM 2.5 and the four Timestral sizes only where those packages
-import, so under `venv` the zoo lists none of them.
-
-```bash
 python3.14 -m venv .venv-zoo
 .venv-zoo/bin/pip install -r requirements-zoo.txt
 ```
@@ -672,59 +554,46 @@ python gui.py --seed 42
 python gui.py --checkpoint checkpoints/polyphemus_best.pt --seed 42
 ```
 
-A pygame front end for inspecting a checkpoint one patient at a time: the median
-forecast with its quantile envelope, a draggable cursor, and a curve editor for
-painting meals and boluses into the horizon and re-forecasting against
-them. `F` rolls the forecast forward one horizon, `G` steps the simulator, `N`
-draws a new patient, `V` scores the current forecast against the simulator.
-Predictions run on a background thread. `--no-model` starts with random weights
-for UI work.
+A pygame viewer for one patient at a time: median and quantile envelope, a
+draggable cursor, and a curve editor for painting meals and boluses into the
+horizon. Predictions run on a background thread; `--no-model` uses random
+weights.
 
-With no `--checkpoint` the GUI takes the one capacity under `models/` whose
-architecture matches the live `config.py` — the only one that could load anyway.
+- No `--checkpoint`: uses the one capacity under `models/` matching the live
+  `config.py`, the only one that could load.
+- Context runs to `MAX_CONTEXT_PATCHES`; `--context-hours` shortens it, and
+  below `MIN_CONTEXT_PATCHES` is refused as out of distribution.
+- Forecasts the trailing horizon only; no masking tool.
+- Shows `masked_channel_policy`; a blind checkpoint gets the no-dose horizon fill
+  and dose painting is disabled.
+- The viewport is only a view; every patch feeds the forward.
 
-The simulated patient runs out to `MAX_CONTEXT_PATCHES`, so the model is fed the
-window it was trained on; `--context-hours` shortens it, and anything under
-`MIN_CONTEXT_PATCHES` is refused rather than forecast out of distribution. The
-chart opens on the trailing 24 hours of that window: scroll to zoom, arrow keys
-or a middle/right-drag to pan — `Shift` with an arrow moves a full screen — and
-`R` to return. The viewport is a view — every patch is fed to
-the forward whatever is on screen.
+| Key | Action |
+| --- | --- |
+| `F` / `G` / `N` / `V` | roll one horizon / step simulator / new patient / score vs simulator |
+| scroll, arrows, middle/right-drag | zoom, pan (`Shift`+arrow: one screen) |
+| `R` | back to the trailing 24 h opening view |
+| `T` | explanation strip |
+| `[` `]` | attention row: single layers or composed |
+| `,` `.` | which roll's forward is explained |
 
-The GUI forecasts the trailing horizon and nothing else; there is no masking
-tool.
+**Explanation strip.** Heat rows on the chart's time axis.
 
-`T` opens a strip of heat rows under the chart, on the chart's own time axis,
-showing what the forecast read. The top row is attention over the
-window's patches, composed across the layers by rollout and drawn on a log scale
-in multiples of an even share — the row spans decades, so a linear ramp renders
-everything below a share identically black, which is most of the window. The
-composition's residual term concentrates mass on the query's own patches, the
-more so the shallower the stack; `[` and `]` step the row through the individual
-layers, which carry no such term, and back to the composed one. `,` and `.` step which forward is explained: a rolling
-forecast records one per roll, and only roll 0 reads a context that is entirely
-observed — every later roll attends to one partly built from the model's own
-output. Attention
-runs over patches alone — the patch embedding mixes the four features into one
-token before the first block — so the rows below it are gradient rather than
-attention: the signed `grad ⊙ input` per channel, red where an input raises the
-forecast and blue where it lowers it, on one scale across the three
-channels with each channel's share of the total at the right. The forecast
-median is the anchor plus a delta, so the BG row carries the anchor's own term
-at the one context cell it was read from. Over a horizon patch that row is marked
-withheld rather than drawn as zero: the builder writes a literal 0.0 into feat 0
-there, and a product with a zero input is zero whatever the gradient — the model
-still conditions on the patch, through the bit that announces it. The maps are computed alongside the
-forecast when the strip is open, and off the forecast already on screen when the
-strip is opened after one; stepping to another roll re-aims them without
-re-forecasting. A new dose or context needs a new prediction. Ink is scaled to the patches on screen rather than to the
-whole window, so panning does not black the rows out; the percentages are over
-the whole window and do not move with the view.
-
-The GUI reads the checkpoint's `masked_channel_policy` and shows it. Under the
-blind policy the horizon carries the no-dose fill rather than the recorded
-carb / insulin, matching how that checkpoint was trained, and the
-dose-painting controls are disabled.
+- Attention: rollout across layers, log scale in multiples of an even share (a
+  linear ramp blacks out most of the window). Rollout's residual term piles mass
+  on the query's own patches, more in shallow stacks; single layers lack it.
+- Rolls: only roll 0 reads a fully observed context; later rolls partly read
+  model output.
+- Channel rows are gradient, since attention sees only mixed patch tokens:
+  signed `grad ⊙ input`, red raises the forecast, blue lowers it, one scale for
+  all three channels, shares at the right. The BG row includes the anchor's term
+  at its source cell. Horizon cells show "withheld": feat 0 is a literal 0.0
+  there, so the product is zero whatever the gradient, though the model still
+  conditions via the bit.
+- Maps compute with the forecast when the strip is open, or from the on-screen
+  forecast when opened later; switching roll needs no re-forecast; a new dose or
+  context does.
+- Ink scales to on-screen patches; percentages are over the whole window.
 
 
 ## Installation
@@ -737,14 +606,12 @@ ln -s ../polyphemus-sim polyphemus_sim
 pip install -r requirements.txt
 ```
 
-The `polyphemus_sim` symlink is required by anything that imports the model: `model.py`
-and `utils.py` read the physical glucose bounds from it, so training, inference,
-evaluation and export all need it in place. Only the exported artifact and its
-descriptor are self-contained — the on-device runtime never sees the simulator.
+The `polyphemus_sim` symlink is required for training, inference, evaluation and
+export: `model.py` and `utils.py` read the physical glucose bounds from it. Only
+the exported artifact and descriptor are self-contained.
 
-Core dependencies are `torch`, `numpy` and `blosc2`; figures and the GUI add
-`matplotlib` and `pygame`; tests add `pytest`. This repository bundles no patient
-data and reads none.
+Core: `torch`, `numpy`, `blosc2`; figures and GUI add `matplotlib`, `pygame`;
+tests add `pytest`. No patient data is bundled or read.
 
 
 ## Quick start
@@ -770,19 +637,17 @@ python -m pytest tests/ -v
 
 ## Documentation
 
-- [ARCHITECTURE.md](../ARCHITECTURE.md) — the full model, loss and training
-  specification, block by block.
-- [docs/INFERENCE.md](INFERENCE.md) — where each inference concern is
-  implemented here, and a pointer to the suite-wide specification.
-- [docs/COMPARISON.md](COMPARISON.md) — the per-capacity checkpoint layout
-  and the cross-model comparison.
+- [ARCHITECTURE.md](../ARCHITECTURE.md) — full model, loss and training
+  specification.
+- [docs/INFERENCE.md](INFERENCE.md) — where each inference concern lives here;
+  points at the suite-wide specification.
+- [docs/COMPARISON.md](COMPARISON.md) — per-capacity checkpoint layout and
+  cross-model comparison.
 
-`metrics/rebuild_all.sh` writes its own report alongside the JSON and figures it
-produces; that tree is generated rather than checked in.
-
-The figures in this README come from `python make_readme_figures.py`, which needs
-a checkpoint for the forecast panel — pass `--skip-forecast` for the diagrams
-alone.
+`metrics/rebuild_all.sh` writes its report beside its generated JSON and
+figures; not checked in. The figures in this README come from
+`python make_readme_figures.py` (needs a checkpoint for the forecast panel;
+`--skip-forecast` for diagrams only).
 
 
 ## References
@@ -792,31 +657,30 @@ alone.
 - Kovatchev, B. P., Cox, D. J., Gonder-Frederick, L. A., and Clarke, W.
   *Symmetrization of the blood glucose measurement scale and its applications.*
   Diabetes Care 20(11), 1655–1658 (1997). doi:10.2337/diacare.20.11.1655 — the
-  symmetrizing transform this model forecasts in.
+  risk transform.
 - Kovatchev, B. P., Gonder-Frederick, L. A., Cox, D. J., and Clarke, W. L.
   *Evaluating the accuracy of continuous glucose-monitoring sensors:
   continuous glucose-error grid analysis illustrated by TheraSense Freestyle
   Navigator data.* Diabetes Care 27(8), 1922–1928 (2004).
-  doi:10.2337/diacare.27.8.1922 — CG-EGA, adapted here to prediction following
-  the [dotXem/CG-EGA](https://github.com/dotXem/CG-EGA) reference implementation.
+  doi:10.2337/diacare.27.8.1922 — CG-EGA, adapted to prediction after
+  [dotXem/CG-EGA](https://github.com/dotXem/CG-EGA).
 - Clarke, W. L., Cox, D., Gonder-Frederick, L. A., Carter, W., and Pohl, S. L.
   *Evaluating clinical accuracy of systems for self-monitoring of blood
   glucose.* Diabetes Care 10(5), 622–628 (1987). doi:10.2337/diacare.10.5.622 —
-  the Clarke Error Grid.
+  Clarke Error Grid.
 - Klonoff, D. C., Freckmann, G., Pleus, S., Kovatchev, B. P., Kerr, D., et al.
   *The Diabetes Technology Society Error Grid and Trend Accuracy Matrix for
   Glucose Monitors.* Journal of Diabetes Science and Technology 18(6),
-  1346–1361 (2024). doi:10.1177/19322968241275701 — the DTS Error Grid, whose
-  five zones are contours of the risk function fitted to the Surveillance Error
-  Grid. The grid is in the public domain. It is defined for glucose monitors,
-  where reference and monitor are simultaneous; scoring a forecast against the
-  truth at its horizon is the same substitution made here for Clarke, and is not
-  a use the source sanctions.
+  1346–1361 (2024). doi:10.1177/19322968241275701 — DTS Error Grid (public
+  domain): five risk-function contours fitted to the Surveillance Error Grid.
+  Defined for simultaneous monitor and reference; scoring a forecast against
+  truth at its horizon is the same substitution made for Clarke, and not one the
+  source sanctions.
 - Sivananthan, S., Naumova, V., Dalla Man, C., Facchinetti, A., Renard, E.,
   Cobelli, C., and Pereverzyev, S. V. *Assessment of blood glucose predictors:
   the prediction-error grid analysis.* Diabetes Technology & Therapeutics 13(8),
-  787–796 (2011). doi:10.1089/dia.2011.0033 — PRED-EGA, the grid built for
-  predictors rather than monitors. Not implemented here.
+  787–796 (2011). doi:10.1089/dia.2011.0033 — PRED-EGA, for predictors. Not
+  implemented.
 
 **Objective**
 
@@ -825,19 +689,19 @@ alone.
 - Cuturi, M., and Blondel, M. *Soft-DTW: a Differentiable Loss Function for
   Time-Series.* ICML 2017. arXiv:1703.01541.
 - Blondel, M., Mensch, A., and Vert, J.-P. *Differentiable Divergences Between
-  Time Series.* AISTATS 2021. arXiv:2010.08354 — the soft-DTW divergence form,
-  which is zero at a perfect match.
+  Time Series.* AISTATS 2021. arXiv:2010.08354 — soft-DTW divergence, zero at a
+  perfect match.
 - Kendall, A., Gal, Y., and Cipolla, R. *Multi-Task Learning Using Uncertainty
   to Weigh Losses for Scene Geometry and Semantics.* CVPR 2018.
-  arXiv:1705.07115 — the learned loss weighting.
+  arXiv:1705.07115 — learned loss weighting.
 - Koenker, R., and Bassett, G. *Regression Quantiles.* Econometrica 46(1),
-  33–50 (1978). doi:10.2307/1913643 — the pinball loss.
+  33–50 (1978). doi:10.2307/1913643 — pinball loss.
 
 **Architecture and optimisation**
 
 - Nie, Y., Nguyen, N. H., Sinthong, P., and Kalagnanam, J. *A Time Series is
   Worth 64 Words: Long-term Forecasting with Transformers.* ICLR 2023.
-  arXiv:2211.14730 — patch-token time-series transformers.
+  arXiv:2211.14730 — patch tokens.
 - Su, J., Lu, Y., Pan, S., Murtadha, A., Wen, B., and Liu, Y. *RoFormer:
   Enhanced Transformer with Rotary Position Embedding.* Neurocomputing 568
   (2024). arXiv:2104.09864 — RoPE.
@@ -851,12 +715,11 @@ alone.
   Bernstein, J. *Muon: An optimizer for hidden layers in neural networks.*
   (2024). <https://kellerjordan.github.io/posts/muon/>
 - Defazio, A. *Why Gradients Rapidly Increase Near the End of Training.*
-  arXiv:2506.02285 (2025) — the AdamC schedule-aware weight-decay correction.
+  arXiv:2506.02285 (2025) — AdamC.
 - Loshchilov, I., and Hutter, F. *Decoupled Weight Decay Regularization.* ICLR
   2019. arXiv:1711.05101 — AdamW.
 - Abnar, S., and Zuidema, W. *Quantifying Attention Flow in Transformers.* ACL
-  2020. arXiv:2005.00928 — attention rollout, the layer composition behind the
-  GUI's attention strip.
+  2020. arXiv:2005.00928 — attention rollout (GUI strip).
 
 **Calibration**
 
@@ -869,12 +732,12 @@ alone.
 
 ## Related projects
 
-- **[polyphemus-sim](https://github.com/0xdeadf1sh/polyphemus-sim)** — the behavioural
-  simulator that generates this model's pretraining corpus.
-- **[polyphemus-android](https://github.com/0xdeadf1sh/polyphemus-android)** — the Android app that
-  runs the exported artifact on-device against a live CGM feed.
-- **[polyphemus-common](https://github.com/0xdeadf1sh/polyphemus-common)** — the shared
-  specification the three projects are built against.
+- **[polyphemus-sim](https://github.com/0xdeadf1sh/polyphemus-sim)** — the
+  simulator behind the pretraining corpus.
+- **[polyphemus-android](https://github.com/0xdeadf1sh/polyphemus-android)** — runs
+  the exported artifact on-device against a live CGM feed.
+- **[polyphemus-common](https://github.com/0xdeadf1sh/polyphemus-common)** — the
+  shared specification the three projects are built against.
 
 
 ## License
