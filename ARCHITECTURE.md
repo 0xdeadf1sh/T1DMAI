@@ -1,10 +1,8 @@
 # T1DMAI architecture
 
 > [!CAUTION]
-> **Research and educational use only — not a medical device.** T1DMAI is a
-> research artifact with no clinical validation and no regulatory clearance. It
-> must not be used for medical, diagnostic, dosing, or treatment decisions. See
-> the [README](README.md) for the full disclaimer.
+> Research use only: not a medical device, not clinically validated, and never to be used for
+> treatment or insulin-dosing decisions.
 
 This document specifies the model and how it is trained: the tensors, the blocks,
 the heads, the loss, the optimiser, and what validation measures.
