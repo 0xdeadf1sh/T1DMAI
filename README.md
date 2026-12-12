@@ -1,21 +1,52 @@
-# T1DMAI
+<div align="center">
 
-> [!NOTE]
-> Most of the code in this repo was written by AI. If you don't like that, feel free to leave.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg">
+  <img alt="T1DMAI" src="assets/banner-light.svg" width="100%">
+</picture>
 
-This repo is a zoo. Here I train & test many blood glucose forecasting models (including my own)
-on both my own data and metabonet (public).
+**A model zoo for blood glucose forecasting, scored on one person's CGM record and on MetaboNet.**
 
-My model is a small transformer that forecasts blood glucose 2 hours ahead. I've made two variants: D16 DILATE and D16 MSE
-which use DILATE and MSE loss for training, respectively. D16 refers to the width of the model (16). They are both
-trained on synthetic traces, and then a LoRA adapter is added for light fine-tuning, but I also test them without the adapter.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB.svg?logo=python&logoColor=white)](requirements.txt)
+[![PyTorch 2.4+](https://img.shields.io/badge/PyTorch-2.4%2B-EE4C2C.svg?logo=pytorch&logoColor=white)](requirements.txt)
+[![Models on Hugging Face](https://img.shields.io/badge/Hugging%20Face-models-FFD21E.svg?logo=huggingface&logoColor=black)](https://huggingface.co/collections/0xdeadf1sh/blood-glucose-forecasters-6b1b92b696f0f35ccf34cbec)
+[![Dataset on Hugging Face](https://img.shields.io/badge/Hugging%20Face-dataset%20%28CC0%29-FFD21E.svg?logo=huggingface&logoColor=black)](https://huggingface.co/datasets/0xdeadf1sh/t1d-cgm-insulin-meals)
+![Research use only](https://img.shields.io/badge/status-research%20use%20only-lightgrey.svg)
 
-Feast thine eyes on some of their forecasts (these have been trained on synthetic traces, then fine-tuned with a LoRA adapter on my training split):
+[Main results](#1-main-results) |
+[Models](#3-models) |
+[Download](#4-download) |
+[Results](#7-results) |
+[Full tables](#10-full-tables) |
+[Published scores](#12-published-scores) |
+[Citation](#citation)
+
+</div>
+
+> [!CAUTION]
+> Research use only: not a medical device, not clinically validated, and never to be used for
+> treatment or insulin-dosing decisions.
+
+T1DMAI trains and tests 35 blood glucose forecasters, from persistence to foundation models, on
+two test sets: 35 days of my own CGM, insulin and meal records, and the public MetaboNet
+dataset [[2]](#13-references).
+
+The T1DMAI model itself is a small transformer that forecasts glucose 2 hours ahead. It comes in
+two variants, D16 DILATE and D16 MSE, trained with a DILATE and an MSE loss respectively; D16 is
+the model width. Both are pretrained on synthetic traces, then adapted with a LoRA adapter. Each
+is scored with and without the adapter.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-days-d16-dilate-1-dark.png">
   <img alt="T1DMAI D16 DILATE forecasting my glucose, test days block 1" src="screenshots/personal-days-d16-dilate-1.png">
 </picture>
+
+<sub>T1DMAI D16 DILATE (sim + LoRA) on test days 1-2 of my data: a 2 h forecast every 2 h, with
+50% and 90% quantile bands.</sub>
+
+<details>
+<summary>More forecasts: a second D16 DILATE block and two D16 MSE blocks</summary>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-days-d16-dilate-2-dark.png">
@@ -32,14 +63,12 @@ Feast thine eyes on some of their forecasts (these have been trained on syntheti
   <img alt="T1DMAI D16 MSE forecasting my glucose, test days block 2" src="screenshots/personal-days-d16-rmse-2.png">
 </picture>
 
-> [!CAUTION]
-> Research use only: not a medical device, not clinically validated, and never to be used for
-> treatment or insulin-dosing decisions.
+</details>
 
 ## Contents
 
-1. [Background](#1-background)
-2. [Main results](#2-main-results)
+1. [Main results](#1-main-results)
+2. [Background](#2-background)
 3. [Models](#3-models)
 4. [Download](#4-download)
 5. [Data](#5-data)
@@ -51,21 +80,12 @@ Feast thine eyes on some of their forecasts (these have been trained on syntheti
 11. [Reproduce](#11-reproduce)
 12. [Published scores](#12-published-scores)
 13. [References](#13-references)
+14. [Citation](#citation)
 
-## 1. Background
+## 1. Main results
 
-I have type 1 diabetes and I wanna know if I can train a BG forecasting model
-to help me with my daily management. To this end I've made some auxiliary tools:
-
-- [T1DMSIM](https://github.com/0xdeadf1sh/T1DMSIM) creates synthetic CGM traces since UVA/Padova was too slow on my laptop.
-- [T1DMDROID](https://github.com/0xdeadf1sh/T1DMDROID) runs the models on my phone, also has some neat functionality like reading BG from multiple CGMs at once.
-
-For evaluation, I use the recommendations by Jacobs et al., IEEE Reviews in Biomedical Engineering, 2024 [[1]](#13-references). It's a nice paper that you should probably read.
-
-## 2. Main results
-
-All models suck. On my data XGBoost is the best one but my own model comes close. On MetaboNet
-fine-tuned Timestral wins. More details below:
+On my data XGBoost has the lowest error, and T1DMAI D16 DILATE + LoRA is statistically tied with
+it. On MetaboNet fine-tuned Timestral 209M has the lowest error.
 
 1. On my data, D16 DILATE + LoRA comes 3rd of 35 (22.8), behind XGBoost and LightGBM
    (both 22.4). Wilcoxon over test days cannot tell it from the best model at any horizon.
@@ -94,6 +114,19 @@ fine-tuned Timestral wins. More details below:
 11. MiniRocket comes 10th on my data (24.0 at 60 min) and 13th on MetaboNet (34.6). At 90 and
     120 min on my data Wilcoxon cannot tell it from the best model. On MetaboNet it catches 1% of lows
     at 60 min.
+
+## 2. Background
+
+I have type 1 diabetes. This project tests whether a glucose forecasting model can be trained
+to support daily management. Two companion projects serve it:
+
+- [T1DMSIM](https://github.com/0xdeadf1sh/T1DMSIM) generates the synthetic CGM traces used for
+  pretraining, as a faster alternative to the UVA/Padova simulator.
+- [T1DMDROID](https://github.com/0xdeadf1sh/T1DMDROID) runs the models on an Android phone and
+  can read glucose from several CGMs at once.
+
+Evaluation follows the recommendations of Jacobs et al., IEEE Reviews in Biomedical Engineering,
+2024 [[1]](#13-references).
 
 ## 3. Models
 
@@ -182,6 +215,7 @@ causal one that sees past doses only. Each model card has its scores and figures
 | N-HiTS | Deep | [nhits-metabonet](https://huggingface.co/0xdeadf1sh/nhits-metabonet) |
 | Chronos-Bolt tiny, fine-tuned | Foundation | [chronos-bolt-tiny-ft-metabonet](https://huggingface.co/0xdeadf1sh/chronos-bolt-tiny-ft-metabonet) |
 | Chronos-Bolt mini, fine-tuned | Foundation | [chronos-bolt-mini-ft-metabonet](https://huggingface.co/0xdeadf1sh/chronos-bolt-mini-ft-metabonet) |
+
 ### Datasets
 
 [t1d-cgm-insulin-meals](https://huggingface.co/datasets/0xdeadf1sh/t1d-cgm-insulin-meals):
@@ -191,8 +225,8 @@ domain (CC0 1.0).
 ## 5. Data
 
 **My data.** 115 days from T1DMDROID: days 1 to 80 for training, 81 to 115 for testing.
-Note that the model sees future inputs like insulin & carbs. I should probably also
-train the adapters while withholding those inputs.
+Non-blind: the models see the insulin and carbs logged after the forecast moment
+([Terms](#9-terms)).
 
 | Source | Subjects | Person-days | Forecasts | CGM coverage % | Mean mg/dL | CV % | < 54 % | < 70 % | 70-180 % | > 180 % | > 250 % |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -244,6 +278,8 @@ closed-loop pumps whose future insulin reacts to glucose the model hasn't seen.
 
 ## 7. Results
 
+### Accuracy
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-rmse-dark.png">
   <img alt="RMSE per model on my data" src="screenshots/personal-rmse.png">
@@ -263,6 +299,8 @@ closed-loop pumps whose future insulin reacts to glucose the model hasn't seen.
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/metabonet-horizon-rmse-dark.png">
   <img alt="RMSE by horizon, MetaboNet" src="screenshots/metabonet-horizon-rmse.png">
 </picture>
+
+### Intervals and significance
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-ci-dark.png">
@@ -284,6 +322,8 @@ closed-loop pumps whose future insulin reacts to glucose the model hasn't seen.
   <img alt="Wilcoxon test over people against the lowest-RMSE model, MetaboNet" src="screenshots/metabonet-significance.png">
 </picture>
 
+### Spread and situations
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-spread-dark.png">
   <img alt="RMSE at 60 min per test day, my data" src="screenshots/personal-spread.png">
@@ -303,6 +343,8 @@ closed-loop pumps whose future insulin reacts to glucose the model hasn't seen.
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/metabonet-strata-dark.png">
   <img alt="RMSE at 60 min by situation, MetaboNet" src="screenshots/metabonet-strata.png">
 </picture>
+
+### Lows
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-horizon-hypo-sens-dark.png">
@@ -334,6 +376,8 @@ closed-loop pumps whose future insulin reacts to glucose the model hasn't seen.
   <img alt="Mean error when the real value is below 70 mg/dL, MetaboNet" src="screenshots/metabonet-horizon-hypo-bias.png">
 </picture>
 
+### DTS error grid
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-heat-dts-dark.png">
   <img alt="DTS error grid zone A by model and horizon, my data" src="screenshots/personal-heat-dts.png">
@@ -343,6 +387,8 @@ closed-loop pumps whose future insulin reacts to glucose the model hasn't seen.
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/metabonet-heat-dts-dark.png">
   <img alt="DTS error grid zone A by model and horizon, MetaboNet" src="screenshots/metabonet-heat-dts.png">
 </picture>
+
+### Band calibration
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-calibration-dark.png">
@@ -354,6 +400,8 @@ closed-loop pumps whose future insulin reacts to glucose the model hasn't seen.
   <img alt="Calibration of the T1DMAI bands at 60 min, MetaboNet" src="screenshots/metabonet-calibration.png">
 </picture>
 
+### Example forecasts
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-traces-dark.png">
   <img alt="Example forecasts on my data" src="screenshots/personal-traces.png">
@@ -363,6 +411,8 @@ closed-loop pumps whose future insulin reacts to glucose the model hasn't seen.
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/metabonet-traces-dark.png">
   <img alt="Example forecasts on MetaboNet" src="screenshots/metabonet-traces.png">
 </picture>
+
+### Clarke error grid
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-clarke-dark.png">
@@ -374,6 +424,8 @@ closed-loop pumps whose future insulin reacts to glucose the model hasn't seen.
   <img alt="Clarke error grid by horizon, MetaboNet" src="screenshots/metabonet-clarke.png">
 </picture>
 
+### LoRA on and off
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-paths-dark.png">
   <img alt="T1DMAI with LoRA on and off, my data" src="screenshots/personal-paths.png">
@@ -383,6 +435,8 @@ closed-loop pumps whose future insulin reacts to glucose the model hasn't seen.
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/metabonet-paths-dark.png">
   <img alt="T1DMAI with LoRA on and off, MetaboNet" src="screenshots/metabonet-paths.png">
 </picture>
+
+### Compute
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/personal-cost-dark.png">
@@ -415,8 +469,8 @@ closed-loop pumps whose future insulin reacts to glucose the model hasn't seen.
 ## 8. Limitations
 
 - My data is N=1 over 35 days.
-- The test sets differ a lot (in range 89% vs 75%, CV 28% vs 40%), so don't compare numbers
-  across them.
+- The test sets differ a lot (in range 89% vs 75%, CV 28% vs 40%), so numbers are not
+  comparable across them.
 - Lows are rare: 292 forecasts on my data, 8347 on MetaboNet.
 - T1DMAI fell back to the last reading on 0.7% of my forecasts and 0.4% on MetaboNet, including
   all 28 ShanghaiT1DM ones. The other models never fall back.
@@ -777,6 +831,17 @@ Chronos-Bolt (Zhang et al. 2026) and N-HiTS (Potosnak et al. 2025; Sergazinov et
 26. Su J, Ahmed M, Lu Y, Pan S, Bo W, Liu Y. RoFormer: Enhanced Transformer with Rotary Position Embedding. Neurocomputing 568:127063, 2024. <https://doi.org/10.1016/j.neucom.2023.127063>
 27. Mistral AI. Timestral. 2026. <https://mistral.ai/news/timestral/>
 28. Dempster A, Schmidt DF, Webb GI. MiniRocket: A Very Fast (Almost) Deterministic Transform for Time Series Classification. KDD 2021. <https://arxiv.org/abs/2012.08791>
+
+## Citation
+
+```bibtex
+@misc{t1dmai2026,
+  author       = {0xdeadf1sh},
+  title        = {{T1DMAI}: Blood Glucose Forecasting Benchmark and Model Zoo},
+  year         = {2026},
+  howpublished = {\url{https://github.com/0xdeadf1sh/T1DMAI}}
+}
+```
 
 ## License
 
