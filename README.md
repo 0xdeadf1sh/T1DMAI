@@ -2,7 +2,7 @@
 
 <img alt="polyphemus-ai" src="assets/banner.svg" width="100%">
 
-**A model zoo for blood glucose forecasting, scored on one person's CGM record and on MetaboNet.**
+**A model zoo for blood glucose forecasting.**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB.svg?logo=python&logoColor=white)](requirements.txt)
