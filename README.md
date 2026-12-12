@@ -118,7 +118,7 @@ I have type 1 diabetes. This project tests whether a glucose forecasting model c
 to support daily management. Two companion projects serve it:
 
 - [T1DMSIM](https://github.com/0xdeadf1sh/T1DMSIM) generates the synthetic CGM traces used for
-  pretraining, as a faster alternative to the UVA/Padova simulator.
+  pretraining, by driving the UVA/Padova model with simulated patient behaviour.
 - [Polyphemus](https://github.com/0xdeadf1sh/Polyphemus) runs the models on an Android phone and
   can read glucose from several CGMs at once.
 
