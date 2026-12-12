@@ -33,18 +33,18 @@ htmlcov/
 # Claude Code local state (personal paths, permissions)
 .claude/
 
-# --- Model weights (shipped out-of-band, e.g. GitHub Releases — not in git) ---
+# --- Model weights (not in git) ---
 *.pt
 *.pth
 checkpoints/
 checkpoints_blind/
 
-# --- Exported runtime artifacts (regenerable from a checkpoint; keep exporters/*.py) ---
+# --- Exported runtime artifacts (shipped as GitHub Release assets; keep exporters/*.py) ---
 *.pte
 *.tflite
 exported/
 
-# --- Distribution archives (T1DMAI_models.tar.gz is ~1.9 GB; linked from the README) ---
+# --- Distribution archives ---
 *.tar.gz
 
 # --- Trained-model + report artifact trees (regenerable; keep the .py tools) ---
