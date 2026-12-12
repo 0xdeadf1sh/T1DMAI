@@ -24,16 +24,16 @@ def _get_stats():
 
 
 def _sim_clamps() -> tuple[float, float]:
-    import T1DMSIM.simulator as sim
+    import polyphemus_sim.simulator as sim
     return float(sim.BG_CLAMP_MIN), float(sim.BG_CLAMP_MAX)
 
 
 def test_standard_prediction():
     from inference import predict
-    from model import T1DMAI
+    from model import Polyphemus
     from config import PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES
 
-    model = T1DMAI()
+    model = Polyphemus()
     model.eval()
     stats = _get_stats()
     bg_min, bg_max = _sim_clamps()
@@ -63,10 +63,10 @@ def test_standard_prediction():
 def test_what_if_prediction():
     """The carb override routes to feat 1 through CHANNEL_TO_FEAT."""
     from inference import predict, predict_what_if
-    from model import T1DMAI
+    from model import Polyphemus
     from config import PREDICTION_PATCHES, PATCH_SIZE
 
-    model = T1DMAI()
+    model = Polyphemus()
     model.eval()
     stats = _get_stats()
 
@@ -97,10 +97,10 @@ def test_rolling_prediction():
     """The re-feed is BG-autoregressive only."""
     import pytest
     from inference import predict_rolling
-    from model import T1DMAI
+    from model import Polyphemus
     from config import PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES
 
-    model = T1DMAI()
+    model = Polyphemus()
     model.eval()
     stats = _get_stats()
     bg_min, bg_max = _sim_clamps()
@@ -176,10 +176,10 @@ def test_rolling_prediction():
 
 def test_bands_bracket_median():
     from inference import predict
-    from model import T1DMAI
+    from model import Polyphemus
     from config import PREDICTION_PATCHES, PATCH_SIZE
 
-    model = T1DMAI()
+    model = Polyphemus()
     model.eval()
     stats = _get_stats()
 
@@ -201,11 +201,11 @@ def test_predict_applies_the_stored_mondrian_delta():
     """calibrate_conformal stores (N_REGION_BINS, P*S, K); predict picks the window's bin."""
     import mondrian
     from inference import predict
-    from model import T1DMAI
+    from model import Polyphemus
     from config import PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES, QUANTILE_LEVELS
 
     torch.manual_seed(5)
-    model = T1DMAI().eval()
+    model = Polyphemus().eval()
     stats = _get_stats()
     context = _make_context()
     H, med = PREDICTION_PATCHES * PATCH_SIZE, QUANTILE_LEVELS.index(0.5)
@@ -231,10 +231,10 @@ def test_predict_applies_the_stored_mondrian_delta():
 def test_predict_return_time_contract():
     """``time_pred`` is raw logits, or ``None`` if the probe is off; the default call omits it."""
     from inference import predict
-    from model import T1DMAI
+    from model import Polyphemus
     from config import PREDICTION_PATCHES, TIME_PROBE_N_BINS, TIME_PROBE_ENABLED
 
-    model = T1DMAI()
+    model = Polyphemus()
     model.eval()
     stats = _get_stats()
 
@@ -264,10 +264,10 @@ def test_predict_return_time_contract():
 
 def test_predict_what_if_return_time_forwarded():
     from inference import predict_what_if
-    from model import T1DMAI
+    from model import Polyphemus
     from config import PREDICTION_PATCHES, PATCH_SIZE, TIME_PROBE_N_BINS, TIME_PROBE_ENABLED
 
-    model = T1DMAI()
+    model = Polyphemus()
     model.eval()
     stats = _get_stats()
 
@@ -295,10 +295,10 @@ def test_predict_what_if_return_time_forwarded():
 def test_predict_rolling_return_time_contract():
     """``time_pred`` here is ROLL 0's, ``(PREDICTION_PATCHES, TIME_PROBE_N_BINS)``."""
     from inference import predict_rolling
-    from model import T1DMAI
+    from model import Polyphemus
     from config import PREDICTION_PATCHES, TIME_PROBE_N_BINS, TIME_PROBE_ENABLED
 
-    model = T1DMAI()
+    model = Polyphemus()
     model.eval()
     stats = _get_stats()
 

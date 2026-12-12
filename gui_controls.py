@@ -370,7 +370,7 @@ class ModalWindow:
 
 HELP_SECTIONS: list[tuple[str, list[str]]] = [
     ("Overview", [
-        "T1DMAI predicts blood-glucose trajectories from recent context.",
+        "Polyphemus predicts blood-glucose trajectories from recent context.",
         "The chart shows the model's input window (highlighted blue) and",
         "the prediction zone (darker, right of NOW). The model reads the",
         "whole context window; the chart opens on its last 24 h — scroll to",

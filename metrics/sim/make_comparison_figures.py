@@ -1,4 +1,4 @@
-"""In-domain T1DMSIM figures: simulated CGM vs predicted BG, given announced doses.
+"""In-domain polyphemus-sim figures: simulated CGM vs predicted BG, given announced doses.
 Run:  CUDA_VISIBLE_DEVICES="" python metrics/sim/make_comparison_figures.py"""
 from __future__ import annotations
 
@@ -69,11 +69,11 @@ def main():
             ex['band_hi'] = b[:plen, _HI_IDX]
         examples.append(ex)
     trajectory_grid(examples, os.path.join(figdir, 'sim_trajectories.png'),
-                    'T1DMSIM: simulated CGM vs predicted BG (example test windows)')
+                    'polyphemus-sim: simulated CGM vs predicted BG (example test windows)')
     parity_scatter(pred, true, os.path.join(figdir, 'sim_parity.png'),
-                   'T1DMSIM: predicted vs true BG (test windows)')
+                   'polyphemus-sim: predicted vs true BG (test windows)')
     clarke_grid(pred, true, os.path.join(figdir, 'sim_clarke.png'),
-                'T1DMSIM: Clarke Error Grid (test windows)')
+                'polyphemus-sim: Clarke Error Grid (test windows)')
     print(f"  {len(rows)} windows → 3 figures")
     print("done")
 

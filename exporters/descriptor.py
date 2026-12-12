@@ -15,7 +15,7 @@ from normalization import CHANNEL_NAMES, LOG_RATIO_REFS, RISK_SPACE_CHANNELS, SP
 
 # Kovatchev constants imported, not hardcoded, so Rust f/f_inv can't drift; checkpoint stores none.
 from utils import _KOVATCHEV_SCALE, _KOVATCHEV_POWER, _KOVATCHEV_OFFSET
-from T1DMSIM.simulator import BG_CLAMP_MIN as _BG_CLAMP_MIN, BG_CLAMP_MAX as _BG_CLAMP_MAX
+from polyphemus_sim.simulator import BG_CLAMP_MIN as _BG_CLAMP_MIN, BG_CLAMP_MAX as _BG_CLAMP_MAX
 
 
 def _channel_spec(name: str) -> dict[str, Any]:
@@ -244,7 +244,7 @@ def _sim_reference_metrics(checkpoint: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "source": "sim-validation",
-        "note": "held-out simulator validation at the exported checkpoint (T1DMAI "
+        "note": "held-out simulator validation at the exported checkpoint (Polyphemus"
                 "train.py); reference only, not on-device realized accuracy",
         "horizons_min": list(_HORIZONS_MIN),
         "rmse_mgdl": [r("bg_rmse_30"), r("bg_rmse_60"), r("bg_rmse_120")],

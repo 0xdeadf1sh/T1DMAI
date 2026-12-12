@@ -32,7 +32,7 @@ COHORTS = ('sim',)
 HORIZONS = ('30', '60', '120')
 SWEEP_HORIZONS = ('30', '60', '120', '180', '240', '300', '360', '420', '480')
 
-VARIANT_LABEL = {'sim': 'sim — trained on T1DMSIM'}
+VARIANT_LABEL = {'sim': 'sim — trained on polyphemus-sim'}
 VARIANT_SHORT = {'sim': 'sim'}
 SIZE_LABEL = {s: s for s in SIZES}
 
@@ -40,7 +40,7 @@ SIZE_COLOR = dict(zip(SIZES, fs.DOSE_CARB[1:1 + len(SIZES)]))
 # Variant is categorical. Used only where the source is not also a hue.
 VARIANT_COLOR = dict(zip(VARIANTS, fs.SERIES))
 COHORT_COLOR = dict(fs.COHORT, sim=fs.REFERENCE)
-COHORT_LABEL = dict(fs.COHORT_LABEL, sim='T1DMSIM')
+COHORT_LABEL = dict(fs.COHORT_LABEL, sim='polyphemus-sim')
 
 
 
@@ -155,10 +155,11 @@ def loglog_fit(x: list[float], y: list[float]) -> dict[str, float]:
 def load_params() -> dict[str, dict[str, Any]]:
     """Parameter count and architecture provenance, read from the checkpoints."""
     import torch
+    from utils import best_checkpoint
     out: dict[str, dict[str, Any]] = {}
     for size in SIZES:
         rec: dict[str, Any] = {'n_params': None}
-        path = os.path.join(MODEL_ROOT, size, 'checkpoints', 't1dmai_best.pt')
+        path = best_checkpoint(os.path.join(MODEL_ROOT, size, 'checkpoints'))
         if os.path.exists(path):
             ck = torch.load(path, map_location='cpu', weights_only=False)
             sd = ck.get('model_state_dict') or {}

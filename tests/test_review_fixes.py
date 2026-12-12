@@ -44,7 +44,7 @@ def test_submission_plan_refuses_an_anchor_gap_bridged_from_the_zone():
 def test_conformal_delta_cannot_push_a_band_past_the_physical_range():
     from inference import _apply_conformal
     from config import PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES, QUANTILE_LEVELS
-    from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+    from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
 
     med = QUANTILE_LEVELS.index(0.5)
     ramp = torch.linspace(-150.0, 150.0, N_QUANTILES)
@@ -86,7 +86,7 @@ def test_every_evaluation_loader_refuses_a_blind_checkpoint(tmp_path):
     import os
     import config
     from data import MASKED_CHANNEL_POLICY_BLIND
-    from model import T1DMAI
+    from model import Polyphemus
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     for sub in ("metrics", os.path.join("metrics", "sim")):
         sys.path.insert(0, os.path.join(root, sub))
@@ -95,7 +95,7 @@ def test_every_evaluation_loader_refuses_a_blind_checkpoint(tmp_path):
     from metrics.core import report
 
     path = str(tmp_path / "blind.pt")
-    torch.save({"model_state_dict": T1DMAI().state_dict(),
+    torch.save({"model_state_dict": Polyphemus().state_dict(),
                 "input_layout": config.INPUT_LAYOUT,
                 "training_config": {"masked_channel_policy": MASKED_CHANNEL_POLICY_BLIND}},
                path)
@@ -126,12 +126,12 @@ def test_checkpoint_loss_knobs_are_read_back(monkeypatch):
     import config
     import finetune
     import train
-    from model import T1DMAI
+    from model import Polyphemus
 
     for k in ("MEDIAN_LOSS", "MSE_ALPHA", "CURVATURE_LAMBDA", "INPUT_LAYOUT"):
         monkeypatch.setattr(config, k, getattr(config, k))
     monkeypatch.setenv(config.INPUT_LAYOUT_ENV, config.INPUT_LAYOUT)
-    ckpt = {"model_state_dict": T1DMAI().state_dict(), "arch_version": config.ARCH_VERSION,
+    ckpt = {"model_state_dict": Polyphemus().state_dict(), "arch_version": config.ARCH_VERSION,
             "input_layout": config.INPUT_LAYOUT,
             "training_config": {"median_loss": "dts", "mse_alpha": 0.25,
                                 "curvature_lambda": 0.5}}

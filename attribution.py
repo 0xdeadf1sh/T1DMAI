@@ -11,7 +11,7 @@ import torch
 
 from config import N_INPUT_FEATURES, PREDICTION_PATCHES
 from data import BG_MASKED_FEAT
-from model import T1DMAI
+from model import Polyphemus
 from normalization import CHANNEL_NAMES
 from utils import kovatchev_f
 
@@ -39,7 +39,7 @@ class Attribution:
 
 
 @contextmanager
-def capture_attention(model: T1DMAI) -> Generator[list[list[torch.Tensor]], None, None]:
+def capture_attention(model: Polyphemus) -> Generator[list[list[torch.Tensor]], None, None]:
     """Arm every block's attention tap; disarmed on exit, exception or not.
     Yields one list per layer, each holding the ``(B, H, T, T)`` weights of every forward inside."""
     attn_modules = [block.attn for block in model.blocks]
@@ -108,7 +108,7 @@ def _anchor_term(
 
 
 def explain(
-    model: T1DMAI,
+    model: Polyphemus,
     context: torch.Tensor,
     normalization_stats: dict[str, dict[str, float]],
     overrides: dict[int, torch.Tensor] | None = None,

@@ -1,4 +1,4 @@
-"""Report assembly for the in-domain T1DMSIM evaluation: README/JSON renderer and figure driver."""
+"""Report assembly for the in-domain polyphemus-sim evaluation: README/JSON renderer, figures."""
 from __future__ import annotations
 
 import math
@@ -16,10 +16,10 @@ from config import (
     HYPO_ALARM_QUANTILE_TAU, HYPER_ALARM_QUANTILE_TAU,
 )
 from data import check_eval_checkpoint
-from model import T1DMAI
+from model import Polyphemus
 from normalization import load_normalization_stats
 from inference import predict, predict_rolling
-from utils import time_of_day_decode_bins
+from utils import best_checkpoint, time_of_day_decode_bins
 from .run_eval import _make_night_overrides_fn
 from .calibrate import _future_overrides, CTX_STEPS, PRED_STEPS
 from .features import build_feature_stack, context_window, smoothed_cgm
@@ -34,7 +34,7 @@ EXCURSION_TARGET_HYPER_PRECISION = (0.80, 0.10, 0.40)
 
 # three levels up; two reaches metrics/ and fails silently
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-CKPT = os.path.join(_ROOT, 'checkpoints', 't1dmai_best.pt')
+CKPT = best_checkpoint(os.path.join(_ROOT, 'checkpoints'))
 
 
 
@@ -42,7 +42,7 @@ def load_model(device, path: str = CKPT):
     """Load a checkpoint (EMA shadow merged over the live weights) -> (model, stats, step)."""
     ckpt = torch.load(path, map_location=device, weights_only=True)
     check_eval_checkpoint(ckpt, path)
-    m = T1DMAI().to(device)
+    m = Polyphemus().to(device)
     sd = ckpt['model_state_dict']
     ema = ckpt.get('model_ema_state_dict')
     merged = {k: ema.get(k, v) for k, v in sd.items()} if ema else dict(sd)
@@ -347,7 +347,7 @@ def _validation_section(res: dict) -> str:
 
 def _band_series_label(median_curve: list[float] | None, suffix: str = "") -> str:
     """Legend label for the band-scored RMSE series; qualified when median-line is also drawn."""
-    base = f"T1DMAI{suffix}"
+    base = f"Polyphemus{suffix}"
     return f"{base} (band-scored)" if median_curve is not None else base
 
 
@@ -411,16 +411,16 @@ _SIM_METRIC_DEFS = f"""## Metric definitions
 
 
 def render_sim_readme(R: dict) -> str:
-    """Public README for the in-domain T1DMSIM report — numbers only."""
+    """Public README for the in-domain polyphemus-sim report — numbers only."""
     s = R['sim']
     meta = R.get('_meta', {})
     step = meta.get('step')
     step_line = (f" The checkpoint evaluated here is at training step {step:,} (training was "
                  f"ongoing at generation time)." if step else "")
-    return f"""# T1DMAI on the T1DMSIM simulator — in-domain reference
+    return f"""# Polyphemus on the polyphemus-sim simulator — in-domain reference
 
-This report tabulates the T1DMAI model's blood-glucose-prediction metrics on fresh
-patients drawn from the T1DMSIM behavioral simulator — the model's **training
+This report tabulates the Polyphemus model's blood-glucose-prediction metrics on fresh
+patients drawn from the polyphemus-sim behavioral simulator — the model's **training
 distribution**, so it is an in-domain reference rather than a measure of
 generalisation. It reports numbers only and draws no judgement of relative
 quality.{step_line}
@@ -446,7 +446,7 @@ quality.{step_line}
 
 {_SIM_METRIC_DEFS}
 
-## T1DMSIM
+## polyphemus-sim
 
 Calibration windows: {s['n_cal_windows']}; test windows: {s['n_test_windows']}; patients: {s['n_patients']}.
 
@@ -472,9 +472,9 @@ forecast). The BG panels are the announced-event median forecast. RMSE-by-horizo
 (hour-by-hour) vs persistence is in `figures/rmse_vs_horizon.png`, carrying both the
 band-scored and the median-line series.
 
-![T1DMSIM — simulated CGM vs predicted BG, example windows](figures/sim_trajectories.png)
-![T1DMSIM — predicted vs true parity](figures/sim_parity.png)
-![T1DMSIM — Clarke Error Grid](figures/sim_clarke.png)
+![polyphemus-sim — simulated CGM vs predicted BG, example windows](figures/sim_trajectories.png)
+![polyphemus-sim — predicted vs true parity](figures/sim_parity.png)
+![polyphemus-sim — Clarke Error Grid](figures/sim_clarke.png)
 
 ## Caveats
 
@@ -517,12 +517,12 @@ def render_sim_figure(R: dict, path: str):
                 label=_band_series_label(med_w, ' window-mean'))
         ax.plot(hs, [m[str(h)]['rmse_persist_point'] for h in hs], ':', color='gray', label='persistence (point)')
     if med_p is not None:
-        ax.plot(hs, med_p, '--', color='C0', alpha=0.8, label='T1DMAI point (median line)')
+        ax.plot(hs, med_p, '--', color='C0', alpha=0.8, label='Polyphemus point (median line)')
     if med_w is not None:
-        ax.plot(hs, med_w, '--', color='C1', alpha=0.8, label='T1DMAI window-mean (median line)')
+        ax.plot(hs, med_w, '--', color='C1', alpha=0.8, label='Polyphemus window-mean (median line)')
     ax.set_xlabel('prediction horizon (min)'); ax.set_ylabel('RMSE (mg/dL)')
     ax.grid(alpha=0.3); ax.legend(fontsize=8)
-    ax.set_title('T1DMSIM blood-glucose RMSE vs horizon (in-domain)')
+    ax.set_title('polyphemus-sim blood-glucose RMSE vs horizon (in-domain)')
     fig.tight_layout(); fig.savefig(path, dpi=360); plt.close(fig)
 
 

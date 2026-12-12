@@ -1,4 +1,4 @@
-# T1DMAI architecture
+# polyphemus-ai architecture
 
 > [!CAUTION]
 > Research use only: not a medical device, not clinically validated, and never to be used for
@@ -11,7 +11,7 @@ It is **not** the inference contract. How a consumer loads a checkpoint and turn
 the head's raw output back into mg/dL — the three spaces, the exact Kovatchev
 constants, the quantile-assembly algebra, the decode recipe — is specified once
 for the whole suite in
-[`T1DMCOMMON/SPEC/inference.md`](https://github.com/0xdeadf1sh/T1DMCOMMON), and
+[`polyphemus-common/SPEC/inference.md`](https://github.com/0xdeadf1sh/polyphemus-common), and
 [`docs/INFERENCE.md`](docs/INFERENCE.md) maps it onto this repository. Where the
 two touch, that specification is authoritative and this document defers to it.
 
@@ -100,7 +100,7 @@ Derived, not settable:
 
 At the released defaults a patch is 30 minutes, the context runs 48–336 patches
 (24–168 h), and the horizon is 4 patches (2 h). The floor sits
-far above every autocorrelation length `T1DMSIM/diff/README.md` §0.5 measures,
+far above every autocorrelation length `polyphemus-sim/diff/README.md` §0.5 measures,
 covers one full basal cycle, and leaves ample context for the 8-hour
 nocturnal roll.
 
@@ -285,7 +285,7 @@ load-bearing, and memoizes nothing: the context length and any gaps vary per
 sample, and no cheap key identifies the masked set, so a memo would hand one
 sample's mask to another with no shape error. The mask reaches `scaled_dot_product_attention` as a **bool**
 (True = attend); a per-sample `(B, T, T)` mask gains the head axis in
-`T1DMAI.forward` before it gets there, since broadcasting aligns from the right
+`Polyphemus.forward` before it gets there, since broadcasting aligns from the right
 and would otherwise put the batch axis onto the head axis. Nothing additive is
 materialised per layer.
 
@@ -394,7 +394,7 @@ accumulation, which flattens the fan into one wide band after the first seam.
 
 A 2-layer SiLU MLP that classifies each horizon patch's absolute hour into
 `TIME_PROBE_N_BINS = 12` circular two-hour bins, whatever the forecast horizon:
-the clock's twelve bins are fixed by `T1DMCOMMON/SPEC/invariants.md` §6. It runs
+the clock's twelve bins are fixed by `polyphemus-common/SPEC/invariants.md` §6. It runs
 on every horizon patch, with no pooling. There is no clock input, so the hour has
 to be inferred from the trajectory.
 
@@ -621,8 +621,8 @@ then halves the optimizer state or restores from the EMA and continues.
 
 ### Checkpoints
 
-`t1dmai_best.pt` is written whenever `val_loss_total` reaches a new minimum.
-Periodic `t1dmai_step_{N}.pt` snapshots are independent of it. Each checkpoint
+`polyphemus_best.pt` is written whenever `val_loss_total` reaches a new minimum.
+Periodic `polyphemus_step_{N}.pt` snapshots are independent of it. Each checkpoint
 carries its architecture in `training_config`, plus the normalization
 statistics, the EMA shadow, the weighting module, and the `arch_version`
 (`risk-v7`) / `loss_schema` provenance tags; a resume and the exporter's
@@ -812,13 +812,13 @@ simulator at 240 cache-row boundaries, behaviour off, against an undosed twin
 carrying identical noise; it divides the difference at 120 minutes by the dose's
 logged curve mass inside the horizon, as the probe does (mg/dL per gram; insulin
 per unit times ICR), and writes the median with its 10th and 90th
-percentiles to `sim_dose_reference.json`, stamped with the T1DMSIM commit it was
+percentiles to `sim_dose_reference.json`, stamped with the polyphemus-sim commit it was
 measured on. The table reads every `ref` from that file and prints `ref unknown`
 where the file is absent. The same script measures the noise-free expected tail's
 roughness — the four arms run with the simulator's generator replaced by one whose
 normal draws are their own mean — and `median_roughness` and its far-patch
 companion are targeted at that figure rather than a fixed bar. Regenerate it after
-any T1DMSIM change:
+any polyphemus-sim change:
 
 ```bash
 python sim_dose_reference.py --rows 240 --workers 8
@@ -936,7 +936,7 @@ than a signal.
 
 The statistics can come from `python normalization.py`, which simulates a pool of
 independent patients and accumulates with Welford's algorithm, or from
-`T1DMSIM/cache_simulator.py`, which emits them beside `meta.json` when a cache is
+`polyphemus-sim/cache_simulator.py`, which emits them beside `meta.json` when a cache is
 built. Both produce the same three pairs in the same space.
 
 The pool must match the distribution the model actually trains on — the same
@@ -955,11 +955,11 @@ produce.
 ## Simulator cache
 
 The simulator is a Python loop and is the dominant per-batch cost, so on a fast
-GPU it starves the device. `T1DMSIM/cache_simulator.py` pre-generates a pool of
-post-warmup trajectories once; `T1DMDataset(cache_path=...)` then reads rows
+GPU it starves the device. `polyphemus-sim/cache_simulator.py` pre-generates a pool of
+post-warmup trajectories once; `PolyphemusDataset(cache_path=...)` then reads rows
 instead of simulating. No pool ships with this repository; each is built locally,
 and the build writes a `DATASET.md` into the pool directory recording that pool's
-geometry, glycemic mix and per-channel storage. The pools T1DMSIM published
+geometry, glycemic mix and per-channel storage. The pools polyphemus-sim published
 before the counterfactual tails are rejected by the loader.
 
 **Row geometry (`SPEC/cache.md`).** A row is `context_steps` of behaviour-on
@@ -984,7 +984,7 @@ into a compressed array would force a decompress–modify–recompress per row. 
 directory is renamed into place only after every channel has flushed, so a
 crashed build is never loadable.
 
-**Validation on load.** `T1DMDataset.__init__` checks the cache format, the
+**Validation on load.** `PolyphemusDataset.__init__` checks the cache format, the
 channel list, the tail geometry and its arm order, the warmup hours, `dt_minutes`
 and the uniform-sample probability against the runtime config, and raises rather
 than train on divergent data. The geometry is read off the cache's own keys, never

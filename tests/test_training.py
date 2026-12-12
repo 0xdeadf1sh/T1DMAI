@@ -67,7 +67,7 @@ def test_soft_dtw_grads_and_gamma_sweep():
         x.grad = None
 
     # the widest cell cost is (f(BG_CLAMP_MAX) - f(BG_CLAMP_MIN))^2
-    from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+    from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
     from utils import kovatchev_f
     r_lo, r_hi = kovatchev_f(
         torch.tensor([float(BG_CLAMP_MIN), float(BG_CLAMP_MAX)])).tolist()
@@ -267,7 +267,7 @@ def test_risk_total_loss_f_applied_once_and_finite():
     from risk_loss import risk_total_loss, KendallGalWeighting
     from config import (PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES, QUANTILE_LEVELS)
     from utils import assemble_quantiles, spread_growth_init, spread_growth_table
-    import T1DMSIM.simulator as sim
+    import polyphemus_sim.simulator as sim
 
     B, P, S = 2, PREDICTION_PATCHES, PATCH_SIZE
     torch.manual_seed(0)
@@ -371,7 +371,7 @@ def test_offset_sampler_zero():
 
 def test_resume_data_alignment():
     """After a resume the dataset is indexed from the resumed step, not step 0."""
-    from data import T1DMDataset
+    from data import PolyphemusDataset
     from train import _OffsetSampler
     from utils import compute_patient_seed
 
@@ -381,7 +381,7 @@ def test_resume_data_alignment():
     resume_step = 15
 
     stats = _get_stats()
-    dataset = T1DMDataset(
+    dataset = PolyphemusDataset(
         master_seed=master_seed,
         total_steps=total_steps,
         batch_size=batch_size,
@@ -400,11 +400,11 @@ def test_resume_data_alignment():
 
 
 def test_checkpoint_save_load():
-    from model import T1DMAI
+    from model import Polyphemus
     from tests.forward_inputs import right_edge_inputs
     import os
 
-    model = T1DMAI()
+    model = Polyphemus()
     model.eval()
 
     B = 1
@@ -413,10 +413,10 @@ def test_checkpoint_save_load():
     with torch.no_grad():
         q1, m1 = model(patches, mask, anchor_bg)
 
-    path = '/tmp/test_checkpoint_t1dmai.pt'
+    path = '/tmp/test_checkpoint_polyphemus.pt'
     torch.save({'model_state_dict': model.state_dict()}, path)
 
-    model2 = T1DMAI()
+    model2 = Polyphemus()
     checkpoint = torch.load(path, weights_only=True)
     model2.load_state_dict(checkpoint['model_state_dict'])
     model2.eval()
@@ -432,11 +432,11 @@ def test_checkpoint_save_load():
 
 
 def test_muon_optimizer_step():
-    from model import T1DMAI
+    from model import Polyphemus
     from muon import Muon
     from tests.forward_inputs import right_edge_inputs
 
-    model = T1DMAI()
+    model = Polyphemus()
 
     initial_params = {name: p.clone() for name, p in model.named_parameters()}
 
@@ -526,12 +526,12 @@ def test_training_100_steps_loss_trend():
 
 def test_weight_decay_schedule_correction():
     """AdamC (arXiv 2506.02285): normalized Muon weight decay is scaled by gamma_t/gamma_max."""
-    from model import T1DMAI
+    from model import Polyphemus
     from risk_loss import KendallGalWeighting
     from train import _build_optimizers, _update_lr
     from config import MUON_WEIGHT_DECAY, ADAM_WEIGHT_DECAY
 
-    model = T1DMAI()
+    model = Polyphemus()
     weighting = KendallGalWeighting()
     muon_opt, adam_opt = _build_optimizers(
         model, weighting, muon_lr=0.02, adam_lr=0.003, muon_momentum=0.95)

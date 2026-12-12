@@ -1,6 +1,7 @@
 """Continuous Glucose-Error Grid Analysis (CG-EGA), mg/dL.
 Port of dotXem/CG-EGA (Kovatchev et al. 2004), not the paper; its deviations, some under-reporting
-danger, are in ../T1DMCOMMON/SPEC/invariants.md §6.3. Axes key off y_true; do not transpose."""
+danger, are in ../polyphemus-common/SPEC/invariants.md §6.3. Axes key off y_true; never transpose.
+"""
 from __future__ import annotations
 
 import numpy as np

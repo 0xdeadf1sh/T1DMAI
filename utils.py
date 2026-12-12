@@ -2,6 +2,7 @@
 
 import hashlib
 import math
+import os
 import warnings
 from contextlib import contextmanager
 from typing import Iterator, NamedTuple, Sequence
@@ -10,8 +11,15 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-import config  # noqa: F401  puts T1DMSIM on sys.path, which its padova import needs
-from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+import config  # noqa: F401  puts polyphemus_sim on sys.path, which its padova import needs
+from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+
+
+def best_checkpoint(ckpt_dir: str) -> str:
+    """``polyphemus_best.pt`` in ``ckpt_dir``; a pre-rename ``t1dmai_best.pt`` if only it exists."""
+    new = os.path.join(ckpt_dir, 'polyphemus_best.pt')
+    old = os.path.join(ckpt_dir, 't1dmai_best.pt')
+    return old if os.path.exists(old) and not os.path.exists(new) else new
 
 
 # f(40) = -sqrt(10), f(400) = +sqrt(10); the clamp is wider below 40, so the range is asymmetric.
@@ -62,7 +70,7 @@ def create_attention_mask(n_context: int, n_prediction: int) -> torch.Tensor:
 def kovatchev_f(g: torch.Tensor) -> torch.Tensor:
     """Kovatchev risk transform mg/dL (b) → risk (c). The PHYSICAL-FLOOR GUARD.
     Hard-asserts g >= BG_CLAMP_MIN-1e-3, so a z-space or risk-space batch trips it."""
-    from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+    from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
     assert (g >= BG_CLAMP_MIN - 1e-3).all(), (
         "kovatchev_f received a value below the physical BG floor "
         f"({BG_CLAMP_MIN} mg/dL) — likely a z-space value leaked into risk space: "
@@ -79,7 +87,7 @@ def kovatchev_f(g: torch.Tensor) -> torch.Tensor:
 
 def kovatchev_f_target(g: torch.Tensor) -> torch.Tensor:
     """TARGET-path f: clamp to [BG_CLAMP_MIN, BG_CLAMP_MAX], warn past a small tolerance."""
-    from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+    from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
     if (g < BG_CLAMP_MIN - 1e-3).any() or (g > BG_CLAMP_MAX + 1e-3).any():
         warnings.warn(
             "kovatchev_f_target clamped a target outside the physical BG range "
@@ -93,7 +101,7 @@ def kovatchev_f_target(g: torch.Tensor) -> torch.Tensor:
 
 def kovatchev_f_inv(r: torch.Tensor) -> torch.Tensor:
     """Inverse risk transform, risk (c) → mg/dL (b); the sole (c)→(b) helper."""
-    from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+    from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
     r_lo = _KOVATCHEV_SCALE * (math.log(BG_CLAMP_MIN) ** _KOVATCHEV_POWER - _KOVATCHEV_OFFSET)
     r_hi = _KOVATCHEV_SCALE * (math.log(BG_CLAMP_MAX) ** _KOVATCHEV_POWER - _KOVATCHEV_OFFSET)
     r = torch.nan_to_num(r, nan=r_lo, posinf=r_hi, neginf=r_lo)
@@ -113,7 +121,7 @@ def kovatchev_f_np(g: "np.ndarray") -> "np.ndarray":
 def kovatchev_f_inv_np(r: "np.ndarray") -> "np.ndarray":
     """NumPy ``kovatchev_f_inv``, guard for guard: risk (c) → mg/dL (b)."""
     import numpy as np
-    from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+    from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
     r_lo = _KOVATCHEV_SCALE * (math.log(BG_CLAMP_MIN) ** _KOVATCHEV_POWER - _KOVATCHEV_OFFSET)
     r_hi = _KOVATCHEV_SCALE * (math.log(BG_CLAMP_MAX) ** _KOVATCHEV_POWER - _KOVATCHEV_OFFSET)
     r = np.nan_to_num(r, nan=r_lo, posinf=r_hi, neginf=r_lo)
@@ -461,7 +469,7 @@ def assemble_quantiles(
     )
 
     # Clamp first: a CGM-noisy reading can sit above the ceiling; silences kovatchev_f's warning.
-    from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+    from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
     anchor = kovatchev_f(anchor_bg_mgdl.detach().clamp(BG_CLAMP_MIN, BG_CLAMP_MAX))
     anchor = anchor.reshape(B_, 1, 1)
     delta_med = head_raw[..., 0]
@@ -508,7 +516,7 @@ def last_bg_mgdl_from_context(
     step_idx: "torch.Tensor | Sequence[int] | None" = None,
 ) -> torch.Tensor:
     """Anchor BG (M,) mg/dL from the normalized context: z-unscale, then kovatchev_f_inv_np."""
-    from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+    from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
     import numpy as np
     assert context.ndim == 3, (
         f"context must be (n_ctx, PATCH_SIZE, N_INPUT_FEATURES), got {tuple(context.shape)}"

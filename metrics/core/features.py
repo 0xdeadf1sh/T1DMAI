@@ -7,8 +7,8 @@ from datetime import datetime
 
 import numpy as np
 
-import config  # noqa: F401  puts T1DMSIM on sys.path, which its padova import needs
-from T1DMSIM.simulator import (
+import config  # noqa: F401  puts polyphemus_sim on sys.path, which its padova import needs
+from polyphemus_sim.simulator import (
     gamma_curve, gi_gamma_params, DT_MINUTES, BOLUS_GAMMA_K, BOLUS_GAMMA_THETA, BOLUS_DIA_BASE_HOURS,
     MEAL_GI_MEAN_MAX, MEAL_GI_DISCIPLINE_SPAN,
 )
@@ -16,7 +16,7 @@ from config import PATCH_SIZE, N_INPUT_FEATURES
 from data import BG_MASKED_FEAT
 from normalization import CHANNEL_NAMES, SPARSE_LOG1P_CHANNELS, RISK_SPACE_CHANNELS
 from utils import kovatchev_f_np
-from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
 
 from .schema import Segment, GRID_MIN
 

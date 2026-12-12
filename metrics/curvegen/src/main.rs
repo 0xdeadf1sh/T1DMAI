@@ -1,6 +1,6 @@
 // Dump the insulin preset catalogue and each preset's per-5-min action curve as JSON.
 use serde_json::json;
-use t1dm_core::{insulin_preset_catalog, preset_curve, InsulinFamily};
+use polyphemus_core::{insulin_preset_catalog, preset_curve, InsulinFamily};
 
 /// A rapid curve's shape depends on the dose; this is SPEC/invariants.md §5's reference dose.
 const REFERENCE_UNITS: f64 = 5.0;

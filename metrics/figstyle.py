@@ -22,7 +22,7 @@ AXIS = '#c3c2b7'
 # Categorical slots 1-3, in fixed order. Never cycled, never rank-assigned.
 SERIES = ('#2a78d6', '#eb6834', '#1baf7a')
 COHORT = {'sim': SERIES[0]}
-COHORT_LABEL = {'sim': 'T1DMSIM', 'T1DMSIM': 'T1DMSIM'}
+COHORT_LABEL = {'sim': 'polyphemus-sim', 'polyphemus-sim': 'polyphemus-sim'}
 
 DOSE_CARB = ('#86b6ef', '#5598e7', '#2a78d6', '#1c5cab', '#104281')
 DOSE_INS = ('#f2905f', '#eb6834', '#cc5321', '#a03f18', '#752d11')
@@ -138,7 +138,7 @@ def rows(ax, labels: list[str]) -> None:
 
 def density_cmap():
     from matplotlib.colors import LinearSegmentedColormap
-    return LinearSegmentedColormap.from_list('t1dm_seq', SEQ)
+    return LinearSegmentedColormap.from_list('polyphemus_seq', SEQ)
 
 
 def cohort_legend(fig, dss, y: float = 0.975):

@@ -13,7 +13,7 @@ import numpy as np
 
 import finetune_data as fd
 from config import MIN_CONTEXT_PATCHES, PATCH_SIZE, PREDICTION_PATCHES
-from T1DMSIM.simulator import (
+from polyphemus_sim.simulator import (
     BASAL_KA_PER_HOUR, BASAL_KE_PER_HOUR, basal_curve, bateman_peak_min, bolus_pk_for_dose,
     gamma_curve, gamma_peak_min,
 )

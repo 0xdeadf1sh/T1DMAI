@@ -22,15 +22,15 @@ from config import (PATCH_SIZE, PREDICTION_PATCHES, MAX_CONTEXT_PATCHES,
                     TIME_PROBE_N_BINS)
 from normalization import load_normalization_stats
 from data import check_eval_checkpoint, require_curves_layout
-from model import T1DMAI
+from model import Polyphemus
 from metrics.core.horizons import FIGURE_HORIZON_HOURS
 from metrics.core.calibrate import _future_overrides, CTX_STEPS
 from metrics.core.features import build_feature_stack, context_window
 from metrics.core.schema import GRID_MIN, MIN_SEGMENT_STEPS
 from inference import predict, predict_rolling
-from utils import time_of_day_decode_bins
+from utils import best_checkpoint, time_of_day_decode_bins
 from clock_face import draw_clock_axis
-from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
 import protocols as PR
 
 
@@ -53,14 +53,14 @@ assert ANNOUNCE == tuple(CHANNEL_TO_FEAT), (
 # output channel → input feature: carb 0→1, insulin 1→2
 _ANNOUNCE_FEAT_IDX = {ch: CHANNEL_TO_FEAT[ch] for ch in ANNOUNCE}
 
-CKPT = os.path.join(ROOT, 'checkpoints', 't1dmai_best.pt')
+CKPT = best_checkpoint(os.path.join(ROOT, 'checkpoints'))
 
 
 def load_model(device, path: str = CKPT):
     """Load a checkpoint (EMA weights when present) -> (model, stats, step)."""
     ckpt = torch.load(path, map_location=device, weights_only=True)
     check_eval_checkpoint(ckpt, path)
-    m = T1DMAI().to(device)
+    m = Polyphemus().to(device)
     sd = ckpt['model_state_dict']
     ema = ckpt.get('model_ema_state_dict')
     m.load_state_dict({k: ema.get(k, v) for k, v in sd.items()} if ema else sd, strict=True)

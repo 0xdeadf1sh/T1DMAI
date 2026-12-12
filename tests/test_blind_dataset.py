@@ -92,13 +92,13 @@ def test_blind_withholds_every_dose_cell_of_a_masked_patch_and_nothing_else():
 
 def test_the_dataset_honours_the_flag_end_to_end():
     """A dataset that stored the flag and never passed it on satisfies every other test here."""
-    from data import BG_MASKED_FEAT, T1DMDataset, zero_dose_fill
+    from data import BG_MASKED_FEAT, PolyphemusDataset, zero_dose_fill
 
     stats = _get_stats()
     kw = dict(master_seed=BLIND_SEED, total_steps=4, batch_size=1,
               normalization_stats=stats, patient_uniform_sample_prob=0.0)
-    plain = T1DMDataset(**kw)[0]
-    blind = T1DMDataset(**kw, blind=True)[0]
+    plain = PolyphemusDataset(**kw)[0]
+    blind = PolyphemusDataset(**kw, blind=True)[0]
     fill = zero_dose_fill(stats)
 
     from config import PREDICTION_PATCHES
@@ -115,7 +115,7 @@ def test_the_dataset_honours_the_flag_end_to_end():
     for feat_idx in MASKABLE_FEATS:
         cells = b[bit, feat_idx::N_INPUT_FEATURES]
         assert torch.equal(cells, torch.full_like(cells, float(fill[feat_idx]))), (
-            f"T1DMDataset(blind=True) did not blind feat {feat_idx} — the flag is "
+            f"PolyphemusDataset(blind=True) did not blind feat {feat_idx} — the flag is "
             "stored but not threaded to the sample builder")
     # Three dose channels TOGETHER: a sparse channel with no event already carries normalize(0).
     dose_cols = [f for feat in MASKABLE_FEATS

@@ -7,15 +7,15 @@ from tests.forward_inputs import gap_inputs, right_edge_inputs
 
 
 def test_model_instantiation():
-    from model import T1DMAI
-    model = T1DMAI()
+    from model import Polyphemus
+    model = Polyphemus()
     assert model is not None
 
 
 def test_parameter_count():
     """A range, not a value: resize_model.py moves the count."""
-    from model import T1DMAI
-    model = T1DMAI()
+    from model import Polyphemus
+    model = Polyphemus()
     total = sum(p.numel() for p in model.parameters())
     print(f"\n[DUMP] model | total parameters: {total:,}")
     print(f"[DUMP] model | total parameters (M): {total / 1e6:.2f}M")
@@ -23,16 +23,16 @@ def test_parameter_count():
 
 
 def test_parameter_breakdown():
-    from model import T1DMAI
-    model = T1DMAI()
+    from model import Polyphemus
+    model = Polyphemus()
     print("\n[DUMP] model | parameter breakdown:")
     for name, param in model.named_parameters():
         print(f"  {name}: {param.shape} = {param.numel():,}")
 
 
 def test_old_heads_removed():
-    from model import T1DMAI
-    m = T1DMAI()
+    from model import Polyphemus
+    m = Polyphemus()
     for attr in ('channel_heads', 'trend_head', 'event_classifier',
                  'excursion_alarm_head', 'last_mdn', 'bg_correction_head',
                  'bg_roc_head'):
@@ -41,9 +41,9 @@ def test_old_heads_removed():
 
 
 def test_forward_shape():
-    from model import T1DMAI
+    from model import Polyphemus
     from config import PREDICTION_PATCHES, PATCH_SIZE, N_QUANTILES
-    model = T1DMAI()
+    model = Polyphemus()
     model.eval()
 
     B = 2
@@ -67,9 +67,9 @@ def test_forward_shape():
 
 
 def test_forward_with_a_context_gap_keeps_the_horizon_shape():
-    from model import T1DMAI
+    from model import Polyphemus
     from config import N_INPUT_FEATURES, PATCH_SIZE, N_QUANTILES, PREDICTION_PATCHES
-    model = T1DMAI().eval()
+    model = Polyphemus().eval()
 
     n_ctx = 16
     patches, attn_mask, anchor_bg = gap_inputs([[], [4, 5], [9]], n_ctx, seed=3)
@@ -90,8 +90,8 @@ def test_forward_with_a_context_gap_keeps_the_horizon_shape():
 
 
 def test_forward_no_nan():
-    from model import T1DMAI
-    model = T1DMAI()
+    from model import Polyphemus
+    model = Polyphemus()
     model.eval()
 
     B = 2
@@ -109,8 +109,8 @@ def test_forward_no_nan():
 
 def test_forward_anchor_required_and_validated():
     """``anchor_bg`` is a ``(B,)`` mg/dL tensor; z-space values sit below the physical floor."""
-    from model import T1DMAI
-    model = T1DMAI().eval()
+    from model import Polyphemus
+    model = Polyphemus().eval()
 
     B = 2
     patches, attn_mask, anchor_bg = right_edge_inputs(B, seed=2)
@@ -131,9 +131,9 @@ def test_forward_anchor_required_and_validated():
 
 def test_forward_variable_context():
     """``T`` is per batch, never ``MAX_SEQ_LEN``."""
-    from model import T1DMAI
+    from model import Polyphemus
     from config import PREDICTION_PATCHES, MIN_CONTEXT_PATCHES
-    model = T1DMAI()
+    model = Polyphemus()
     model.eval()
 
     short = right_edge_inputs(1, n_ctx=MIN_CONTEXT_PATCHES, seed=4)
@@ -167,9 +167,9 @@ def test_attention_mask_pred_bidirectional():
 
 
 def test_rope_positions():
-    from model import T1DMAI
+    from model import Polyphemus
     from config import PATCH_DIM, MAX_SEQ_LEN, MIN_CONTEXT_PATCHES, PREDICTION_PATCHES
-    model = T1DMAI()
+    model = Polyphemus()
     seq_lens = [
         MIN_CONTEXT_PATCHES + PREDICTION_PATCHES,
         2 * MIN_CONTEXT_PATCHES,
@@ -214,10 +214,10 @@ def test_rope_orthogonal_and_identity_at_pos0():
 
 
 def test_bidirectional_pred_forward_finite():
-    from model import T1DMAI
+    from model import Polyphemus
 
     torch.manual_seed(0)
-    model = T1DMAI().eval()
+    model = Polyphemus().eval()
     B = 3
     patches, attn_mask, anchor_bg = right_edge_inputs(B, seed=6)
     with torch.no_grad():
@@ -230,11 +230,11 @@ def test_bidirectional_pred_forward_finite():
 
 def test_init_median_is_persistence():
     """BG_HEAD_INIT_SCALE small with zero bias ⇒ median delta ≈ 0."""
-    from model import T1DMAI
+    from model import Polyphemus
     from utils import kovatchev_f
 
     torch.manual_seed(0)
-    m = T1DMAI().eval()
+    m = Polyphemus().eval()
     B = 4
     patches, attn_mask, anchor_bg = right_edge_inputs(B, seed=7)
     # a different anchor per row: the median must follow each row's own value
@@ -251,8 +251,8 @@ def test_init_median_is_persistence():
 
 def test_gradient_flow():
     """``time_head.*`` is off the forecast path; ``test_time_probe`` tests its isolation."""
-    from model import T1DMAI
-    model = T1DMAI()
+    from model import Polyphemus
+    model = Polyphemus()
 
     B = 2
     patches, attn_mask, anchor_bg = right_edge_inputs(

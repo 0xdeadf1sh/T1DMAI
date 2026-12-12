@@ -116,9 +116,9 @@ def main() -> None:
     _apply_checkpoint_dims(ckpt)
 
     import train
-    from data import (GAP_SCENARIOS, T1DMDataset, checkpoint_masked_channel_policy,
+    from data import (GAP_SCENARIOS, PolyphemusDataset, checkpoint_masked_channel_policy,
                       masked_channel_policy)
-    from model import T1DMAI
+    from model import Polyphemus
 
     if a.gap is not None and a.gap not in GAP_SCENARIOS:
         sys.exit(f'--gap {a.gap!r}: not one of {tuple(GAP_SCENARIOS)}')
@@ -144,14 +144,14 @@ def main() -> None:
 
     sd = ckpt['model_state_dict']
     ema = None if a.no_ema else ckpt.get('model_ema_state_dict')
-    model = T1DMAI().to(device)
+    model = Polyphemus().to(device)
     model.load_state_dict({k: ema.get(k, v) for k, v in sd.items()} if ema else sd, strict=True)
     weighting = KendallGalWeighting().to(device)
     weighting.load_state_dict(ckpt['weighting_state_dict'])
 
     tc = ckpt.get('training_config') or {}
     if a.backup is None:
-        dataset = T1DMDataset(
+        dataset = PolyphemusDataset(
             master_seed=master_seed + train.VAL_SEED_OFFSET,
             total_steps=a.n_windows,
             batch_size=1,

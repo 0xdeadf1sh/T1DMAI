@@ -123,7 +123,7 @@ def test_normalize_denormalize_roundtrip():
     stats = _get_stats()
     rng = np.random.default_rng(0)
     # non-negative: sparse path is log1p(max(x,0)); bg must sit in [BG_CLAMP_MIN,MAX], f clamps.
-    import T1DMSIM.simulator as sim
+    import polyphemus_sim.simulator as sim
     raw = rng.uniform(0.0, 50.0, size=(7, len(CHANNEL_NAMES))).astype(np.float32)
     bg_col = CHANNEL_NAMES.index('bg_absolute')
     raw[:, bg_col] = rng.uniform(
@@ -186,7 +186,7 @@ def test_bg_risk_roundtrip_and_last_bg_anchor():
 
 def test_dataset_shapes():
     """``(P, S)`` mg/dL targets, one row per horizon patch."""
-    from data import T1DMDataset
+    from data import PolyphemusDataset
     from config import (PREDICTION_PATCHES, PATCH_SIZE, PATCH_DIM,
                         N_INPUT_FEATURES, MIN_CONTEXT_PATCHES)
 
@@ -194,7 +194,7 @@ def test_dataset_shapes():
         "PATCH_DIM must be PATCH_SIZE*N_INPUT_FEATURES (the bit is the last feat, inside it)"
 
     stats = _get_stats()
-    dataset = T1DMDataset(master_seed=42, total_steps=10, batch_size=2, normalization_stats=stats)
+    dataset = PolyphemusDataset(master_seed=42, total_steps=10, batch_size=2, normalization_stats=stats)
     sample = dataset[0]
 
     required_keys = ['patches', 'targets', 'n_context_patches', 'bg_formula_data']
@@ -213,7 +213,7 @@ def test_dataset_shapes():
 
     assert targets.shape == (PREDICTION_PATCHES, PATCH_SIZE), \
         f"targets shape {targets.shape} != {(PREDICTION_PATCHES, PATCH_SIZE)}"
-    import T1DMSIM.simulator as sim
+    import polyphemus_sim.simulator as sim
     assert (targets >= sim.BG_CLAMP_MIN - 1e-3).all(), "BG target must be mg/dL (>= clamp floor)"
 
     bfd = sample['bg_formula_data']
@@ -302,11 +302,11 @@ def test_pick_pred_start_step_uniform():
 
 
 def test_collation_padding():
-    from data import T1DMDataset, collate_fn
+    from data import PolyphemusDataset, collate_fn
     from config import PREDICTION_PATCHES, PATCH_DIM
 
     stats = _get_stats()
-    dataset = T1DMDataset(master_seed=42, total_steps=10, batch_size=4, normalization_stats=stats)
+    dataset = PolyphemusDataset(master_seed=42, total_steps=10, batch_size=4, normalization_stats=stats)
 
     samples = [dataset[i] for i in range(4)]
     batch = collate_fn(samples)
@@ -339,7 +339,7 @@ def test_collation_padding():
 
 def test_next_window_batch_shape_and_space():
     """The pred zone of ``next_window`` must keep bg zeroed, or future bg leaks."""
-    from data import T1DMDataset, collate_fn
+    from data import PolyphemusDataset, collate_fn
     from config import (PREDICTION_PATCHES, PATCH_DIM, N_INPUT_FEATURES,
                         NON_MASKABLE_FEATS,
                         TIME_PROBE_ENABLED, TIME_PROBE_CROSS_WINDOW_WEIGHT)
@@ -349,7 +349,7 @@ def test_next_window_batch_shape_and_space():
 
     stats = _get_stats()
     B = 3
-    dataset = T1DMDataset(master_seed=42, total_steps=10, batch_size=B,
+    dataset = PolyphemusDataset(master_seed=42, total_steps=10, batch_size=B,
                           normalization_stats=stats)
     samples = [dataset[i] for i in range(B)]
 
@@ -372,7 +372,7 @@ def test_next_window_batch_shape_and_space():
     assert nw['valid'].shape == (B,) and nw['valid'].dtype == torch.bool
     assert nw['slot_hour'].shape == (B, PREDICTION_PATCHES)
     assert nw['attn_mask'].shape == (B, max_T, max_T) and nw['attn_mask'].dtype == torch.bool
-    import T1DMSIM.simulator as sim
+    import polyphemus_sim.simulator as sim
     from data import BG_MASKED_FEAT
     nw_bit = nw['patches'][..., BG_MASKED_FEAT::N_INPUT_FEATURES][..., 0] > 0.5
     assert bool(nw_bit[:, max_T - PREDICTION_PATCHES:].all()) and \

@@ -18,17 +18,17 @@ def _get_stats():
 
 def test_counterfactual_probe_smoke():
     from train import _run_counterfactual_probe
-    from model import T1DMAI
-    from data import T1DMDataset
+    from model import Polyphemus
+    from data import PolyphemusDataset
 
     stats = _get_stats()
     device = torch.device('cpu')
 
     # probe iterates min(len, VALIDATION_PROBE_N_PATIENTS)
-    val_dataset = T1DMDataset(master_seed=777, total_steps=4, batch_size=1,
+    val_dataset = PolyphemusDataset(master_seed=777, total_steps=4, batch_size=1,
                               normalization_stats=stats, cache_path=None)
 
-    model = T1DMAI().to(device)
+    model = Polyphemus().to(device)
     model.eval()
 
     result = _run_counterfactual_probe(model, val_dataset, stats, device)
@@ -84,7 +84,7 @@ def test_cf_ladder_rungs_carry_their_own_pk():
     """Each rung is its own dose-scaled curve; a gain divides by its mass inside the horizon."""
     from sim_dose_reference import _cf_bolus_curve, _CF_LADDER
     from config import CF_INSULIN_BOLUS_U, PREDICTION_PATCHES, PATCH_SIZE
-    from T1DMSIM.simulator import bolus_pk_for_dose
+    from polyphemus_sim.simulator import bolus_pk_for_dose
 
     ps = PREDICTION_PATCHES * PATCH_SIZE
     assert _CF_LADDER == (0.5, 1.0, 2.0)

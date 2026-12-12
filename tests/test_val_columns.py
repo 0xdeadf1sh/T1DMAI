@@ -8,8 +8,8 @@ import torch
 
 from config import PATCH_SIZE, PREDICTION_PATCHES, QUANTILE_LEVELS
 import data as data_mod
-from data import T1DMDataset
-from model import T1DMAI
+from data import PolyphemusDataset
+from model import Polyphemus
 from normalization import load_normalization_stats
 from risk_loss import KendallGalWeighting
 
@@ -68,12 +68,12 @@ def val_metrics(monkeypatch_module):
     monkeypatch_module.setattr(train, 'VALIDATION_N_PATIENTS', N_VAL)
     device = torch.device('cpu')
     stats = load_normalization_stats()
-    model = T1DMAI().to(device)
+    model = Polyphemus().to(device)
     weighting = KendallGalWeighting().to(device)
     kw = dict(master_seed=20_000_017, total_steps=N_VAL, batch_size=1,
               normalization_stats=stats, patient_uniform_sample_prob=0.0)
     return train._run_validation(
-        model, T1DMDataset(**kw), stats, device, weighting)
+        model, PolyphemusDataset(**kw), stats, device, weighting)
 
 
 @pytest.fixture(scope='module')
@@ -313,13 +313,13 @@ def test_the_jump_row_a_real_validation_reports_is_the_per_window_mean(monkeypat
     device = torch.device('cpu')
     stats = load_normalization_stats()
     torch.manual_seed(20_260_815)
-    model = T1DMAI().to(device)
+    model = Polyphemus().to(device)
     weighting = KendallGalWeighting().to(device)
     kw = dict(master_seed=20_000_017, total_steps=N_VAL, batch_size=1,
               normalization_stats=stats, patient_uniform_sample_prob=0.0)
-    ds = T1DMDataset(**kw)
+    ds = PolyphemusDataset(**kw)
 
-    metrics = train._run_validation(model, T1DMDataset(**kw), stats, device, weighting)
+    metrics = train._run_validation(model, PolyphemusDataset(**kw), stats, device, weighting)
     reported = metrics['tod_jump_h']
 
     from data import collate_fn
@@ -497,7 +497,7 @@ def test_the_checked_in_dose_reference_carries_every_key_the_table_reads():
     assert doc is not None, (
         f"{sim_dose_reference.REFERENCE_FILE} is absent or not "
         f"{sim_dose_reference.SCHEMA}: regenerate it with sim_dose_reference.py")
-    assert doc['t1dmsim_commit'], 'the reference does not name the T1DMSIM it was measured on'
+    assert doc['sim_commit'], 'the reference does not name the sim commit it was measured on'
     for key in sim_dose_reference.REFERENCE_KEYS:
         fig = sim_dose_reference.figure(doc, key)
         assert fig is not None, f'{key} carries no measured value'
@@ -506,7 +506,7 @@ def test_the_checked_in_dose_reference_carries_every_key_the_table_reads():
         if fig['p10'] is not None:
             assert float(fig['p10']) <= float(fig['p90']), f'{key} p10 above its p90'
     print(f"[DUMP] dose reference | {len(sim_dose_reference.REFERENCE_KEYS)} keys at "
-          f"T1DMSIM {doc['t1dmsim_commit'][:7]}, {doc['n_rows']} rows ✓")
+          f"polyphemus-sim {doc['sim_commit'][:7]}, {doc['n_rows']} rows ✓")
 
 
 def test_every_probe_ref_on_the_page_is_measured_not_a_literal():

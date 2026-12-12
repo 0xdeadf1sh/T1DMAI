@@ -79,7 +79,7 @@ def _apply_checkpoint_dims(ckpt: dict) -> None:
         "TIME_PROBE_N_BINS",
         "TIME_PROBE_BIN_HOURS",
     )
-    os.environ["T1DMAI_FINETUNE_CONFIG_PATCH"] = json.dumps(
+    os.environ["POLYPHEMUS_FINETUNE_CONFIG_PATCH"] = json.dumps(
         {k: getattr(config, k) for k in keys}
     )
 
@@ -335,10 +335,10 @@ def main() -> None:
         finetune_collate_fn,
     )
     from metrics.core.suite import band_project
-    from model import T1DMAI
+    from model import Polyphemus
     from normalization import CHANNEL_NAMES, load_normalization_stats
     from risk_loss import KendallGalWeighting, risk_total_loss
-    from T1DMSIM.simulator import BG_CLAMP_MIN
+    from polyphemus_sim.simulator import BG_CLAMP_MIN
     from train import _build_optimizers, _update_lr, _worker_init_fn
     from utils import ModelEMA, kovatchev_f_inv, time_of_day_bin_ce
 
@@ -394,7 +394,7 @@ def main() -> None:
     np.random.seed(args.seed)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = T1DMAI()
+    model = Polyphemus()
     if ckpt is None:
         init_from = "random"
     elif ckpt.get("model_ema_state_dict") is not None:
@@ -446,7 +446,7 @@ def main() -> None:
     cache = view(train_sources)
     eval_cache = view(test_sources)
     if args.val_days:
-        from T1DMSIM.simulator import DT_MINUTES
+        from polyphemus_sim.simulator import DT_MINUTES
 
         _hold_out_validation(cache, eval_cache, args.val_days * 24 * 60 // DT_MINUTES)
         assert eval_cache.subjects, f"--val-days {args.val_days}: no subject is long enough"

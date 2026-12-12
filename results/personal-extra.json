@@ -8404,7 +8404,7 @@
  ],
  "traces": {
   "key": "d16-dilate_lora1",
-  "label": "T1DMAI D16 DILATE (sim + LoRA)",
+  "label": "Polyphemus D16 DILATE (sim + LoRA)",
   "windows": [
    {
     "name": "Day 17",
@@ -196672,7 +196672,7 @@
  },
  "clarke": {
   "key": "d16-dilate_lora1",
-  "label": "T1DMAI D16 DILATE (sim + LoRA)",
+  "label": "Polyphemus D16 DILATE (sim + LoRA)",
   "h": {
    "30": {
     "t": [

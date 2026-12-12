@@ -69,13 +69,13 @@ def test_build_sample_no_reveal_mask_and_patch_width():
 def test_masked_patches_withhold_bg_and_announce_the_bit(monkeypatch):
     """No announce loop writes the bit, so at its 0.0 init a withheld patch reads as OBSERVED."""
     import config
-    from data import T1DMDataset, BG_MASKED_FEAT
+    from data import PolyphemusDataset, BG_MASKED_FEAT
     from config import PATCH_SIZE, N_INPUT_FEATURES, CHANNEL_TO_FEAT, PREDICTION_PATCHES
     from normalization import CHANNEL_NAMES, normalize
     monkeypatch.setattr(config, 'AUG_GAP_PROB', 0.0)
 
     stats = _get_stats()
-    dataset = T1DMDataset(master_seed=1234, total_steps=8, batch_size=1,
+    dataset = PolyphemusDataset(master_seed=1234, total_steps=8, batch_size=1,
                           normalization_stats=stats, cache_path=None)
 
     carb_feat = CHANNEL_TO_FEAT[0]
@@ -141,12 +141,12 @@ def test_masked_patches_withhold_bg_and_announce_the_bit(monkeypatch):
 def test_collate_no_reveal_mask(monkeypatch):
     """The announcement bit survives the left-pad, rebased onto the padded axis."""
     import config
-    from data import T1DMDataset, collate_fn, BG_MASKED_FEAT
+    from data import PolyphemusDataset, collate_fn, BG_MASKED_FEAT
     from config import PATCH_DIM, N_INPUT_FEATURES, PATCH_SIZE, PREDICTION_PATCHES
     monkeypatch.setattr(config, 'AUG_GAP_PROB', 0.0)
 
     stats = _get_stats()
-    dataset = T1DMDataset(master_seed=42, total_steps=8, batch_size=4,
+    dataset = PolyphemusDataset(master_seed=42, total_steps=8, batch_size=4,
                           normalization_stats=stats, cache_path=None)
     samples = [dataset[i] for i in range(4)]
     batch = collate_fn(samples)

@@ -7,7 +7,7 @@ import pyarrow.parquet as pq
 import zoo.run as run
 from config import QUANTILE_LEVELS
 from finetune_data import HORIZON_MINUTES, HORIZON_STEPS
-from T1DMSIM.simulator import BG_CLAMP_MAX, BG_CLAMP_MIN
+from polyphemus_sim.simulator import BG_CLAMP_MAX, BG_CLAMP_MIN
 from zoo.windows import ZONE, Windows
 
 MID = QUANTILE_LEVELS.index(0.5)

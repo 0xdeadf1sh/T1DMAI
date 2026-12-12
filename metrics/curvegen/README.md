@@ -7,14 +7,14 @@ per-five-minute action curve as JSON, for `metrics/whatif.py --insulin-curve-jso
 
 The what-if probe injects a bolus and asks whether the forecast falls. The curve
 it injects decides what the answer means. The catalogue is the insulin table of
-`../../../T1DMCOMMON/SPEC/invariants.md` §5, which `T1DMSIM` and the phone share.
+`../../../polyphemus-common/SPEC/invariants.md` §5, which `polyphemus-sim` and the phone share.
 
-`preset_curve` in `t1dm-core` resolves a preset to its curve. This binary links it
-and prints its output, so the probe consumes data and T1DMAI carries no formula.
+`preset_curve` in `polyphemus-core` resolves a preset to its curve. This binary links it
+and prints its output, so the probe consumes data and polyphemus-ai carries no formula.
 
 ## Use
 
-Needs a `Polyphemus` checkout beside this one and a Rust toolchain.
+Needs a `polyphemus-android` checkout beside this one and a Rust toolchain.
 
 ```sh
 cargo run --release > presets/all.json          # the whole catalogue

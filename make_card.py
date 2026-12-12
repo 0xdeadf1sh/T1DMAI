@@ -1,4 +1,4 @@
-"""Model-card figures for one T1DMAI run, from logs/ + checkpoints/ into figures/card_*.png."""
+"""Model-card figures for one Polyphemus run, from logs/ + checkpoints/ into figures/card_*.png."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from pathlib import Path
 import config
 # CGEGA_COLUMNS_TRUSTWORTHY gates the validation log's cgega_* columns; see its own comment
 from make_figures import CGEGA_COLUMNS_TRUSTWORTHY, selection_loss_key
+from utils import best_checkpoint
 
 import numpy as np
 import matplotlib as mpl
@@ -20,7 +21,7 @@ from matplotlib.patches import FancyBboxPatch, FancyArrowPatch, Rectangle
 
 REPO = Path(__file__).resolve().parent
 LOG_DIR = REPO / "logs"
-CKPT_PATH = REPO / "checkpoints" / "t1dmai_best.pt"
+CKPT_PATH = Path(best_checkpoint(str(REPO / "checkpoints")))
 OUT_DIR = REPO / "figures"
 METRICS_DIR = REPO / "metrics"
 
@@ -262,7 +263,7 @@ def _slot_name(cfg: dict) -> str:
 
 def card_overview(cfg: dict, summary: dict, total_params: int, arch: dict) -> None:
     fig, ax = _setup_card((13.0, 7.6))
-    y = _header(ax, "Model card", f"T1DMAI  ·  {_human_count(total_params)} parameter model",
+    y = _header(ax, "Model card", f"Polyphemus  ·  {_human_count(total_params)} parameter model",
                 "Encoder-only transformer for Type 1 diabetes behavioral-dynamics forecasting")
 
     # summary['best'][...] is None on an absent or all-NaN column, so format tolerantly
@@ -732,7 +733,7 @@ def card_training_recipe(cfg: dict) -> None:
     sections = [
         ("Data", NAVY,
          [
-             ("Source",            "on-the-fly T1DMSIM simulator (no held-out split)"),
+             ("Source",            "on-the-fly polyphemus-sim simulator (no held-out split)"),
              ("Patient sampling",  f"normal mix  +  {int(100*cfg['patient_uniform_sample_prob'])}% uniform-skill draws (tail oversampling)"),
              ("Simulator warmup",  f"{cfg['simulator_warmup_hours']:.0f} h discarded per run"),
              ("Total samples",     f"{_human_count(cfg['total_steps']*cfg['batch_size'])}    "
@@ -1301,7 +1302,7 @@ def card_showcase(cfg: dict, summary: dict,
 
     ax.text(0.025, 0.975, header_eyebrow, fontsize=10, color=CLAY,
             family=FONT_BODY, weight="bold", va="top", transform=ax.transAxes)
-    ax.text(0.025, 0.955, f"T1DMAI  ·  {_human_count(total_params)} parameter model",
+    ax.text(0.025, 0.955, f"Polyphemus  ·  {_human_count(total_params)} parameter model",
             fontsize=30, color=INK, family=FONT_TITLE, va="top",
             transform=ax.transAxes)
     ax.text(0.025, 0.890, header_sub,
@@ -1613,7 +1614,7 @@ def card_showcase(cfg: dict, summary: dict,
         f"= {_human_count(cfg['total_steps']*cfg['batch_size'])} samples",
         f"{elapsed_h:.2f} h wallclock · {sps:.2f} steps/sec",
         f"seed {cfg['master_seed']}",
-        "on-the-fly T1DMSIM simulator",
+        "on-the-fly polyphemus-sim simulator",
     ]
     ax.text(0.025, 0.018, "    ·    ".join(footer_parts),
             fontsize=9, color=DIMMED, transform=ax.transAxes)
@@ -1627,9 +1628,9 @@ def card_showcase(cfg: dict, summary: dict,
 def main() -> None:
     import argparse
     import torch
-    ap = argparse.ArgumentParser(description="Render the T1DMAI model-card figures.")
+    ap = argparse.ArgumentParser(description="Render the Polyphemus model-card figures.")
     ap.add_argument("--checkpoint", default=str(CKPT_PATH),
-                    help="checkpoint .pt (default: checkpoints/t1dmai_best.pt)")
+                    help="checkpoint .pt (default: checkpoints/polyphemus_best.pt)")
     ap.add_argument("--logs", default=str(LOG_DIR),
                     help="run log dir holding training_summary.json / training_log.csv / "
                          "validation_log.csv (default: logs/). Point this at a model's OWN "

@@ -3,13 +3,13 @@
 The model contract this repository produces — the three spaces, the checkpoint
 keys, the architecture, the attention mask, the risk transform, normalization,
 the frozen index map, the decode and its reference constants — is specified once,
-for the whole suite, in **`T1DMCOMMON/SPEC/inference.md`**. It is not restated
-here: `T1DMCOMMON/scripts/check-no-copies.sh` fingerprints that specification and
+for the whole suite, in **`polyphemus-common/SPEC/inference.md`**. It is not restated
+here: `polyphemus-common/scripts/check-no-copies.sh` fingerprints that specification and
 fails on a second copy, whether it sits in a document or in a source comment.
 
-- Repository: <https://github.com/0xdeadf1sh/T1DMCOMMON>
-- Sibling checkout: `../T1DMCOMMON/SPEC/inference.md`
-- The two risk spaces it depends on: `../T1DMCOMMON/SPEC/invariants.md` §4
+- Repository: <https://github.com/0xdeadf1sh/polyphemus-common>
+- Sibling checkout: `../polyphemus-common/SPEC/inference.md`
+- The two risk spaces it depends on: `../polyphemus-common/SPEC/invariants.md` §4
 
 What follows is only what is true of **this repository**.
 
@@ -23,7 +23,7 @@ What follows is only what is true of **this repository**.
 | Single-window, rolling and what-if inference | `inference.py` |
 | Dimensions and released defaults | `config.py` |
 | The conformal fit and apply, and its region bins | `conformal.py`, `mondrian.py`, run by `calibrate_conformal.py` |
-| Physical BG bounds | `T1DMSIM/simulator.py`, through the symlinked checkout |
+| Physical BG bounds | `polyphemus_sim/simulator.py`, through the symlinked checkout |
 
 `inference.predict` and `inference.predict_rolling` implement the two recipes in
 the specification; `predict_what_if` is `predict` with overrides. Each forecasts

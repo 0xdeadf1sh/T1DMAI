@@ -22,8 +22,8 @@ exec(compile(src.replace("PREDICTION_HORIZON_HOURS = 2\n", "PREDICTION_HORIZON_H
              str(path), "exec"), mod.__dict__)
 import torch
 import train
-from data import T1DMDataset
-from model import T1DMAI
+from data import PolyphemusDataset
+from model import Polyphemus
 from normalization import load_normalization_stats
 from risk_loss import KendallGalWeighting
 n = 8
@@ -31,7 +31,7 @@ train.VALIDATION_N_PATIENTS = n
 stats = load_normalization_stats()
 dev = torch.device("cpu")
 m = train._run_validation(
-    T1DMAI().to(dev), T1DMDataset(master_seed=20_000_017, total_steps=n, batch_size=1,
+    Polyphemus().to(dev), PolyphemusDataset(master_seed=20_000_017, total_steps=n, batch_size=1,
                                   normalization_stats=stats, patient_uniform_sample_prob=0.0),
     stats, dev, KendallGalWeighting().to(dev))
 cols = [c for c, _ in train._val_log_columns()]

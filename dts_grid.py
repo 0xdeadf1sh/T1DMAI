@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import numpy as np
 
-import config  # noqa: F401  puts T1DMSIM on sys.path, which its padova import needs
-from T1DMSIM.simulator import BG_CLAMP_MIN
+import config  # noqa: F401  puts polyphemus_sim on sys.path, which its padova import needs
+from polyphemus_sim.simulator import BG_CLAMP_MIN
 
 __all__ = [
     "DTS_LOW_CLAMP_MGDL",

@@ -10,19 +10,19 @@ pairing the normalization statistics to the pool, and starting the run.
 ## The short version
 
 ```bash
-cd ~/Desktop/T1DMAI
+cd ~/Desktop/polyphemus-ai
 
 # 1. capacity — writes config.py
 venv/bin/python resize_model.py --d-model 128 --heads 8 --layers 8
 
 # 2. statistics must match the pool you are about to train on
-cp ~/Desktop/T1DMSIM/cache_balanced_cf/normalization_stats.json normalization_stats.json
+cp ~/Desktop/polyphemus-sim/cache_balanced_cf/normalization_stats.json normalization_stats.json
 
 # 3. gate: refuses to pass if anything is mismatched
-venv/bin/python scratch/preflight.py ~/Desktop/T1DMSIM/cache_balanced_cf
+venv/bin/python scratch/preflight.py ~/Desktop/polyphemus-sim/cache_balanced_cf
 
 # 4. run
-venv/bin/python train.py --cache-path ~/Desktop/T1DMSIM/cache_balanced_cf
+venv/bin/python train.py --cache-path ~/Desktop/polyphemus-sim/cache_balanced_cf
 ```
 
 Always `venv/bin/python`. A bare `python` has no `blosc2` — it dies only once it
@@ -111,7 +111,7 @@ memory of 52, and 148 about 8.1×.
 Two pools, both at 10⁶ rows. Neither loads: they predate the counterfactual tails,
 and `data.py` refuses a cache whose `cache_format` is not `blosc2-ndarray-v5`, or
 whose `tail_steps` is not the forecast horizon. Rebuild them with the current
-`T1DMSIM/cache_simulator.py`, whose defaults are the contract geometry.
+`polyphemus-sim/cache_simulator.py`, whose defaults are the contract geometry.
 
 | pool | `hypo_oversample` | steps below 70 mg/dL |
 | --- | ---: | ---: |
@@ -127,8 +127,8 @@ reaches 0.767 at `f(10)` — largest exactly where hypoglycaemia lives.
 Switching pools therefore means switching two things:
 
 ```bash
-cp ~/Desktop/T1DMSIM/cache_hypo_cf/normalization_stats.json normalization_stats.json
-venv/bin/python scratch/preflight.py ~/Desktop/T1DMSIM/cache_hypo_cf
+cp ~/Desktop/polyphemus-sim/cache_hypo_cf/normalization_stats.json normalization_stats.json
+venv/bin/python scratch/preflight.py ~/Desktop/polyphemus-sim/cache_hypo_cf
 ```
 
 ### What preflight checks
@@ -151,7 +151,7 @@ It is advisory. Nothing calls it for you.
 ## 4. Running
 
 ```bash
-venv/bin/python train.py --cache-path ~/Desktop/T1DMSIM/cache_balanced_cf
+venv/bin/python train.py --cache-path ~/Desktop/polyphemus-sim/cache_balanced_cf
 ```
 
 Useful overrides — CLI beats `config.py`, and the run prints the resolved
@@ -159,7 +159,7 @@ configuration and its source before it starts:
 
 ```bash
 venv/bin/python train.py \
-    --cache-path ~/Desktop/T1DMSIM/cache_balanced_cf \
+    --cache-path ~/Desktop/polyphemus-sim/cache_balanced_cf \
     --total-steps 5000 \
     --batch-size 128 \
     --validation-interval 500 \
@@ -176,7 +176,7 @@ short file rather than an error.
 
 ```bash
 venv/bin/python train.py \
-    --cache-path ~/Desktop/T1DMSIM/cache_balanced_cf \
+    --cache-path ~/Desktop/polyphemus-sim/cache_balanced_cf \
     --run-dir runs/baseline
 ```
 
@@ -192,8 +192,8 @@ doses live.
 
 | path | contents |
 | --- | --- |
-| `<run-dir>/checkpoints/t1dmai_best.pt` | lowest `val_loss_total` so far |
-| `<run-dir>/checkpoints/t1dmai_step_N.pt` | periodic and final |
+| `<run-dir>/checkpoints/polyphemus_best.pt` | lowest `val_loss_total` so far |
+| `<run-dir>/checkpoints/polyphemus_step_N.pt` | periodic and final |
 | `<run-dir>/logs/training_log.csv` | per-step losses |
 | `<run-dir>/logs/validation_log.csv` | one row per validation |
 
@@ -212,7 +212,7 @@ both. Those are the run's only rescue figures. Its columns are
 Every `ref` on a counterfactual row, and the target on both `median_roughness`
 rows, comes from `sim_dose_reference.json` — the simulator's own dose response and
 noise-free tail roughness, measured rather than written down. Regenerate it after
-any change to T1DMSIM, from the T1DMAI checkout, and commit the result; the table
+any change to polyphemus-sim, from the polyphemus-ai checkout, and commit the result; the table
 prints `ref unknown` while the file is missing.
 
 ```bash
@@ -241,12 +241,12 @@ missing checkpoint is the visible symptom of a NaN reaching validation, since
 
 The export ships raw bands. The descriptor's `conformal` block is disabled, and
 Polyphemus fits its own correction per patient
-([T1DMCOMMON/SPEC/inference.md](https://github.com/0xdeadf1sh/T1DMCOMMON/blob/main/SPEC/inference.md) §8.4).
+([polyphemus-common/SPEC/inference.md](https://github.com/0xdeadf1sh/polyphemus-common/blob/main/SPEC/inference.md) §8.4).
 `calibrate_conformal.py` writes `conformal_delta` into the checkpoint for host-side
 inference, and `inference.predict` applies it when given one:
 
 ```bash
-venv/bin/python calibrate_conformal.py --checkpoint checkpoints/t1dmai_best.pt
+venv/bin/python calibrate_conformal.py --checkpoint checkpoints/polyphemus_best.pt
 ```
 
 A delta fitted on a different checkpoint is not transferable: the correction is a
@@ -269,10 +269,10 @@ checkpoint outside that tree names the id explicitly:
 
 ```bash
 .venv-export/bin/python -m exporters.executorch_xnnpack \
-    --checkpoint checkpoints/t1dmai_best.pt \
+    --checkpoint checkpoints/polyphemus_best.pt \
     --out-dir exported
 
-./deploy_model.sh checkpoints/t1dmai_best.pt d16_dilate
+./deploy_model.sh checkpoints/polyphemus_best.pt d16_dilate
 ```
 
 ---
@@ -280,17 +280,17 @@ checkpoint outside that tree names the id explicitly:
 ## Worked example: nano at 48 h on the balanced pool
 
 ```bash
-cd ~/Desktop/T1DMAI
+cd ~/Desktop/polyphemus-ai
 
 venv/bin/python resize_model.py \
     --d-model 32 --heads 2 --layers 2 \
     --min-context-patches 48 --max-context-patches 96
 
-cp ~/Desktop/T1DMSIM/cache_balanced_cf/normalization_stats.json normalization_stats.json
-venv/bin/python scratch/preflight.py ~/Desktop/T1DMSIM/cache_balanced_cf
+cp ~/Desktop/polyphemus-sim/cache_balanced_cf/normalization_stats.json normalization_stats.json
+venv/bin/python scratch/preflight.py ~/Desktop/polyphemus-sim/cache_balanced_cf
 
 venv/bin/python train.py \
-    --cache-path ~/Desktop/T1DMSIM/cache_balanced_cf \
+    --cache-path ~/Desktop/polyphemus-sim/cache_balanced_cf \
     --total-steps 5000 --batch-size 128 \
     --validation-interval 500 --log-interval 25
 
@@ -307,4 +307,4 @@ venv/bin/python -m pytest tests/ -v -s
 
 `-s` is worth keeping: the `[DUMP]` lines carry numbers that catch a silent
 numerical change. Run from the repository root and name `tests/` — a bare
-`pytest` also collects the `T1DMSIM` symlink's own suite.
+`pytest` also collects the `polyphemus_sim` symlink's own suite.

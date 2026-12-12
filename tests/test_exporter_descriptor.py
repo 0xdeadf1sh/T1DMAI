@@ -87,7 +87,7 @@ def test_model_card_reads_last_val_history_entry():
 def test_descriptor_kovatchev_block_tracks_the_live_transform():
     """Descriptor is the Rust runtime's only source for f/f_inv; stale = wrong decode."""
     from utils import _KOVATCHEV_SCALE, _KOVATCHEV_OFFSET, _KOVATCHEV_POWER, kovatchev_f
-    from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+    from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
 
     kov = build_descriptor(
         model_id="m", engine="e", executorch_version="1.3.1",
@@ -110,10 +110,10 @@ def test_descriptor_drops_the_retired_head_constants_and_names_the_decoder(tmp_p
     """The Rust runtime reads the descriptor alone; a leftover head constant would still parse."""
     import config as cfg
     from exporters.head_weights import write_head_weights
-    from model import T1DMAI
+    from model import Polyphemus
 
     torch.manual_seed(0)
-    block = write_head_weights(T1DMAI(), str(tmp_path / "m.head.bin"))
+    block = write_head_weights(Polyphemus(), str(tmp_path / "m.head.bin"))
     desc = build_descriptor(
         model_id="m", engine="e", executorch_version="1.3.1",
         artifact_filename="m.pte", normalization_stats=_unit_stats(),

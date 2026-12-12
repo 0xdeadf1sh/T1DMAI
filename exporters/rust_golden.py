@@ -21,7 +21,7 @@ from data import (
 )
 from exporters.modified_forward import load_model
 from exporters.head_weights import head_tensors
-from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
 
 
 def raw_history(n_steps: int) -> dict[str, np.ndarray]:
@@ -253,7 +253,7 @@ def main() -> None:
 
     doc = {
         "_comment": "Golden for Polyphemus's fp64 Rust pre/post pipeline. Regenerate with "
-                    "T1DMAI/exporters/rust_golden.py whenever the contract moves.",
+                    "polyphemus-ai/exporters/rust_golden.py whenever the contract moves.",
         "arch_version": cfg.ARCH_VERSION,
         "input_layout": cfg.INPUT_LAYOUT,
         "masked_channel_policy": policy,

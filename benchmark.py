@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Benchmark every zoo model and T1DMAI checkpoint on MetaboNet, blind and given future inputs."""
+"""Benchmark every zoo model and Polyphemus checkpoint on MetaboNet, blind and given future
+inputs."""
 from __future__ import annotations
 
 import argparse
@@ -49,7 +50,7 @@ FAMILY = {
     'timestral_5m_ft': 'Foundation', 'timestral_28m_ft': 'Foundation',
     'timestral_123m_ft': 'Foundation', 'timestral_209m_ft': 'Foundation', 'minirocket': 'Classical',
 }
-FAMILY_ORDER = ('Baseline', 'Classical', 'Deep', 'Foundation', 'T1DMAI')
+FAMILY_ORDER = ('Baseline', 'Classical', 'Deep', 'Foundation', 'Polyphemus')
 
 
 def parse_args() -> argparse.Namespace:
@@ -62,9 +63,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument('--runs', default=os.path.join(ROOT, 'zoo_runs'), help='zoo fits to reuse')
     p.add_argument('--models', default='all', help="comma list of zoo models, 'all' or 'none'")
     p.add_argument('--checkpoint', action='append', default=[], metavar='NAME=PATH',
-                   help='a T1DMAI checkpoint to add; repeatable')
+                   help='a Polyphemus checkpoint to add; repeatable')
     p.add_argument('--no-discover', action='store_true',
-                   help='skip models/*/checkpoints/t1dmai_best.pt and checkpoints_finetune/')
+                   help='skip models/*/checkpoints/polyphemus_best.pt and checkpoints_finetune/')
     p.add_argument('--tracks', default='blind,given')
     p.add_argument('--every', type=int, default=1, metavar='N',
                    help='keep every Nth template row; for quick runs only')
@@ -82,14 +83,14 @@ def parse_args() -> argparse.Namespace:
 
 
 def label_of(name: str) -> str:
-    if name.startswith('t1dmai_'):
-        return 'T1DMAI ' + name.removeprefix('t1dmai_').replace('_', ' ')
+    if name.startswith('polyphemus_'):
+        return 'Polyphemus ' + name.removeprefix('polyphemus_').replace('_', ' ')
     return LABEL.get(name, name.replace('_', ' '))
 
 
 def family_of(name: str) -> str:
-    if name.startswith('t1dmai_'):
-        return 'T1DMAI'
+    if name.startswith('polyphemus_'):
+        return 'Polyphemus'
     if name.startswith('chronos'):
         return 'Foundation'
     return FAMILY.get(name, 'Classical')
@@ -109,16 +110,19 @@ def entries(args) -> list[dict]:
     out = [{'name': k, 'kind': 'zoo', 'key': k} for k in zoo]
     ckpts: dict[str, str] = {}
     if not args.no_discover:
-        for path in sorted(glob.glob(os.path.join(ROOT, 'models', '*', 'checkpoints', 't1dmai_best.pt'))):
-            ckpts['t1dmai_' + os.path.basename(os.path.dirname(os.path.dirname(path)))] = path
+        from utils import best_checkpoint
+        for run in sorted(glob.glob(os.path.join(ROOT, 'models', '*', 'checkpoints'))):
+            path = best_checkpoint(run)
+            if os.path.isfile(path):
+                ckpts['polyphemus_' + os.path.basename(os.path.dirname(run))] = path
         ft = os.path.join(ROOT, 'checkpoints_finetune', 'finetune_best.pt')
         if os.path.isfile(ft):
-            ckpts['t1dmai_finetune'] = ft
+            ckpts['polyphemus_finetune'] = ft
     for spec in args.checkpoint:
         name, _, path = spec.partition('=')
         if not path:
             sys.exit(f'--checkpoint {spec!r}: expected NAME=PATH')
-        ckpts['t1dmai_' + name.removeprefix('t1dmai_')] = os.path.abspath(path)
+        ckpts['polyphemus_' + name.removeprefix('polyphemus_')] = os.path.abspath(path)
     out += [{'name': n, 'kind': 'checkpoint', 'path': p} for n, p in ckpts.items()]
     return out
 
@@ -448,7 +452,7 @@ def default_highlight(results: list[dict], track: str) -> list[str]:
         c = [r for r in results if r['family'] in fam and
              r['tracks'].get(track, {}).get('overall', {}).get('30', {}).get('rmse') is not None]
         return min(c, key=lambda r: r['tracks'][track]['overall']['30']['rmse'])['name'] if c else None
-    return [n for n in (best({'T1DMAI'}), best({'Classical', 'Deep', 'Foundation'}),
+    return [n for n in (best({'Polyphemus'}), best({'Classical', 'Deep', 'Foundation'}),
                         'persistence') if n]
 
 

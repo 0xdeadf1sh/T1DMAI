@@ -7,8 +7,9 @@ import re
 import sys
 
 import finetune
+from utils import best_checkpoint
 
-CHECKPOINT = os.path.join('models', 'd16_rmse', 'checkpoints', 't1dmai_best.pt')
+CHECKPOINT = best_checkpoint(os.path.join('models', 'd16_rmse', 'checkpoints'))
 # One patient's weeks: far fewer steps than MetaboNet, scored often, on every test window.
 DEFAULTS = {
     '--cache': os.path.join('datasets', 'polyphemus', 't1dm-omar'),

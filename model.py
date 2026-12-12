@@ -1,4 +1,4 @@
-"""T1DMAI — encoder-only transformer for risk-space BG forecasting, fp32-native."""
+"""Polyphemus — encoder-only transformer for risk-space BG forecasting, fp32-native."""
 
 import math
 
@@ -6,8 +6,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-import config  # noqa: F401  puts T1DMSIM on sys.path, which its padova import needs
-from T1DMSIM.simulator import BG_CLAMP_MIN
+import config  # noqa: F401  puts polyphemus_sim on sys.path, which its padova import needs
+from polyphemus_sim.simulator import BG_CLAMP_MIN
 
 from config import (
     D_MODEL, N_LAYERS, N_HEADS, HEAD_DIM, FFN_DIM,
@@ -165,7 +165,7 @@ class TransformerBlock(nn.Module):
         x = x + self.ffn(self.norm2(x))
         return x
 
-class T1DMAI(nn.Module):
+class Polyphemus(nn.Module):
     """BG forecaster in Kovatchev RISK space; it never leaves risk space, inference emits mg/dL."""
 
     def __init__(self) -> None:

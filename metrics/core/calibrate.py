@@ -12,7 +12,7 @@ from config import (
     QUANTILE_LEVELS, METRIC_BAND_TAU_LO, METRIC_BAND_TAU_HI,
 )
 from inference import predict
-from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
 
 from .features import build_feature_stack, context_window, smoothed_cgm
 from .schema import Segment

@@ -18,5 +18,5 @@
 | Chronos-Bolt tiny (zero-shot) | 8,669,901 | 1,361 | 24 h |
 | Chronos-Bolt mini (zero-shot) | 21,256,141 | 3,871 | 24 h |
 | Chronos-Bolt mini (fine-tuned) | 21,256,141 | 3,889 | 24 h |
-| T1DMAI D16 DILATE | 31,253 | 5,679 | 168 h |
-| T1DMAI D16 MSE | 31,253 | 7,342 | 168 h |
+| Polyphemus D16 DILATE | 31,253 | 5,679 | 168 h |
+| Polyphemus D16 MSE | 31,253 | 7,342 | 168 h |

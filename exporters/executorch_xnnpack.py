@@ -20,7 +20,7 @@ from data import (
 from normalization import normalize, CHANNEL_NAMES
 from utils import last_bg_mgdl_from_context, time_of_day_decode_bins
 from inference import _build_patches_tensor
-from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
 
 from exporters.modified_forward import (
     HeadRawForward, build_struct_mask,
@@ -322,9 +322,9 @@ def write_time_head_golden(model, w: Window, out_path: str) -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="ExecuTorch XNNPACK exporter for T1DMAI")
+    ap = argparse.ArgumentParser(description="ExecuTorch XNNPACK exporter for Polyphemus")
     ap.add_argument("--checkpoint", required=True, help="path to the trained .pt checkpoint")
-    ap.add_argument("--model-id", default="t1dmai_best")
+    ap.add_argument("--model-id", default="polyphemus_best")
     ap.add_argument("--out-dir", default="exported", help="directory to write the artifact and its descriptor into")
     ap.add_argument("--work-dir", default=None, help="where to write the .pte before copy")
     ap.add_argument("--seq-len", type=int, default=None,

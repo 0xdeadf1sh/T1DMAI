@@ -212,7 +212,7 @@ def _features_from_raw(
     from config import PATCH_SIZE, N_INPUT_FEATURES
     from data import BG_MASKED_FEAT
     from normalization import CHANNEL_NAMES, normalize
-    from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+    from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
 
     # bg_observed post-CGM-noise, clamped; the sparse pair floored at 0 (mirrors _build_sample).
     bg_obs_raw = raw['bg_observed'].astype(np.float32)
@@ -256,7 +256,7 @@ def _build_context_from_sim(
     norm_stats: dict,
     context_hours: float | None = None,
 ) -> tuple[torch.Tensor, dict, np.ndarray, np.ndarray, float, int, Any]:
-    from T1DMSIM.simulator import T1DMSimulator
+    from polyphemus_sim.simulator import T1DMSimulator
     from data import simulate_discard_warmup
     from config import MIN_CONTEXT_PATCHES, PATCH_SIZE, N_INPUT_FEATURES
 
@@ -945,7 +945,7 @@ def _draw_band_polygon(
     surf.blit(band_surf, (int(transform.sx), int(transform.sy)))
 
 
-class T1DMAIGui:
+class PolyphemusGui:
 
     def __init__(
         self,
@@ -1387,7 +1387,7 @@ class T1DMAIGui:
         eval_start_step -= (n_new - n_added) * PATCH_SIZE
 
         # RAW post-noise truth under the same physical clamp the forecast targets
-        from T1DMSIM.simulator import BG_CLAMP_MIN as _BMIN, BG_CLAMP_MAX as _BMAX
+        from polyphemus_sim.simulator import BG_CLAMP_MIN as _BMIN, BG_CLAMP_MAX as _BMAX
         truth_bg = np.asarray(
             np.clip(self.state.bg_raw, _BMIN, _BMAX)[
                 eval_start_step:eval_start_step + horizon_steps],
@@ -1495,7 +1495,7 @@ class T1DMAIGui:
 
     def _do_screenshot(self) -> None:
         ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        path = f"t1dmai_screenshot_{ts}.png"
+        path = f"polyphemus_screenshot_{ts}.png"
         self.pygame.image.save(self._screen, path)
         self.state.status_message = f"Saved: {path}"
 
@@ -2033,7 +2033,7 @@ class T1DMAIGui:
         inner_w = SIDEBAR_WIDTH - 2 * pad
         y = pad - self._sidebar_scroll
 
-        title_img = self._font_large.render("T1DMAI", True, TEXT_COLOR)
+        title_img = self._font_large.render("Polyphemus", True, TEXT_COLOR)
         surface.blit(title_img, (inner_x, y))
         y += title_img.get_height()
         sub_img = self._font_small.render(
@@ -3412,7 +3412,7 @@ class T1DMAIGui:
         pygame = self.pygame
         pygame.init()
         pygame.display.set_caption(
-            f"T1DMAI — Behavior Prediction  ·  masked doses: "
+            f"Polyphemus — Behavior Prediction  ·  masked doses: "
             f"{self.state.masked_channel_policy}"
         )
 
@@ -3583,8 +3583,9 @@ MODEL_DIR = 'models'
 def _discover_checkpoint() -> str | None:
     """The best checkpoint of the capacity the live ``config.py`` describes."""
     from config import D_MODEL, N_LAYERS, N_HEADS
+    from utils import best_checkpoint
     for capacity in sorted(os.listdir(MODEL_DIR)) if os.path.isdir(MODEL_DIR) else []:
-        path = os.path.join(MODEL_DIR, capacity, 'checkpoints', 't1dmai_best.pt')
+        path = best_checkpoint(os.path.join(MODEL_DIR, capacity, 'checkpoints'))
         if not os.path.isfile(path):
             continue
         try:
@@ -3604,12 +3605,12 @@ def _load_checkpoint_into_model(
 ) -> tuple[object, int, dict, str]:
     """``(model, prediction_patches, normalization_stats, masked_channel_policy)``.
     Policy is returned since no weight shape records it; a blind model would run as conditioned."""
-    from model import T1DMAI
+    from model import Polyphemus
     ckpt = torch.load(path, map_location=device, weights_only=True)
     layout = ckpt.get('input_layout', 'curves')
     if layout != _config.INPUT_LAYOUT:
         raise SystemExit(f"{path}: trained on the {layout!r} input layout; gui.py is curves-only")
-    model = T1DMAI().to(device)
+    model = Polyphemus().to(device)
     live_sd = ckpt['model_state_dict']
     ema_sd = ckpt.get('model_ema_state_dict')
     if use_ema and ema_sd:
@@ -3634,7 +3635,7 @@ def _load_checkpoint_into_model(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description='T1DMAI GUI')
+    parser = argparse.ArgumentParser(description='Polyphemus GUI')
     parser.add_argument('--checkpoint', type=str, default=None,
                         help='Path to the trained model checkpoint. With no path '
                              'and no --no-model, the capacity matching the live '
@@ -3671,8 +3672,8 @@ def main() -> None:
     policy = _policy_name(blind=False)
 
     if args.no_model:
-        from model import T1DMAI
-        model = T1DMAI().to(device)
+        from model import Polyphemus
+        model = Polyphemus().to(device)
         model.eval()
     else:
         checkpoint = args.checkpoint or _discover_checkpoint()
@@ -3701,7 +3702,7 @@ def main() -> None:
             norm_stats = compute_normalization_stats()
             save_normalization_stats(norm_stats)
 
-    gui = T1DMAIGui(
+    gui = PolyphemusGui(
         model=model,
         norm_stats=norm_stats,
         device=device,

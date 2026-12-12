@@ -1,4 +1,4 @@
-"""In-domain T1DMSIM report: fresh simulator patients at fixed seeds, future doses announced."""
+"""In-domain polyphemus-sim report: fresh simulator patients at fixed seeds, doses announced."""
 from __future__ import annotations
 
 import json
@@ -29,7 +29,7 @@ def main():
     test_w = collect_sim_windows(model, stats, test_runs, device, stride_patches=4,
                                  max_per_patient=60)
     res = evaluate_from_windows(cal_w, test_w)
-    res['dataset'] = 'T1DMSIM'
+    res['dataset'] = 'polyphemus-sim'
     res['conditional'] = True
     # record = (feats, cgm, hod)
     night_records = ((build_sim_feature_stack(d, stats),
@@ -51,7 +51,7 @@ def main():
     render_sim_figure(R, os.path.join(HERE, 'figures', 'rmse_vs_horizon.png'))
     m = res['metrics']
     print("wrote metrics/sim/{stats.json, README.md, figures/rmse_vs_horizon.png}")
-    print(f"  T1DMSIM  RMSE point/wm @30/60/120: "
+    print(f"  polyphemus-sim  RMSE point/wm @30/60/120: "
           f"{m['30']['rmse_point']:.1f}/{m['60']['rmse_point']:.1f}/{m['120']['rmse_point']:.1f} pt  "
           f"({res['n_test_windows']} test win, {res['n_patients']} patients)")
 

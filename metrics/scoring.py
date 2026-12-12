@@ -9,7 +9,7 @@ from typing import Mapping, Sequence
 import numpy as np
 
 from config import BG_HYPO_THRESHOLD, HYPO_ALARM_QUANTILE_TAU, PATCH_SIZE, QUANTILE_LEVELS
-from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
 from metrics.core.suite import _FAN_ORDER_TOL_MGDL as FAN_ORDER_TOL_MGDL
 from metrics.core.schema import GRID_MIN
 

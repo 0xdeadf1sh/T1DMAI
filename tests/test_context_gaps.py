@@ -113,9 +113,9 @@ def test_mask_context_gaps_refuses_the_anchor_patch():
 
 
 def test_scenario_is_refused_on_the_training_slab():
-    from data import T1DMDataset
+    from data import PolyphemusDataset
     stats = _get_stats()
     with pytest.raises(ValueError):
-        T1DMDataset(0, 1, 1, stats, gap_scenario='near24h')
+        PolyphemusDataset(0, 1, 1, stats, gap_scenario='near24h')
     with pytest.raises(ValueError):
-        T1DMDataset(0, 1, 1, stats, cache_partition='val', gap_scenario='nope')
+        PolyphemusDataset(0, 1, 1, stats, cache_partition='val', gap_scenario='nope')

@@ -76,11 +76,11 @@ def test_clock_bias_and_precision():
 
 def test_forward_return_time_arity():
     """The 3rd element is the per-patch bin logits, or ``None`` when the probe is off."""
-    from model import T1DMAI
+    from model import Polyphemus
 
     torch.manual_seed(0)
     B = 2
-    model = T1DMAI().eval()
+    model = Polyphemus().eval()
     patches, attn_mask, anchor_bg = _forward_inputs(B)
 
     with torch.no_grad():
@@ -103,10 +103,10 @@ def test_forward_return_time_arity():
 
 
 def test_probe_does_not_perturb_forecast():
-    from model import T1DMAI
+    from model import Polyphemus
 
     torch.manual_seed(0)
-    model = T1DMAI().eval()
+    model = Polyphemus().eval()
     # One input set for both calls; forward draws no RNG, so any difference comes from the probe.
     patches, attn_mask, anchor_bg = _forward_inputs(B=2)
 
@@ -122,13 +122,13 @@ def test_probe_does_not_perturb_forecast():
 
 
 def test_detach_isolates_trunk():
-    from model import T1DMAI
+    from model import Polyphemus
 
     if not (config.TIME_PROBE_ENABLED and config.TIME_PROBE_DETACH):
         pytest.skip("time probe disabled or not detached")
 
     torch.manual_seed(0)
-    model = T1DMAI()
+    model = Polyphemus()
     patches, attn_mask, anchor_bg = _forward_inputs(B=2)
 
     _, _, time_pred = model(patches, attn_mask, anchor_bg, return_time=True)
@@ -152,13 +152,13 @@ def test_detach_isolates_trunk():
 
 
 def test_undetached_probe_shapes_trunk():
-    from model import T1DMAI
+    from model import Polyphemus
 
     if not (config.TIME_PROBE_ENABLED and not config.TIME_PROBE_DETACH):
         pytest.skip("time probe disabled or detached (read-only)")
 
     torch.manual_seed(0)
-    model = T1DMAI()
+    model = Polyphemus()
     patches, attn_mask, anchor_bg = _forward_inputs(B=2)
 
     _, _, time_pred = model(patches, attn_mask, anchor_bg, return_time=True)
@@ -181,9 +181,9 @@ def test_undetached_probe_shapes_trunk():
 
 
 def test_time_head_presence():
-    from model import T1DMAI
+    from model import Polyphemus
 
-    model = T1DMAI()
+    model = Polyphemus()
     present = model.time_head is not None
     print(f"\n[DUMP] tod | time_head present={present} TIME_PROBE_ENABLED={config.TIME_PROBE_ENABLED}")
     assert present == config.TIME_PROBE_ENABLED, (
@@ -198,14 +198,14 @@ def test_probe_construction_preserves_forecast_init_rng(monkeypatch):
         pytest.skip("probe disabled; I2 is trivially satisfied")
 
     torch.manual_seed(0)
-    m_with = model_mod.T1DMAI()
+    m_with = model_mod.Polyphemus()
     forecast_with = {n: p.detach().clone()
                      for n, p in m_with.named_parameters()
                      if not n.startswith('time_head.')}
 
     monkeypatch.setattr(model_mod, 'TIME_PROBE_ENABLED', False)
     torch.manual_seed(0)
-    m_without = model_mod.T1DMAI()
+    m_without = model_mod.Polyphemus()
 
     assert m_with.time_head is not None and m_without.time_head is None
     mismatched = [n for n, p in m_without.named_parameters()
@@ -226,8 +226,8 @@ def _stats():
 
 def test_cross_window_training_step_smoke():
     """Forward runs on the SHIPPED ``next_window``, so a wrong-masked-set collate fails here."""
-    from data import T1DMDataset, collate_fn
-    from model import T1DMAI
+    from data import PolyphemusDataset, collate_fn
+    from model import Polyphemus
     from config import (TIME_PROBE_ENABLED, TIME_PROBE_CROSS_WINDOW_WEIGHT,
                         TIME_PROBE_N_BINS, PREDICTION_HORIZON_HOURS,
                         PREDICTION_PATCHES)
@@ -240,7 +240,7 @@ def test_cross_window_training_step_smoke():
 
     stats = _stats()
     B = 2
-    dataset = T1DMDataset(master_seed=7, total_steps=10, batch_size=B,
+    dataset = PolyphemusDataset(master_seed=7, total_steps=10, batch_size=B,
                           normalization_stats=stats)
     batch = collate_fn([dataset[i] for i in range(B)])
     assert 'next_window' in batch, "probe on => data.py must ship next_window"
@@ -248,7 +248,7 @@ def test_cross_window_training_step_smoke():
     assert bool(nw['valid'].any()), "need at least one valid next window for the smoke"
 
     torch.manual_seed(0)
-    model = T1DMAI()
+    model = Polyphemus()
     patches = batch['patches']
     attn_mask = batch['attn_mask']
     bfd = batch['bg_formula_data']

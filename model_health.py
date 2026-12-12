@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capacity audit of a trained T1DMAI checkpoint, keyed to resize_model.py's knobs."""
+"""Capacity audit of a trained Polyphemus checkpoint, keyed to resize_model.py's knobs."""
 from __future__ import annotations
 
 import argparse
@@ -15,7 +15,7 @@ import numpy as np
 import torch
 
 from config import N_INPUT_FEATURES, QUANTILE_LEVELS
-from utils import forecast_step_weights, step_weight_departure
+from utils import best_checkpoint, forecast_step_weights, step_weight_departure
 from data import (
     BG_MASKED_FEAT, MASKED_CHANNEL_POLICY_BLIND, checkpoint_masked_channel_policy,
 )
@@ -243,15 +243,15 @@ def derive_arch(sd: dict[str, torch.Tensor]) -> Arch:
 
 
 def find_best_checkpoint(ckpt_dir: Path) -> Path:
-    """Prefer t1dmai_best.pt, then the latest step snapshot."""
-    p = ckpt_dir / 't1dmai_best.pt'
+    """Prefer the best snapshot, then the latest step one; pre-rename t1dmai_* names count too."""
+    p = Path(best_checkpoint(str(ckpt_dir)))
     if p.exists():
         return p
-    steps = sorted(ckpt_dir.glob('t1dmai_step_*.pt'),
+    steps = sorted([*ckpt_dir.glob('polyphemus_step_*.pt'), *ckpt_dir.glob('t1dmai_step_*.pt')],
                    key=lambda p: int(p.stem.split('_')[-1]))
     if steps:
         return steps[-1]
-    raise FileNotFoundError(f"no T1DMAI checkpoint found in {ckpt_dir}")
+    raise FileNotFoundError(f"no Polyphemus checkpoint found in {ckpt_dir}")
 
 
 def map_optimizer_activity(
@@ -1019,13 +1019,13 @@ def run_data_pass(
         config.MAX_SEQ_LEN = config.MAX_CONTEXT_PATCHES + config.PREDICTION_PATCHES
         for m in ('model', 'data', 'risk_loss', 'attribution', 'inference'):
             sys.modules.pop(m, None)
-        from model import T1DMAI
-        from data import T1DMDataset, collate_fn
+        from model import Polyphemus
+        from data import PolyphemusDataset, collate_fn
         from risk_loss import pinball_loss
         from attribution import capture_attention, rollout
         from utils import kovatchev_f_target, step_states, create_attention_mask_from_visible
 
-        model = T1DMAI().to(device)
+        model = Polyphemus().to(device)
         model.load_state_dict(state_dict)
         model.eval()
 
@@ -1034,7 +1034,7 @@ def run_data_pass(
             print(f"[data] cache {cache_path!r} unavailable — skipping data pass")
             return None
         policy = checkpoint_masked_channel_policy(ckpt)
-        ds = T1DMDataset(
+        ds = PolyphemusDataset(
             master_seed=int(ckpt.get('master_seed', 0)),
             total_steps=max(1, n_samples), batch_size=1,
             normalization_stats=ckpt['normalization_stats'],
@@ -1437,7 +1437,7 @@ def print_report(
     ph = arch.patch_hours
 
     print(hr('═'))
-    print(f"  {C.bold(f'T1DMAI model health — {path}')}")
+    print(f"  {C.bold(f'Polyphemus model health — {path}')}")
     print(hr('═'))
     step = ckpt.get('step', '?')
     total = tc.get('total_steps')
@@ -1633,7 +1633,7 @@ def print_report(
 
 def main() -> None:
     ap = argparse.ArgumentParser(
-        description="Audit a T1DMAI checkpoint for under-/over-provisioned parts.",
+        description="Audit a Polyphemus checkpoint for under-/over-provisioned parts.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     ap.add_argument('--checkpoint', type=str, default=None,

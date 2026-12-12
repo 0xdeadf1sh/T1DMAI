@@ -32,7 +32,7 @@ def install_vulkan_preprocess_fake_mode_fix() -> None:
     FakeTensorMode and asserts; returning the FAKE val keeps every pass on the graph's own mode."""
     from executorch.exir import pass_base as _pb
 
-    if getattr(_pb._ExportPassBase, "_t1dm_fake_mode_fix", False):
+    if getattr(_pb._ExportPassBase, "_polyphemus_fake_mode_fix", False):
         return
 
     def _inputs(self, graph_module):  # mirrors the stock fallback, minus `.constant`
@@ -61,7 +61,7 @@ def install_vulkan_preprocess_fake_mode_fix() -> None:
         ]
 
     _pb._ExportPassBase.inputs = _inputs
-    _pb._ExportPassBase._t1dm_fake_mode_fix = True
+    _pb._ExportPassBase._polyphemus_fake_mode_fix = True
 
 
 def _ensure_flatc() -> None:
@@ -280,9 +280,9 @@ def partition_report(wrapper, patches, struct) -> dict:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="ExecuTorch Vulkan (GPU) partition report for T1DMAI")
+    ap = argparse.ArgumentParser(description="ExecuTorch Vulkan (GPU) partition report for Polyphemus")
     ap.add_argument("--checkpoint", required=True, help="path to the trained .pt checkpoint")
-    ap.add_argument("--model-id", default="t1dmai_best")
+    ap.add_argument("--model-id", default="polyphemus_best")
     ap.add_argument("--out-dir", default="exported", help="directory to write the artifact and its descriptor into")
     ap.add_argument("--write-pte", action="store_true",
                     help="also serialize a .vulkan.pte + descriptor (needs the AAR to load it)")

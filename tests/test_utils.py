@@ -86,7 +86,7 @@ def test_attention_mask_is_not_memoized():
 
 
 def _sim_clamps() -> tuple[float, float]:
-    import T1DMSIM.simulator as sim
+    import polyphemus_sim.simulator as sim
     return float(sim.BG_CLAMP_MIN), float(sim.BG_CLAMP_MAX)
 
 

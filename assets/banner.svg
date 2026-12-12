@@ -4,8 +4,8 @@
 <rect x="0.5" y="0.5" width="1279" height="639" fill="none" stroke="#2e2840"/>
 <g font-family="Georgia, 'Times New Roman', 'Liberation Serif', 'DejaVu Serif', serif">
 <g transform="translate(72,64) scale(5.0)" color="#a78bfa"><defs><clipPath id="ao"><path d="M13.0,16.0 L29,8 V24 Z"/></clipPath></defs><g fill="none" stroke="currentColor"><path d="M1,4 V1 H5 M27,1 H31 V5 M31,28 V31 H27 M5,31 H1 V28" stroke-width="1.4" stroke-opacity=".775"/><path d="M13.0,16.0 L29,8 V24 Z" stroke-width="4" stroke-opacity=".22"/><path d="M13.0,16.0 L29,8 V24 Z" stroke-width="1.6"/></g><g fill="currentColor"><g clip-path="url(#ao)"><path fill-opacity=".18" d="M0,4 H32 V5 H0 Z M0,6 H32 V7 H0 Z M0,8 H32 V9 H0 Z M0,10 H32 V11 H0 Z M0,12 H32 V13 H0 Z M0,14 H32 V15 H0 Z M0,16 H32 V17 H0 Z M0,18 H32 V19 H0 Z M0,20 H32 V21 H0 Z M0,22 H32 V23 H0 Z M0,24 H32 V25 H0 Z M0,26 H32 V27 H0 Z M0,28 H32 V29 H0 Z"/></g><path fill-opacity=".45" d="M13.0,16.0 L29,11.2 V20.8 Z"/><path d="M13.0,16.0 L29,14.4 V17.6 Z"/><path d="M2.3,19.7 h2.6 v2.6 h-2.6 ZM5.5,17.7 h2.6 v2.6 h-2.6 ZM8.7,16.1 h2.6 v2.6 h-2.6 Z"/></g></g>
-<text x="256.0" y="100.0" font-size="20" font-weight="700" fill="#a78bfa" text-anchor="start" letter-spacing="4">T1DM SUITE / MODELS</text>
-<text x="252.0" y="190.0" font-size="96" font-weight="700" fill="#e6edf3" text-anchor="start" letter-spacing="0.0">T1DMAI</text>
+<text x="256.0" y="100.0" font-size="20" font-weight="700" fill="#a78bfa" text-anchor="start" letter-spacing="4">POLYPHEMUS SUITE / MODELS</text>
+<text x="252.0" y="190.0" font-size="96" font-weight="700" fill="#e6edf3" text-anchor="start" letter-spacing="0.0">polyphemus-ai</text>
 <text x="256.0" y="240.0" font-size="26" font-weight="400" fill="#9198a1" text-anchor="start" letter-spacing="0.2">Blood glucose forecasting benchmark and model zoo</text>
 <text x="1208.0" y="104.0" font-size="18" font-weight="400" fill="#c9d1d9" text-anchor="end" letter-spacing="2.5">QUANTILE FAN</text>
 <line x1="1168" y1="118" x2="1208" y2="118" stroke="#a78bfa" stroke-width="2"/>

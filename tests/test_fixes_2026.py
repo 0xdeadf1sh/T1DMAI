@@ -245,7 +245,7 @@ def test_train_inference_anchor_identical():
     from utils import last_bg_mgdl_from_context
     from data import _build_sample, anchor_step, row_trajectory, simulate_row
     from config import PATCH_SIZE, N_INPUT_FEATURES, PREDICTION_PATCHES
-    from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+    from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
     from normalization import load_normalization_stats, NORM_STATS_FILE
 
     if not os.path.exists(NORM_STATS_FILE):
@@ -291,12 +291,12 @@ def _rolling_stats():
 def test_predict_rolling_band_halfwidth_monotone():
     """The carry stops sawtooth resets: the per-roll terminal (τ.95 − τ.05)/2 never shrinks."""
     from inference import predict_rolling
-    from model import T1DMAI
+    from model import Polyphemus
     from config import (PREDICTION_PATCHES, PATCH_SIZE, N_INPUT_FEATURES,
                         MIN_CONTEXT_PATCHES, QUANTILE_LEVELS)
 
     torch.manual_seed(0)
-    model = T1DMAI()
+    model = Polyphemus()
     model.eval()
     stats = _rolling_stats()
 
@@ -335,12 +335,12 @@ def test_predict_rolling_band_halfwidth_monotone():
 def test_predict_rolling_carry_is_per_level():
     """ONE carry PER LEVEL: a roll's first .25/.75 pair stays inside the previous .05/.95 pair."""
     from inference import predict_rolling
-    from model import T1DMAI
+    from model import Polyphemus
     from config import (PREDICTION_PATCHES, PATCH_SIZE, N_INPUT_FEATURES,
                         MIN_CONTEXT_PATCHES, QUANTILE_LEVELS, N_SPREADS)
 
     torch.manual_seed(0)
-    model = T1DMAI()
+    model = Polyphemus()
     model.eval()
     stats = _rolling_stats()
 

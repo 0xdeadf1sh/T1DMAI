@@ -1,4 +1,4 @@
-"""48 h BG day figures (2 h and 8 h forecasts, conditioned) on fresh T1DMSIM patients."""
+"""48 h BG day figures (2 h and 8 h forecasts, conditioned) on fresh polyphemus-sim patients."""
 from __future__ import annotations
 import os, sys
 import numpy as np
@@ -127,11 +127,11 @@ def main():
     print(f"[curves_sim] model step={step}; generating {len(SEEDS)} sim patients (seeds {SEEDS})…", flush=True)
     runs = SD.make_sim_runs(SEEDS, SD.DEFAULT_HOURS)
 
-    report = PR.RunReport(label='curves_sim (T1DMSIM cohort)',
+    report = PR.RunReport(label='curves_sim (polyphemus-sim cohort)',
                           n_ctx=CV.MAX_CONTEXT_PATCHES)
     print(PR.context_note(CV.MAX_CONTEXT_PATCHES), flush=True)
     # census at the PINNED 24 h footprint, so a sim run and a real run read on one axis
-    print(report.census('t1dmsim', [len(d['bg_observed']) for _pid, d in runs],
+    print(report.census('polyphemus-sim', [len(d['bg_observed']) for _pid, d in runs],
                         stride_patches=8).format(), flush=True)
 
     need = CV.MAX_CONTEXT_PATCHES + CV.DAY_PATCHES         # 168 h context + the 48 h day window
@@ -163,7 +163,7 @@ def main():
     for i, (pid, d, ds) in enumerate(days, 1):
         spec = sim_day_curves(model, stats, d, ds, pid, sig2=sig2, sig8=sig8)
         out = os.path.join(figdir, f'sim_day{i}.png')
-        CV.plot_day(spec, 'T1DMSIM', out)
+        CV.plot_day(spec, 'polyphemus-sim', out)
         print(f"  wrote {out}  ({pid})", flush=True)
     print()
     report.emit()

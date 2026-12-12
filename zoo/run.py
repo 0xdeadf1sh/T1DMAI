@@ -113,7 +113,7 @@ def predict_template(model, cache, tpl: Template, causal: bool) -> tuple:
     from config import QUANTILE_LEVELS
     from export_submission import _apply_ladder
     from finetune_data import HORIZON_MINUTES
-    from T1DMSIM.simulator import BG_CLAMP_MAX, BG_CLAMP_MIN
+    from polyphemus_sim.simulator import BG_CLAMP_MAX, BG_CLAMP_MIN
     pred = np.full((tpl.n_rows, len(HORIZON_MINUTES)), np.nan)
     quantiles = getattr(model, 'predict_quantiles', None)
     band = np.full((tpl.n_rows, ZONE, len(QUANTILE_LEVELS)), np.nan) if quantiles else None

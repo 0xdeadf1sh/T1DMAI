@@ -173,7 +173,7 @@ def test_model_forward_bin_logits_shape_and_disable(monkeypatch):
 
     B = 2
     torch.manual_seed(0)
-    m_with = model_mod.T1DMAI().eval()
+    m_with = model_mod.Polyphemus().eval()
     patches, attn_mask, anchor_bg = _forward_inputs(B)
     with torch.no_grad():
         q1, med1, time_pred = m_with(patches, attn_mask, anchor_bg, return_time=True)
@@ -184,7 +184,7 @@ def test_model_forward_bin_logits_shape_and_disable(monkeypatch):
 
     monkeypatch.setattr(model_mod, 'TIME_PROBE_ENABLED', False)
     torch.manual_seed(0)
-    m_without = model_mod.T1DMAI().eval()
+    m_without = model_mod.Polyphemus().eval()
     assert m_without.time_head is None, "disabled probe must not build time_head"
     with torch.no_grad():
         q0, med0, tp0 = m_without(patches, attn_mask, anchor_bg, return_time=True)

@@ -1,4 +1,4 @@
-"""T1DMAI inference: predict / predict_what_if / predict_rolling; owns the risk -> mg/dL step."""
+"""Polyphemus inference: predict / predict_what_if / predict_rolling; owns risk -> mg/dL."""
 
 import argparse
 from typing import Any
@@ -13,7 +13,7 @@ from config import (
     TIME_PROBE_N_BINS,
 )
 from data import BG_MASKED_FEAT
-from model import T1DMAI
+from model import Polyphemus
 from normalization import (
     load_normalization_stats, CHANNEL_NAMES, normalize,
 )
@@ -47,7 +47,7 @@ def _apply_conformal(bands: torch.Tensor, delta: Any) -> torch.Tensor:
     else:
         flat = apply_quantile_conformal(flat, d, _MEDIAN_IDX)
     # The delta is fitted in mg/dL and can push an edge at the rail past the physical range.
-    from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+    from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
     flat = np.clip(flat, BG_CLAMP_MIN, BG_CLAMP_MAX)
     return torch.from_numpy(flat.astype(np.float32)).to(bands.device).reshape(bands.shape)
 
@@ -128,7 +128,7 @@ def _build_patches_tensor(
 
 
 def _run_forward(
-    model: T1DMAI,
+    model: Polyphemus,
     context: torch.Tensor,
     anchor_stats: dict[str, dict[str, float]],
     overrides: dict[int, torch.Tensor] | None = None,
@@ -170,7 +170,7 @@ def _run_forward(
 
 
 def predict(
-    model: T1DMAI,
+    model: Polyphemus,
     context: torch.Tensor,
     patient_seed: int | None = None,
     normalization_stats: dict[str, dict[str, float]] | None = None,
@@ -236,7 +236,7 @@ def predict(
 
 
 def predict_origin_hour(
-    model: T1DMAI,
+    model: Polyphemus,
     context: torch.Tensor,
     normalization_stats: dict[str, dict[str, float]] | None = None,
     device: torch.device | None = None,
@@ -275,7 +275,7 @@ def predict_origin_hour(
 
 
 def predict_what_if(
-    model: T1DMAI,
+    model: Polyphemus,
     context: torch.Tensor,
     patient_seed: int | None,
     overrides: dict[int, torch.Tensor],
@@ -296,7 +296,7 @@ def predict_what_if(
 
 
 def predict_rolling(
-    model: T1DMAI,
+    model: Polyphemus,
     context: torch.Tensor,
     patient_seed: int | None = None,
     n_rolls: int = 3,
@@ -459,7 +459,7 @@ def predict_rolling(
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description='T1DMAI Inference')
+    parser = argparse.ArgumentParser(description='Polyphemus Inference')
     parser.add_argument('--checkpoint', type=str, required=True,
                         help='Path to model checkpoint')
     parser.add_argument('--seed', type=int, default=42,
@@ -479,7 +479,7 @@ if __name__ == '__main__':
     require_curves_layout('the inference demo')
     check_eval_checkpoint(ckpt, args.checkpoint)
 
-    model = T1DMAI().to(device)
+    model = Polyphemus().to(device)
     if args.use_ema:
         if not ckpt.get('model_ema_state_dict'):
             raise RuntimeError(
@@ -500,7 +500,7 @@ if __name__ == '__main__':
 
     norm_stats = ckpt.get('normalization_stats') or load_normalization_stats()
 
-    from T1DMSIM.simulator import T1DMSimulator
+    from polyphemus_sim.simulator import T1DMSimulator
     from data import simulate_discard_warmup
 
     sim = T1DMSimulator(seed=args.seed)
@@ -508,7 +508,7 @@ if __name__ == '__main__':
     raw = simulate_discard_warmup(sim, 24)
 
     # bg_observed (post-CGM-noise), raw and unsmoothed, mirroring data._build_sample.
-    from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+    from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
     bg_obs = np.clip(raw['bg_observed'], BG_CLAMP_MIN, BG_CLAMP_MAX).astype(np.float32)
     carb = np.maximum(raw['total_carb'], 0.0).astype(np.float32)
     insulin = np.maximum(raw['total_insulin'], 0.0).astype(np.float32)

@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "met
 import config
 import conformal
 import mondrian
-from model import T1DMAI
+from model import Polyphemus
 from data import check_eval_checkpoint, masked_channel_policy, require_curves_layout
 from inference import predict
 from normalization import load_normalization_stats
@@ -115,7 +115,7 @@ def main() -> None:
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     ckpt = torch.load(args.checkpoint, map_location=device, weights_only=True)
     check_eval_checkpoint(ckpt, args.checkpoint, announces=False)
-    model = T1DMAI().to(device)
+    model = Polyphemus().to(device)
     sd = ckpt['model_state_dict']
     ema = ckpt.get('model_ema_state_dict')
     model.load_state_dict({k: ema.get(k, v) for k, v in sd.items()} if ema else sd, strict=True)

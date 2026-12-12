@@ -14,7 +14,7 @@ from config import (BG_HYPER_THRESHOLD, BG_HYPO_THRESHOLD, HYPER_ALARM_QUANTILE_
                     HYPO_ALARM_QUANTILE_TAU, METRIC_BAND_TAU_HI, METRIC_BAND_TAU_LO,
                     QUANTILE_LEVELS)
 from finetune_data import HORIZON_MINUTES, HORIZON_STEPS
-from T1DMSIM.simulator import BG_CLAMP_MAX, BG_CLAMP_MIN
+from polyphemus_sim.simulator import BG_CLAMP_MAX, BG_CLAMP_MIN
 from tools.publish_hf import DISCLAIMER, DROID, METABONET, MODELS, SOURCE, SPEC
 
 LO, HI = QUANTILE_LEVELS.index(METRIC_BAND_TAU_LO), QUANTILE_LEVELS.index(METRIC_BAND_TAU_HI)
@@ -433,7 +433,7 @@ minutes, in mg/dL: a median, and a band at quantile levels
 {', '.join(str(q) for q in d['quantile_levels'])} placed around it by fixed per-step offsets.
 
 {upstream}Trained on the [MetaboNet]({METABONET}) training split and DiaData. Part of the
-[T1DMAI]({SOURCE}) zoo; runs on Android in [Polyphemus]({DROID}).
+[polyphemus-ai]({SOURCE}) zoo; runs on Android in [Polyphemus]({DROID}).
 
 ## Files
 

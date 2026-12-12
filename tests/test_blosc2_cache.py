@@ -1,4 +1,4 @@
-"""The blosc2 simulator cache; its builder is in the external T1DMSIM repo, reached by symlink."""
+"""The blosc2 simulator cache; its builder is in the external polyphemus-sim repo (symlink)."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from config import (
     PATCH_SIZE,
     PREDICTION_PATCHES,
 )
-from T1DMSIM.cache_simulator import (
+from polyphemus_sim.cache_simulator import (
     CACHE_FORMAT_VERSION,
     CHANNEL_NAMES,
     DEFAULT_ROWS_PER_CHUNK,
@@ -32,7 +32,7 @@ from T1DMSIM.cache_simulator import (
     build_cache,
     tail_channel_names,
 )
-from T1DMSIM.simulator import BG_CLAMP_MAX, BG_CLAMP_MIN
+from polyphemus_sim.simulator import BG_CLAMP_MAX, BG_CLAMP_MIN
 
 _TINY_WARMUP_HOURS = _cfg.SIMULATOR_WARMUP_HOURS
 _TINY_POOL = 4
@@ -41,7 +41,7 @@ _CONTEXT_STEPS = MAX_CONTEXT_PATCHES * PATCH_SIZE
 _TAIL_STEPS = PREDICTION_PATCHES * PATCH_SIZE
 _CACHE_TAIL_STEPS = DEFAULT_TAIL_STEPS
 
-# the top-level meta.json keys the T1DMDataset loader hard-checks
+# the top-level meta.json keys the PolyphemusDataset loader hard-checks
 _REQUIRED_META_KEYS = (
     'pool_size', 'n_timesteps', 'sim_hours', 'simulator_warmup_hours',
     'patient_uniform_sample_prob', 'dt_minutes', 'channels', 'cache_format',
@@ -54,7 +54,7 @@ _BUILDER_NORM_STATS_KEYS = frozenset({
 
 
 def _build_tiny_cache(out_dir: str, rows_per_chunk: int = DEFAULT_ROWS_PER_CHUNK) -> None:
-    """Skips ``diff/stats.json``; the DATASET.md render lands beside ``out_dir``, not in T1DMSIM."""
+    """Skips ``diff/stats.json``; the DATASET.md render lands beside ``out_dir``, not in the sim."""
     build_cache(
         out_dir=out_dir,
         pool_size=_TINY_POOL,
@@ -173,11 +173,11 @@ def test_cache_compression_shrinks_disk(blosc2_cache: str) -> None:
 
 
 def test_cache_reads_back_via_dataset(blosc2_cache: str) -> None:
-    from data import T1DMDataset
+    from data import PolyphemusDataset
 
     out_dir = blosc2_cache
     stats = _model_stats(out_dir)
-    dataset = T1DMDataset(
+    dataset = PolyphemusDataset(
         master_seed=0,
         total_steps=2,
         batch_size=4,
@@ -220,10 +220,10 @@ def test_cache_reads_back_via_dataset(blosc2_cache: str) -> None:
 
 def test_horizon_bg_is_the_sampled_arms_tail(blosc2_cache: str) -> None:
     import blosc2
-    from data import T1DMDataset
+    from data import PolyphemusDataset
 
     stats = _model_stats(blosc2_cache)
-    ds = T1DMDataset(master_seed=0, total_steps=4, batch_size=1,
+    ds = PolyphemusDataset(master_seed=0, total_steps=4, batch_size=1,
                      normalization_stats=stats, cache_path=blosc2_cache)
     tail_bg = np.asarray(blosc2.open(
         os.path.join(blosc2_cache, 'tail_bg_observed.b2nd'), mode='r')[:])
@@ -241,11 +241,11 @@ def test_tail_is_never_visible_model_input(blosc2_cache: str, monkeypatch) -> No
     """The tail is behaviour-off: visible, the model reads a counterfactual as observed history."""
     import config
     from config import N_INPUT_FEATURES, PREDICTION_PATCHES
-    from data import T1DMDataset, BG_MASKED_FEAT
+    from data import PolyphemusDataset, BG_MASKED_FEAT
     monkeypatch.setattr(config, 'AUG_GAP_PROB', 0.0)
 
     stats = _model_stats(blosc2_cache)
-    ds = T1DMDataset(master_seed=3, total_steps=12, batch_size=2,
+    ds = PolyphemusDataset(master_seed=3, total_steps=12, batch_size=2,
                      normalization_stats=stats, cache_path=blosc2_cache)
     for i in range(24):
         s = ds[i]
@@ -261,12 +261,12 @@ def test_tail_is_never_visible_model_input(blosc2_cache: str, monkeypatch) -> No
 
 def test_stats_missing_a_channel_are_refused_by_the_loader(blosc2_cache: str) -> None:
     """A ``.get(name, default)`` fallback would turn a missing fit into an untrained channel."""
-    from data import T1DMDataset
+    from data import PolyphemusDataset
 
     stats = {k: v for k, v in _cache_stats(blosc2_cache).items()
              if k != 'insulin_combined'}
     assert 'insulin_combined' not in stats
-    dataset = T1DMDataset(
+    dataset = PolyphemusDataset(
         master_seed=0,
         total_steps=1,
         batch_size=1,
@@ -310,7 +310,7 @@ def test_rows_per_chunk_does_not_perturb_values(tmp_path: pathlib.Path) -> None:
 def test_missing_required_meta_key_is_rejected(
     blosc2_cache: str, tmp_path: pathlib.Path
 ) -> None:
-    from data import T1DMDataset
+    from data import PolyphemusDataset
 
     bad_dir = str(tmp_path / 'cache_missing_key')
     shutil.copytree(blosc2_cache, bad_dir)
@@ -322,7 +322,7 @@ def test_missing_required_meta_key_is_rejected(
 
     stats = _model_stats(blosc2_cache)
     with pytest.raises(ValueError, match='missing keys'):
-        T1DMDataset(
+        PolyphemusDataset(
             master_seed=0, total_steps=1, batch_size=1,
             normalization_stats=stats,
             patient_uniform_sample_prob=_TINY_UNIFORM_PROB,
@@ -334,7 +334,7 @@ def test_missing_required_meta_key_is_rejected(
 def test_unsupported_cache_format_is_rejected(
     blosc2_cache: str, tmp_path: pathlib.Path
 ) -> None:
-    from data import T1DMDataset
+    from data import PolyphemusDataset
 
     bad_dir = str(tmp_path / 'cache_bad_format')
     shutil.copytree(blosc2_cache, bad_dir)
@@ -346,7 +346,7 @@ def test_unsupported_cache_format_is_rejected(
 
     stats = _model_stats(blosc2_cache)
     with pytest.raises(ValueError, match='not supported'):
-        T1DMDataset(
+        PolyphemusDataset(
             master_seed=0, total_steps=1, batch_size=1,
             normalization_stats=stats,
             patient_uniform_sample_prob=_TINY_UNIFORM_PROB,
@@ -359,7 +359,7 @@ def test_wrong_tail_geometry_is_rejected(
     blosc2_cache: str, tmp_path: pathlib.Path
 ) -> None:
     """The horizon is a prefix of the tail: a shorter tail cannot be consumed."""
-    from data import T1DMDataset
+    from data import PolyphemusDataset
 
     bad_dir = str(tmp_path / 'cache_bad_tail')
     shutil.copytree(blosc2_cache, bad_dir)
@@ -371,7 +371,7 @@ def test_wrong_tail_geometry_is_rejected(
 
     stats = _model_stats(blosc2_cache)
     with pytest.raises(ValueError, match='tail_steps'):
-        T1DMDataset(
+        PolyphemusDataset(
             master_seed=0, total_steps=1, batch_size=1,
             normalization_stats=stats,
             cache_path=bad_dir,

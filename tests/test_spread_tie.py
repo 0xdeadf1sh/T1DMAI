@@ -147,7 +147,7 @@ def test_growth_and_beta_travel_in_the_state_dict(monkeypatch):
     from utils import spread_growth_init
 
     monkeypatch.setattr(model_mod, "SPREAD_TIE_BETA", 0.5)
-    tied = model_mod.T1DMAI()
+    tied = model_mod.Polyphemus()
     assert float(tied.state_dict()["spread_tie_beta"]) == 0.5
     assert isinstance(tied.spread_growth, torch.nn.Parameter) and tied.spread_growth.requires_grad
     assert tied.spread_growth.shape == (PREDICTION_PATCHES + 1, 2 * N_SPREADS)
@@ -155,11 +155,11 @@ def test_growth_and_beta_travel_in_the_state_dict(monkeypatch):
     for key in ("spread_tie_beta", "spread_growth"):
         old = {k: v for k, v in tied.state_dict().items() if k != key}
         with pytest.raises(RuntimeError, match=key):
-            model_mod.T1DMAI().load_state_dict(old, strict=True)
+            model_mod.Polyphemus().load_state_dict(old, strict=True)
     # The √-distance marker was a scalar buffer under the same name: it must not load.
     marker = dict(tied.state_dict(), spread_growth=torch.tensor(1.0))
     with pytest.raises(RuntimeError, match="spread_growth"):
-        model_mod.T1DMAI().load_state_dict(marker, strict=True)
+        model_mod.Polyphemus().load_state_dict(marker, strict=True)
 
 
 def test_growth_knots_sit_in_their_own_undecayed_adamw_group():
@@ -167,7 +167,7 @@ def test_growth_knots_sit_in_their_own_undecayed_adamw_group():
     from risk_loss import KendallGalWeighting
     from train import _build_optimizers
 
-    model = model_mod.T1DMAI()
+    model = model_mod.Polyphemus()
     muon_opt, adam_opt = _build_optimizers(model, KendallGalWeighting(), 0.02, 3e-4, 0.95)
     assert not any(p is model.spread_growth for g in muon_opt.param_groups for p in g['params'])
     own = [g for g in adam_opt.param_groups if any(p is model.spread_growth for p in g['params'])]
@@ -181,7 +181,7 @@ def test_exporter_refuses_a_checkpoint_without_the_marker(tmp_path, key):
     import model as model_mod
     from exporters.modified_forward import load_model
 
-    sd = {k: v for k, v in model_mod.T1DMAI().state_dict().items() if k != key}
+    sd = {k: v for k, v in model_mod.Polyphemus().state_dict().items() if k != key}
     path = tmp_path / "old.pt"
     torch.save({"model_state_dict": sd}, path)
     with pytest.raises(AssertionError, match=key):
@@ -192,7 +192,7 @@ def test_exporter_refuses_the_sqrt_distance_marker(tmp_path):
     import model as model_mod
     from exporters.modified_forward import load_model
 
-    sd = dict(model_mod.T1DMAI().state_dict(), spread_growth=torch.tensor(1.0))
+    sd = dict(model_mod.Polyphemus().state_dict(), spread_growth=torch.tensor(1.0))
     path = tmp_path / "sqrt.pt"
     torch.save({"model_state_dict": sd}, path)
     with pytest.raises(AssertionError, match="marker"):
@@ -206,7 +206,7 @@ def test_head_file_ships_the_normalized_growth_table():
     from utils import spread_growth_table
 
     torch.manual_seed(7)
-    model = model_mod.T1DMAI()
+    model = model_mod.Polyphemus()
     with torch.no_grad():
         model.spread_growth.add_(torch.randn_like(model.spread_growth))
     name, table = head_tensors(model)[-1]

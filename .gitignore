@@ -70,6 +70,7 @@ datasets/
 
 # --- Generated figures / cards / screenshots ---
 figures/
+polyphemus_screenshot_*.png
 t1dmai_screenshot_*.png
 
 # --- Generated metrics reports (keep metrics/*.py + rebuild_all.sh) ---
@@ -90,7 +91,7 @@ training_config.json
 normalization_stats.json
 
 # --- External simulator (documented external clone; symlink is dead on a fresh clone) ---
-/T1DMSIM
+/polyphemus_sim
 
 # Jupyter
 .ipynb_checkpoints/

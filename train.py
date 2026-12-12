@@ -25,9 +25,9 @@ def _layout_from_argv() -> None:
     pre.add_argument('--aug', default=None)
     known = pre.parse_known_args()[0]
     if known.inputs is not None:
-        os.environ['T1DMAI_INPUT_LAYOUT'] = known.inputs
+        os.environ['POLYPHEMUS_INPUT_LAYOUT'] = known.inputs
     if known.aug:
-        os.environ['T1DMAI_AUG'] = known.aug
+        os.environ['POLYPHEMUS_AUG'] = known.aug
 
 
 if __name__ == '__main__':
@@ -68,7 +68,7 @@ from utils import (
     circular_hour_error, circular_hour_residual, circular_bias_hours, circular_std_hours,
 )
 
-from T1DMSIM.simulator import (
+from polyphemus_sim.simulator import (
     BG_CLAMP_MIN, BG_CLAMP_MAX, DT_MINUTES,
 )
 
@@ -130,14 +130,14 @@ def _worker_init_fn(worker_id: int) -> None:
     random.seed(s + worker_id)
 
 
-from model import T1DMAI
+from model import Polyphemus
 from muon import Muon
 from normalization import (
     load_normalization_stats, compute_normalization_stats,
     save_normalization_stats,
 )
 from data import (
-    T1DMDataset, collate_fn, BG_MASKED_FEAT, masked_channel_policy,
+    PolyphemusDataset, collate_fn, BG_MASKED_FEAT, masked_channel_policy,
     checkpoint_masked_channel_policy, NO_TAIL_ARM, TAIL_ARMS,
     TAIL_ARM_NONE, TAIL_ARM_BOLUS, TAIL_ARM_CARBS,
 )
@@ -1431,7 +1431,7 @@ def _arm_rescue_lines(val_metrics: dict[str, Any]) -> "list[str]":
 
 
 def _build_optimizers(
-    model: T1DMAI,
+    model: Polyphemus,
     weighting: KendallGalWeighting,
     muon_lr: float,
     adam_lr: float,
@@ -1639,8 +1639,8 @@ def _is_nocturnal(hour: float) -> bool:
 
 
 def _run_counterfactual_probe(
-    model: T1DMAI,
-    val_dataset: T1DMDataset,
+    model: Polyphemus,
+    val_dataset: PolyphemusDataset,
     norm_stats: dict,
     device: torch.device,
     samples: list[dict] | None = None,
@@ -2152,8 +2152,8 @@ def _finalize_arm_groups(
 
 
 def _run_paired_rescue_probe(
-    model: T1DMAI,
-    val_dataset: T1DMDataset,
+    model: Polyphemus,
+    val_dataset: PolyphemusDataset,
     device: torch.device,
     n_rows: int,
     hypo_threshold: float = BG_HYPO_THRESHOLD,
@@ -2339,8 +2339,8 @@ def _accumulate_validation_view(
 
 
 def _run_validation(
-    model: T1DMAI,
-    val_dataset: T1DMDataset,
+    model: Polyphemus,
+    val_dataset: PolyphemusDataset,
     norm_stats: dict,
     device: torch.device,
     weighting: KendallGalWeighting,
@@ -2736,7 +2736,7 @@ def merge_validation_views(views: "list[dict[str, Any]]") -> dict[str, Any]:
 
 
 def _build_checkpoint(
-    model: T1DMAI,
+    model: Polyphemus,
     weighting: KendallGalWeighting,
     muon_opt: Muon,
     adam_opt: torch.optim.AdamW,
@@ -2832,7 +2832,7 @@ def _check_resume_architecture(ckpt: dict, path: str, blind: bool = BLIND) -> No
 
 def _restore_weights(
     path: str,
-    model: T1DMAI,
+    model: Polyphemus,
     weighting: KendallGalWeighting,
     norm_stats: dict,
     blind: bool = BLIND,
@@ -3075,7 +3075,7 @@ def train(
         if torch.cuda.is_available():
             torch.cuda.manual_seed(master_seed)
 
-    model = T1DMAI().to(device)
+    model = Polyphemus().to(device)
 
     # The two Kendall-Gal log-sigma live on this separate module, not model, so EMA skips them.
     weighting = KendallGalWeighting().to(device)
@@ -3111,7 +3111,7 @@ def train(
     consecutive_nan = 0
     prev_val_metrics: dict[str, Any] | None = None
 
-    dataset = T1DMDataset(
+    dataset = PolyphemusDataset(
         master_seed=master_seed,
         total_steps=total_steps,
         batch_size=batch_size,
@@ -3123,7 +3123,7 @@ def train(
         max_bolus_only_u=max_bolus_only_u,
         blind=blind,
     )
-    val_dataset = T1DMDataset(
+    val_dataset = PolyphemusDataset(
         master_seed=master_seed + VAL_SEED_OFFSET,
         total_steps=VALIDATION_N_PATIENTS,
         batch_size=1,
@@ -3617,12 +3617,12 @@ def train(
                                       loss_history, training_config, norm_stats,
                                       master_seed, val_history, best_val_loss, best_val_step,
                                       loss_ema, ema=ema),
-                    os.path.join(ckpt_dir, 't1dmai_best.pt')
+                    os.path.join(ckpt_dir, 'polyphemus_best.pt')
                 )
                 print(f"  [Checkpoint] saved best model (val_loss={val_total:.4f})")
 
         if checkpoint_interval < 999999 and step % checkpoint_interval == 0 and step > 0:
-            path = os.path.join(ckpt_dir, f't1dmai_step_{step}.pt')
+            path = os.path.join(ckpt_dir, f'polyphemus_step_{step}.pt')
             torch.save(
                 _build_checkpoint(model, weighting, muon_opt, adam_opt, step,
                                   loss_history, training_config, norm_stats,
@@ -3651,7 +3651,7 @@ def train(
 
     if _interrupted:
         interrupted_step = step - 1
-        path = os.path.join(ckpt_dir, f't1dmai_interrupted_step_{interrupted_step}.pt')
+        path = os.path.join(ckpt_dir, f'polyphemus_interrupted_step_{interrupted_step}.pt')
         torch.save(
             _build_checkpoint(model, weighting, muon_opt, adam_opt, interrupted_step,
                               loss_history, training_config, norm_stats,
@@ -3666,7 +3666,7 @@ def train(
         if checkpoint_interval < 999999 and final_step > 0:
             already_saved = final_step % checkpoint_interval == 0
             if not already_saved:
-                path = os.path.join(ckpt_dir, f't1dmai_step_{final_step}.pt')
+                path = os.path.join(ckpt_dir, f'polyphemus_step_{final_step}.pt')
                 torch.save(
                     _build_checkpoint(model, weighting, muon_opt, adam_opt, final_step,
                                       loss_history, training_config, norm_stats,
@@ -3703,7 +3703,7 @@ class HelpfulParser(argparse.ArgumentParser):
 
 if __name__ == '__main__':
     parser = HelpfulParser(
-        description='Train T1DMAI. Parameters are resolved in this order: '
+        description='Train Polyphemus. Parameters are resolved in this order: '
                     'CLI args > config.py.',
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
@@ -3741,7 +3741,7 @@ if __name__ == '__main__':
                              'built with cache_simulator.py --events. '
                              'Default: config.INPUT_LAYOUT_DEFAULT.')
     parser.add_argument('--cache-path', type=str, default=None,
-                        help='Path to a simulator cache directory produced by T1DMSIM/cache_simulator.py.')
+                        help='Path to a simulator cache directory produced by polyphemus-sim/cache_simulator.py.')
     parser.add_argument('--checkpoint', type=str, default=None,
                         help='Checkpoint whose model weights, Kendall-Gal log-σ and EMA shadow '
                              'start this run; optimizers, schedule, histories and best_val_loss '
@@ -3844,7 +3844,7 @@ if __name__ == '__main__':
     key_w = max(len(k) for k, _, _ in rows)
     val_w = max(len(v) for _, v, _ in rows)
     body = [f"  {k:<{key_w}}  {v:<{val_w}}  [{s}]" for k, v, s in rows]
-    header = "  T1DMAI — Resolved training configuration"
+    header = "  Polyphemus — Resolved training configuration"
     cfg_line = "  Config: config.py"
     width = max(len(line) for line in (*body, header, cfg_line))
     print("=" * width)

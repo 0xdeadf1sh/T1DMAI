@@ -9,10 +9,10 @@ import pytest
 import torch
 
 from config import MAX_CONTEXT_PATCHES, PATCH_SIZE, PREDICTION_PATCHES
-from T1DMSIM.cache_simulator import build_cache
+from polyphemus_sim.cache_simulator import build_cache
 from data import (
     N_TAIL_ARMS, TAIL_ARMS, TAIL_ARM_BOLUS, TAIL_ARM_CARBS, TAIL_ARM_NONE,
-    UNCAPPED_TAIL_ARMS, T1DMDataset,
+    UNCAPPED_TAIL_ARMS, PolyphemusDataset,
 )
 from normalization import load_normalization_stats
 
@@ -38,14 +38,14 @@ def events_cache(tmp_path_factory: pytest.TempPathFactory) -> str:
     return out_dir
 
 
-def _dataset(cache: str, cap: float | None = None, partition: str = 'train') -> T1DMDataset:
-    return T1DMDataset(
+def _dataset(cache: str, cap: float | None = None, partition: str = 'train') -> PolyphemusDataset:
+    return PolyphemusDataset(
         master_seed=_SEED, total_steps=_N, batch_size=1,
         normalization_stats=load_normalization_stats(),
         cache_path=cache, cache_partition=partition, max_bolus_only_u=cap)
 
 
-def _arms(ds: T1DMDataset, n: int = _N) -> "list[tuple[int, float]]":
+def _arms(ds: PolyphemusDataset, n: int = _N) -> "list[tuple[int, float]]":
     """``(arm, intended boundary bolus U)`` per sample, in index order."""
     out = []
     for i in range(n):
@@ -128,7 +128,7 @@ def test_the_held_out_slabs_refuse_the_cap(events_cache):
 
 def test_a_cap_needs_the_boundary_dose_the_cache_carries():
     with pytest.raises(ValueError, match='tail_dose_'):
-        T1DMDataset(master_seed=_SEED, total_steps=4, batch_size=1,
+        PolyphemusDataset(master_seed=_SEED, total_steps=4, batch_size=1,
                     normalization_stats=load_normalization_stats(),
                     cache_path=None, max_bolus_only_u=_CAP_MID)
 

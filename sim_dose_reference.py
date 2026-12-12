@@ -14,10 +14,10 @@ import numpy as np
 from config import (
     CF_CARB_BOLUS_G, CF_INSULIN_BOLUS_U, PATCH_SIZE, PREDICTION_PATCHES,
 )
-from T1DMSIM.simulator import (
+from polyphemus_sim.simulator import (
     DT_MINUTES, bolus_pk_for_dose, gamma_curve,
 )
-from T1DMSIM.cache_simulator import (
+from polyphemus_sim.cache_simulator import (
     DEFAULT_CONTEXT_STEPS, DEFAULT_WARMUP_HOURS, DEFAULT_WARMUP_OFFSET_STEPS,
     EVENT_REFRACTORY_MIN, RowConfig, TAIL_ARMS, boundary_dose, simulate_to_boundary,
 )
@@ -221,8 +221,8 @@ def _spread(values: "list[float]", aggregate: str) -> "dict[str, Any]":
             'p90': float(np.percentile(a, 90.0)), 'n': int(a.size)}
 
 
-def _t1dmsim_commit() -> "dict[str, Any]":
-    root = os.path.dirname(os.path.abspath(sys.modules['T1DMSIM.simulator'].__file__))
+def _sim_commit() -> "dict[str, Any]":
+    root = os.path.dirname(os.path.abspath(sys.modules['polyphemus_sim.simulator'].__file__))
     try:
         head = subprocess.run(['git', '-C', root, 'rev-parse', 'HEAD'],
                               capture_output=True, text=True, check=True).stdout.strip()
@@ -230,12 +230,12 @@ def _t1dmsim_commit() -> "dict[str, Any]":
                                     capture_output=True, text=True,
                                     check=True).stdout.strip())
     except (OSError, subprocess.CalledProcessError):
-        return {'t1dmsim_commit': None, 't1dmsim_dirty': None}
-    return {'t1dmsim_commit': head, 't1dmsim_dirty': dirty}
+        return {'sim_commit': None, 'sim_dirty': None}
+    return {'sim_commit': head, 'sim_dirty': dirty}
 
 
 def measure(n_rows: int, workers: int, cfg: RowConfig) -> "dict[str, Any]":
-    from T1DMSIM.cache_simulator import _row_seed
+    from polyphemus_sim.cache_simulator import _row_seed
 
     seeds = [_row_seed(i, 0, cfg.seed_salt) for i in range(n_rows)]
     if workers > 1:
@@ -258,7 +258,7 @@ def measure(n_rows: int, workers: int, cfg: RowConfig) -> "dict[str, Any]":
 
     return {
         'schema': SCHEMA,
-        **_t1dmsim_commit(),
+        **_sim_commit(),
         'n_rows': int(n_rows),
         'tail_steps': int(cfg.tail_steps),
         'context_steps': int(cfg.context_steps),
@@ -288,8 +288,8 @@ def main() -> None:
         f = doc['figures'][key]
         span = '' if f['p10'] is None else f"  p10-p90 {f['p10']:+.4f} {f['p90']:+.4f}"
         print(f"{key:28s} {f['value']:+.4f}  n={f['n']}{span}")
-    print(f"wrote {args.out} at T1DMSIM {doc['t1dmsim_commit']}"
-          f"{' (dirty)' if doc['t1dmsim_dirty'] else ''}")
+    print(f"wrote {args.out} at polyphemus-sim {doc['sim_commit']}"
+          f"{' (dirty)' if doc['sim_dirty'] else ''}")
 
 
 if __name__ == '__main__':

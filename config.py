@@ -3,16 +3,16 @@
 import os as _os
 import sys as _sys
 
-# T1DMSIM's modules import each other by bare name (simulator -> padova).
-_T1DMSIM_DIR = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'T1DMSIM')
-if _T1DMSIM_DIR not in _sys.path:
-    _sys.path.insert(0, _T1DMSIM_DIR)
+# polyphemus-sim's modules import each other by bare name (simulator -> padova).
+_SIM_DIR = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'polyphemus_sim')
+if _SIM_DIR not in _sys.path:
+    _sys.path.insert(0, _SIM_DIR)
 
-# Owned by T1DMSIM (SIMULATOR_WARMUP_HOURS: hours to basal steady state); needs the symlink.
-from T1DMSIM.simulator import (
+# Owned by polyphemus-sim (SIMULATOR_WARMUP_HOURS: hours to basal steady state); needs the symlink.
+from polyphemus_sim.simulator import (
     EVENT_CHANNELS as _EVENT_CHANNELS,
 )
-from T1DMSIM.simulator import (
+from polyphemus_sim.simulator import (
     SIMULATOR_WARMUP_HOURS,
 )
 
@@ -29,7 +29,7 @@ INPUT_LAYOUTS = {
     "curves": ("bg_absolute", "carb_intake", "insulin_combined"),
     "events": ("bg_absolute", *_EVENT_CHANNELS),
 }
-INPUT_LAYOUT_ENV = "T1DMAI_INPUT_LAYOUT"
+INPUT_LAYOUT_ENV = "POLYPHEMUS_INPUT_LAYOUT"
 INPUT_LAYOUT_DEFAULT = (
     "events"  # "events": point doses; the env var / --inputs override it
 )
@@ -56,7 +56,7 @@ def set_input_layout(layout: str) -> None:
 # The env var reaches DataLoader workers, which import this module fresh.
 set_input_layout(_os.environ.get(INPUT_LAYOUT_ENV, INPUT_LAYOUT_DEFAULT))
 
-# Context 24-168 h; floor is far above the sim's 5.3 h ACF (T1DMSIM/diff/README.md §0.5).
+# Context 24-168 h; floor is far above the sim's 5.3 h ACF (polyphemus-sim/diff/README.md §0.5).
 MAX_CONTEXT_PATCHES = 336  # patches, not hours: hours = / _PATCHES_PER_HOUR
 MIN_CONTEXT_PATCHES = 48
 
@@ -155,7 +155,7 @@ AUG_GAP_MAX_PATCHES = 72  # span length log-uniform in [1, k] patches
 AUG_GAP_NEAR_ANCHOR_FRAC = 0.5  # share of spans ending just before the anchor patch
 AUG_GAP_NEAR_ANCHOR_LEAD = 12  # such a span ends 1..k patches left of the anchor patch
 # 'K=V,...' overrides of the AUG_* above; read at import so DataLoader workers bind them too.
-AUGMENT_ENV = "T1DMAI_AUG"
+AUGMENT_ENV = "POLYPHEMUS_AUG"
 for _kv in filter(None, _os.environ.get(AUGMENT_ENV, "").split(",")):
     _k, _v = _kv.split("=")
     _aug_name = f"AUG_{_k.strip().upper()}"

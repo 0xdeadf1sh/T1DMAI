@@ -4217,8 +4217,8 @@
  },
  {
   "key": "d16-dilate_zs",
-  "label": "T1DMAI D16 DILATE (sim only)",
-  "family": "T1DMAI",
+  "label": "Polyphemus D16 DILATE (sim only)",
+  "family": "Polyphemus",
   "h": {
    "30": {
     "n": 264892,
@@ -4353,8 +4353,8 @@
  },
  {
   "key": "d16-dilate_lora1",
-  "label": "T1DMAI D16 DILATE (sim + LoRA)",
-  "family": "T1DMAI",
+  "label": "Polyphemus D16 DILATE (sim + LoRA)",
+  "family": "Polyphemus",
   "h": {
    "30": {
     "n": 264892,
@@ -4489,8 +4489,8 @@
  },
  {
   "key": "d16-rmse_zs",
-  "label": "T1DMAI D16 MSE (sim only)",
-  "family": "T1DMAI",
+  "label": "Polyphemus D16 MSE (sim only)",
+  "family": "Polyphemus",
   "h": {
    "30": {
     "n": 264892,
@@ -4625,8 +4625,8 @@
  },
  {
   "key": "d16-rmse_lora1",
-  "label": "T1DMAI D16 MSE (sim + LoRA)",
-  "family": "T1DMAI",
+  "label": "Polyphemus D16 MSE (sim + LoRA)",
+  "family": "Polyphemus",
   "h": {
    "30": {
     "n": 264892,

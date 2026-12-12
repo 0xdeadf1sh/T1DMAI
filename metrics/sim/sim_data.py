@@ -15,7 +15,7 @@ from data import (_make_simulator, simulate_discard_warmup, BG_MASKED_FEAT,
 from normalization import CHANNEL_NAMES, normalize
 from inference import predict, predict_rolling
 from utils import time_of_day_decode_bins
-from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
 from metrics.core.schema import Segment
 from metrics.core.features import context_window
 from metrics.core.calibrate import Window, _future_overrides

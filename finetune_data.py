@@ -13,7 +13,7 @@ import torch
 
 # Env-patches config before ``from config import``: forkserver workers reimport this module fresh.
 import config as _config
-_PATCH_ENV = 'T1DMAI_FINETUNE_CONFIG_PATCH'
+_PATCH_ENV = 'POLYPHEMUS_FINETUNE_CONFIG_PATCH'
 if os.environ.get(_PATCH_ENV):
     for _k, _v in json.loads(os.environ[_PATCH_ENV]).items():
         setattr(_config, _k, tuple(_v) if isinstance(_v, list) else _v)
@@ -30,7 +30,7 @@ from normalization import (
 from data import (BG_MASKED_FEAT, _pad_and_mask, blind_masked_doses, mask_context_gaps,
                   sample_gap_patches, zero_dose_fill)
 from utils import kovatchev_f_np
-from T1DMSIM.simulator import (
+from polyphemus_sim.simulator import (
     DT_MINUTES, BG_CLAMP_MIN, BG_CLAMP_MAX,
     gamma_curve, basal_curve, bolus_pk_for_dose, gi_gamma_params,
     gamma_peak_min, bateman_peak_min,
@@ -95,7 +95,7 @@ def bolus_variant(name: str | None) -> dict[str, float]:
     return BOLUS_VARIANTS['aspart']
 
 
-# Detemir: half-life 5-7 h, duration 12-24 h — no T1DMSIM analogue fits.
+# Detemir: half-life 5-7 h, duration 12-24 h — no polyphemus-sim analogue fits.
 _DETEMIR_VARIANT = {'ka': 0.30, 'ke': 0.09, 'action_hours': 20.0}
 
 

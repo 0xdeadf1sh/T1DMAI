@@ -9,7 +9,7 @@ from exporters.executorch_xnnpack import (
 )
 from exporters.head_weights import write_head_weights
 from exporters.modified_forward import NEG_FILL, HeadRawForward, build_struct_mask
-from model import T1DMAI
+from model import Polyphemus
 from utils import create_attention_mask, step_states
 
 # The export's fixed shape: context left-padded into MAX_CONTEXT_PATCHES, prediction at the edge.
@@ -23,9 +23,9 @@ GAP = list(range(C // 2, C // 2 + 4))
 
 
 @pytest.fixture(scope="module")
-def model() -> T1DMAI:
+def model() -> Polyphemus:
     torch.manual_seed(0)
-    m = T1DMAI().eval()
+    m = Polyphemus().eval()
     # Off the B-spline, so a consumer that rebuilt the spline instead of reading the file fails.
     with torch.no_grad():
         m.step_weight.add_(0.05 * torch.randn_like(m.step_weight))

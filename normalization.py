@@ -147,7 +147,7 @@ def compute_normalization_stats_from_cache(
     if not os.path.exists(meta_path):
         raise FileNotFoundError(
             f"No meta.json under {cache_path!r}; not a cache directory "
-            "(build one with T1DMSIM/cache_simulator.py)."
+            "(build one with polyphemus-sim/cache_simulator.py)."
         )
     with open(meta_path) as f:
         meta = json.load(f)

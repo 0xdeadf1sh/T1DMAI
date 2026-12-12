@@ -1,7 +1,7 @@
 {
   "schema": "sim-dose-reference-v2",
-  "t1dmsim_commit": "483f8f4d6ffc3c503b8e21ea3d53ece4059e4777",
-  "t1dmsim_dirty": false,
+  "sim_commit": "483f8f4d6ffc3c503b8e21ea3d53ece4059e4777",
+  "sim_dirty": false,
   "n_rows": 240,
   "tail_steps": 24,
   "context_steps": 2016,

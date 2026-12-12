@@ -1,8 +1,8 @@
 # --- Core runtime (training / inference / normalization) ---
 torch>=2.4
 numpy>=1.24
-blosc2>=2.7          # simulator cache (T1DMDataset cache path)
-numba>=0.68          # T1DMSIM/padova.py, which config.py imports
+blosc2>=2.7          # simulator cache (PolyphemusDataset cache path)
+numba>=0.68          # polyphemus_sim/padova.py, which config.py imports
 
 # --- MetaboNet cache build and leaderboard export (finetune_data.py, export_submission.py) ---
 pyarrow>=14

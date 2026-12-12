@@ -18,7 +18,7 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import FancyBboxPatch, FancyArrowPatch, Rectangle
 
 import config
-from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
 from utils import kovatchev_f_np as _f
 
 REPO = Path(__file__).resolve().parent
@@ -140,7 +140,7 @@ def draw_architecture(t: Theme, path: Path) -> None:
     L, R = 0.045, 0.955
     W = R - L
 
-    _box(ax, t, L, 0.940, W, 0.052, "T1DMSIM behaviour simulator",
+    _box(ax, t, L, 0.940, W, 0.052, "polyphemus-sim behaviour simulator",
          "seed -> patient -> events -> 5-min stream", accent=t.SAGE, mono_sub=False)
     ax.text(0.5, 0.930, "training corpus", ha="center", va="top",
             fontsize=8.0, color=t.muted, style="italic")
@@ -373,14 +373,14 @@ def draw_risk_space(t: Theme, path: Path) -> None:
 
 def _load_model(checkpoint: str, device):
     import torch
-    from model import T1DMAI
+    from model import Polyphemus
     from data import check_eval_checkpoint
     ck = torch.load(checkpoint, map_location=device, weights_only=False)
     check_eval_checkpoint(ck, checkpoint)
     sd = ck["model_state_dict"]
     ema = ck.get("model_ema_state_dict")
     merged = {k: ema.get(k, v) for k, v in sd.items()} if ema else dict(sd)
-    m = T1DMAI().to(device)
+    m = Polyphemus().to(device)
     m.load_state_dict(merged, strict=True)
     m.eval()
     return m, ck
@@ -389,7 +389,7 @@ def _load_model(checkpoint: str, device):
 def _sim_window(seed: int, stats, hours: float):
     """One simulator patient: normalized features and the raw channels behind them."""
     import numpy as np
-    from T1DMSIM.simulator import T1DMSimulator, BG_CLAMP_MIN, BG_CLAMP_MAX
+    from polyphemus_sim.simulator import T1DMSimulator, BG_CLAMP_MIN, BG_CLAMP_MAX
     from data import require_curves_layout, simulate_discard_warmup
     from normalization import normalize
 
@@ -591,7 +591,7 @@ def draw_masked_bg(t: Theme, path: Path, checkpoint: str, seed: int) -> None:
              "The plan strip carries "
              "carbohydrate appearance (filled) and insulin action (solid),\n"
              "each normalised to its own peak; the model "
-             f"reads them over the horizon too.  |  T1DMSIM patient, seed {seed}.",
+             f"reads them over the horizon too.  |  polyphemus-sim patient, seed {seed}.",
              ha="center", va="top", fontsize=9.0, color=t.slate, linespacing=1.7)
 
     fig.savefig(path, facecolor=t.paper)

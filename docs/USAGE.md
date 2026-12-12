@@ -1,4 +1,4 @@
-# T1DMAI — usage
+# polyphemus-ai — usage
 
 An encoder-only transformer that forecasts blood glucose for Type 1 Diabetes.
 It reads the three signals a phone can actually observe — CGM, the carbohydrate
@@ -6,9 +6,9 @@ the patient guessed, the insulin they think they took — and returns a fan of s
 quantiles over any withheld stretch of glucose, so every prediction carries its
 own uncertainty. The trailing case is the next two hours.
 
-Trained on synthetic traces from the [T1DMSIM](https://github.com/0xdeadf1sh/T1DMSIM)
+Trained on synthetic traces from the [polyphemus-sim](https://github.com/0xdeadf1sh/polyphemus-sim)
 behavioural simulator. The trained model exports to ExecuTorch or LiteRT and runs
-on-device in [Polyphemus](https://github.com/0xdeadf1sh/Polyphemus).
+on-device in [Polyphemus](https://github.com/0xdeadf1sh/polyphemus-android).
 
 > [!CAUTION]
 > Research use only: not a medical device, not clinically validated, and never to be used for
@@ -107,7 +107,7 @@ The last context patch is never a gap, because the anchor is read off it.
 
 The contract this implements — the horizon, the attention rule, the anchor,
 the decode — is specified once for the whole suite in
-[T1DMCOMMON/SPEC/inference.md](https://github.com/0xdeadf1sh/T1DMCOMMON/blob/main/SPEC/inference.md);
+[polyphemus-common/SPEC/inference.md](https://github.com/0xdeadf1sh/polyphemus-common/blob/main/SPEC/inference.md);
 [docs/INFERENCE.md](INFERENCE.md) maps it onto this repository.
 
 
@@ -186,14 +186,14 @@ each dose at the step it was taken, ten features per step:
 
 Doses sharing a step are summed and their descriptors dose-weighted. A pump's
 per-step basal carries its rapid insulin's descriptors; a long-acting injection
-carries its own. The channel list is `T1DMSIM/simulator.EVENT_CHANNELS`.
+carries its own. The channel list is `polyphemus_sim.simulator.EVENT_CHANNELS`.
 `config.INPUT_LAYOUT_DEFAULT` is the layout when `--inputs` is omitted. A
 checkpoint is stamped with its layout and accepts only that one.
 
 The output is `(q_tau, median)` in risk space: a seven-level quantile fan at
 every 5-minute step of the horizon, anchored on the last observed reading. The
 levels and their ascending order belong to
-[T1DMCOMMON/SPEC/invariants.md](https://github.com/0xdeadf1sh/T1DMCOMMON/blob/main/SPEC/invariants.md)
+[polyphemus-common/SPEC/invariants.md](https://github.com/0xdeadf1sh/polyphemus-common/blob/main/SPEC/invariants.md)
 §6, which fixes them for the whole suite because
 every consumer indexes the fan positionally. Inference inverts it to mg/dL.
 
@@ -217,7 +217,7 @@ counterfactual probe. The checkpoint records
 The tools that drive the simulator bridge — `calibrate_conformal.py`, the
 `metrics/` drivers, `gui.py`, `make_readme_figures.py` and the `inference.py`
 demo — build action curves and run under the `curves` layout only; under
-`events` each exits naming `T1DMAI_INPUT_LAYOUT`. Their loaders also refuse a
+`events` each exits naming `POLYPHEMUS_INPUT_LAYOUT`. Their loaders also refuse a
 checkpoint trained on the other layout or at another `max_context_patches`, and
 those that announce horizon doses refuse a blind checkpoint. `model_health.py`
 restarts itself under the checkpoint's layout.
@@ -316,7 +316,7 @@ refuse one stamped otherwise.
 All three go through `inference.py`. [docs/INFERENCE.md](INFERENCE.md) maps
 where each part of the inference contract is implemented here and points at the
 suite-wide specification in
-[T1DMCOMMON](https://github.com/0xdeadf1sh/T1DMCOMMON), which is what a
+[polyphemus-common](https://github.com/0xdeadf1sh/polyphemus-common), which is what a
 non-PyTorch runtime implements against.
 
 **Single pass.** Given 24–168 hours of context, forecast the next two hours as
@@ -392,9 +392,9 @@ python metrics/protocols.py    # the forecast protocol's d axis and thresholds
 ## Other tools
 
 ```bash
-python calibrate_conformal.py --checkpoint checkpoints/t1dmai_best.pt
+python calibrate_conformal.py --checkpoint checkpoints/polyphemus_best.pt
 python model_health.py --data 128
-python validate.py checkpoints/t1dmai_best.pt [--backup record.t1dmbak]
+python validate.py checkpoints/polyphemus_best.pt [--backup record.t1dmbak]
 python sim_dose_reference.py --rows 240 --workers 8
 python make_figures.py && python make_card.py
 ```
@@ -427,7 +427,7 @@ logged curve mass inside the horizon, as the validation table's counterfactual
 probe does. Every `ref`
 that table prints, and the target on both roughness rows, is read from that file,
 so none of them is a written-down number; the rows read `ref unknown` while the
-file is absent. It is checked in, and is regenerated after any change to T1DMSIM.
+file is absent. It is checked in, and is regenerated after any change to polyphemus-sim.
 
 `validate.py` prints the training-time validation table for one checkpoint, at
 its own architecture, masked-channel policy and normalization statistics.
@@ -442,15 +442,15 @@ checkpoint's master seed, simulated live or read from `--cache-path`. With
 The simulator is a Python loop and starves a fast GPU. The shared generator
 pre-builds a pool of post-warmup trajectories once; training then skips the
 simulator entirely. This repository ships no cache; training reads a pool built
-locally by `T1DMSIM/cache_simulator.py`. The pools T1DMSIM publishes are earlier
+locally by `polyphemus-sim/cache_simulator.py`. The pools polyphemus-sim publishes are earlier
 geometries, which `data.py` rejects at load against the accepted one.
 
 ```bash
-python T1DMSIM/cache_simulator.py --out-dir simulator_cache --pool-size 1000000
+python polyphemus_sim/cache_simulator.py --out-dir simulator_cache --pool-size 1000000
 python train.py --cache-path simulator_cache --total-steps 100000
 
 # curves plus point events in one pool; either layout trains from it
-python T1DMSIM/cache_simulator.py --out-dir simulator_cache --pool-size 1000000 --events
+python polyphemus_sim/cache_simulator.py --out-dir simulator_cache --pool-size 1000000 --events
 python train.py --inputs events --cache-path simulator_cache --total-steps 100000
 ```
 
@@ -513,7 +513,7 @@ highest mean zone-A share.
 
 ```bash
 # fine-tune a pretrained checkpoint: architecture, statistics and layout come from it
-python finetune.py --checkpoint checkpoints/t1dmai_best.pt --cache <dir>/cache
+python finetune.py --checkpoint checkpoints/polyphemus_best.pt --cache <dir>/cache
 
 # train from random initialisation: architecture from config.py, statistics from the cache
 python finetune.py --inputs events --cache <dir>/cache --out-dir checkpoints_scratch \
@@ -616,7 +616,7 @@ how much of the graph the backend delegates versus falls back to CPU.
 `./deploy_model.sh <checkpoint> [model-id]` runs the XNNPACK export and pushes
 the artifact, head file and descriptor to an attached Polyphemus phone over `adb`.
 `config` binds the input layout at import, so an export runs under
-`T1DMAI_INPUT_LAYOUT` set to the checkpoint's layout; `deploy_model.sh` reads it
+`POLYPHEMUS_INPUT_LAYOUT` set to the checkpoint's layout; `deploy_model.sh` reads it
 from the checkpoint. The descriptor's `inputs` block names the layout, the
 masked-channel policy and each channel's transform (`kovatchev`, `log1p`, or
 `log_ratio` with its `ref`), in feature order.
@@ -627,7 +627,7 @@ the graph, with the horizon and any flagged context gap masked. The head reads
 the window's last `PREDICTION_PATCHES` rows. The descriptor is `schema_version`
 2, and a checkpoint whose `arch_version` is not `risk-v7` is refused. `--seq-len` exports a
 shorter window as a cheaper artifact with a shorter memory. The contract is in
-[T1DMCOMMON/SPEC/inference.md](https://github.com/0xdeadf1sh/T1DMCOMMON/blob/main/SPEC/inference.md).
+[polyphemus-common/SPEC/inference.md](https://github.com/0xdeadf1sh/polyphemus-common/blob/main/SPEC/inference.md).
 
 The graph is cut at the raw head output and also emits the trunk hidden state for
 every patch, which — with the head weights written beside the artifact — lets a
@@ -669,7 +669,7 @@ python3.14 -m venv .venv-zoo
 
 ```bash
 python gui.py --seed 42
-python gui.py --checkpoint checkpoints/t1dmai_best.pt --seed 42
+python gui.py --checkpoint checkpoints/polyphemus_best.pt --seed 42
 ```
 
 A pygame front end for inspecting a checkpoint one patient at a time: the median
@@ -732,12 +732,12 @@ dose-painting controls are disabled.
 Python 3.10 or newer.
 
 ```bash
-git clone https://github.com/0xdeadf1sh/T1DMSIM ../T1DMSIM
-ln -s ../T1DMSIM T1DMSIM
+git clone https://github.com/0xdeadf1sh/polyphemus-sim ../polyphemus-sim
+ln -s ../polyphemus-sim polyphemus_sim
 pip install -r requirements.txt
 ```
 
-The `T1DMSIM` symlink is required by anything that imports the model: `model.py`
+The `polyphemus_sim` symlink is required by anything that imports the model: `model.py`
 and `utils.py` read the physical glucose bounds from it, so training, inference,
 evaluation and export all need it in place. Only the exported artifact and its
 descriptor are self-contained — the on-device runtime never sees the simulator.
@@ -757,7 +757,7 @@ python normalization.py
 python train.py --master-seed 42 --total-steps 100000
 
 # smoke-test a checkpoint against a fresh simulator patient
-python inference.py --checkpoint checkpoints/t1dmai_best.pt --use-ema
+python inference.py --checkpoint checkpoints/polyphemus_best.pt --use-ema
 ```
 
 
@@ -869,11 +869,11 @@ alone.
 
 ## Related projects
 
-- **[T1DMSIM](https://github.com/0xdeadf1sh/T1DMSIM)** — the behavioural
+- **[polyphemus-sim](https://github.com/0xdeadf1sh/polyphemus-sim)** — the behavioural
   simulator that generates this model's pretraining corpus.
-- **[Polyphemus](https://github.com/0xdeadf1sh/Polyphemus)** — the Android app that
+- **[Polyphemus](https://github.com/0xdeadf1sh/polyphemus-android)** — the Android app that
   runs the exported artifact on-device against a live CGM feed.
-- **[T1DMCOMMON](https://github.com/0xdeadf1sh/T1DMCOMMON)** — the shared
+- **[polyphemus-common](https://github.com/0xdeadf1sh/polyphemus-common)** — the shared
   specification the three projects are built against.
 
 

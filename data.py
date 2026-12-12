@@ -1,4 +1,4 @@
-"""T1DMAI data pipeline: on-the-fly and cached sample generation from T1DMSIM."""
+"""Polyphemus data pipeline: on-the-fly and cached sample generation from polyphemus-sim."""
 
 import contextlib
 import json
@@ -56,7 +56,7 @@ def require_curves_layout(what: str) -> None:
     if INPUT_LAYOUT != 'curves':
         raise SystemExit(
             f"{what} is curves-only (the simulator bridge builds action curves, not point "
-            f"doses) and config bound {INPUT_LAYOUT!r}; set T1DMAI_INPUT_LAYOUT=curves")
+            f"doses) and config bound {INPUT_LAYOUT!r}; set POLYPHEMUS_INPUT_LAYOUT=curves")
 
 
 def check_eval_checkpoint(ckpt: dict[str, Any], path: str, announces: bool = True) -> None:
@@ -66,7 +66,7 @@ def check_eval_checkpoint(ckpt: dict[str, Any], path: str, announces: bool = Tru
     if layout != INPUT_LAYOUT:
         raise SystemExit(
             f"{path}: trained on the {layout!r} input layout and config bound "
-            f"{INPUT_LAYOUT!r}; set T1DMAI_INPUT_LAYOUT={layout}")
+            f"{INPUT_LAYOUT!r}; set POLYPHEMUS_INPUT_LAYOUT={layout}")
     trained_max = (ckpt.get('training_config') or {}).get('max_context_patches')
     if trained_max is not None and int(trained_max) != MAX_CONTEXT_PATCHES:
         raise SystemExit(
@@ -163,7 +163,7 @@ def _uniform_skill_patient(uniform_skills: bool, sim_cls):
     if not uniform_skills:
         yield
         return
-    # T1DMSIM is importable as two modules, so patch the namespace __init__ itself resolves in.
+    # The sim is importable as two modules, so patch the namespace __init__ itself resolves in.
     ns = sim_cls.__init__.__globals__
     original = ns['generate_patient']
 
@@ -181,14 +181,14 @@ def _uniform_skill_patient(uniform_skills: bool, sim_cls):
 def _make_simulator(patient_seed: int, uniform_skills: bool):
     """A fresh ``T1DMSimulator``, optionally with uniform-skill sampling.
     Never cached: it is stateful, so a reused seed's instance is past warmup."""
-    from T1DMSIM.simulator import T1DMSimulator
+    from polyphemus_sim.simulator import T1DMSimulator
     with _uniform_skill_patient(uniform_skills, T1DMSimulator):
         return T1DMSimulator(seed=patient_seed)
 
 
 def simulate_discard_warmup(sim, hours: float, warmup_hours: float = SIMULATOR_WARMUP_HOURS) -> dict:
     """Generate ``hours`` after discarding the first ``warmup_hours`` (no prior IOB/COB)."""
-    from T1DMSIM.simulator import DT_MINUTES
+    from polyphemus_sim.simulator import DT_MINUTES
     raw = sim.generate_hours(hours + warmup_hours)
     n_warmup = int(warmup_hours * 60 / DT_MINUTES)
     return {k: v[n_warmup:] for k, v in raw.items()}
@@ -217,8 +217,8 @@ def _pick_pred_start_step(
     return int(first + PATCH_SIZE * int(rng.integers(0, n_candidates)))
 
 
-# Owned by T1DMSIM: the cache's own channel lists, arm order and format string.
-from T1DMSIM.cache_simulator import (  # noqa: E402
+# Owned by polyphemus-sim: the cache's own channel lists, arm order and format string.
+from polyphemus_sim.cache_simulator import (  # noqa: E402
     CACHE_FORMAT_VERSION as CACHE_FORMAT_BLOSC2,
     CHANNEL_NAMES as CACHE_CHANNEL_NAMES,
     N_TAIL_ARMS, TAIL_ARMS,
@@ -256,9 +256,9 @@ SUPPORTED_CACHE_FORMATS = (CACHE_FORMAT_BLOSC2,)
 
 
 def _row_config(warmup_hours: float = SIMULATOR_WARMUP_HOURS):
-    """T1DMSIM's ``RowConfig`` for an on-the-fly row, at the geometry this model consumes."""
-    from T1DMSIM.cache_simulator import RowConfig, DEFAULT_WARMUP_OFFSET_STEPS
-    from T1DMSIM.simulator import DT_MINUTES
+    """polyphemus-sim's ``RowConfig`` for an on-the-fly row, at the geometry this model consumes."""
+    from polyphemus_sim.cache_simulator import RowConfig, DEFAULT_WARMUP_OFFSET_STEPS
+    from polyphemus_sim.simulator import DT_MINUTES
     return RowConfig(
         warmup_steps=int(warmup_hours * 60 / DT_MINUTES),
         context_steps=CONTEXT_STEPS,
@@ -281,8 +281,8 @@ def simulate_row(
     warmup_hours: float = SIMULATOR_WARMUP_HOURS,
     uniform_skills: bool = False,
 ) -> tuple[dict[str, np.ndarray], float]:
-    """One un-cached row through T1DMSIM's own builder: arrays and ICR."""
-    from T1DMSIM.cache_simulator import simulate_row as _sim_row, T1DMSimulator
+    """One un-cached row through polyphemus-sim's own builder: arrays and ICR."""
+    from polyphemus_sim.cache_simulator import simulate_row as _sim_row, T1DMSimulator
     with _uniform_skill_patient(uniform_skills, T1DMSimulator):
         arrays, stats = _sim_row(int(patient_seed), _row_config(warmup_hours))
     return arrays, float(stats['icr'])
@@ -329,8 +329,8 @@ def row_trajectory(row: dict[str, Any], arm: int) -> dict[str, np.ndarray]:
     }
 
 
-class T1DMDataset(Dataset):
-    """T1DM training dataset; length ``total_steps * batch_size``."""
+class PolyphemusDataset(Dataset):
+    """Polyphemus training dataset; length ``total_steps * batch_size``."""
 
     def __init__(
         self,
@@ -396,13 +396,13 @@ class T1DMDataset(Dataset):
             )
 
         if cache_path is not None:
-            from T1DMSIM.simulator import DT_MINUTES as _DT_MINUTES
+            from polyphemus_sim.simulator import DT_MINUTES as _DT_MINUTES
             meta_path = os.path.join(cache_path, 'meta.json')
             if not os.path.exists(meta_path):
                 raise FileNotFoundError(
                     f"Cache path {cache_path!r} is missing meta.json — "
-                    "did you run T1DMSIM/cache_simulator.py to populate it, or did "
-                    "the build crash mid-way? Re-run T1DMSIM/cache_simulator.py."
+                    "did you run polyphemus-sim/cache_simulator.py to populate it, or did "
+                    "the build crash mid-way? Re-run polyphemus-sim/cache_simulator.py."
                 )
             with open(meta_path) as f:
                 meta = json.load(f)
@@ -418,7 +418,7 @@ class T1DMDataset(Dataset):
                 raise ValueError(
                     f"Cache meta.json at {cache_path!r} is missing keys "
                     f"{missing}. Cache was built by an older cache_simulator "
-                    "— rebuild it with T1DMSIM/cache_simulator.py."
+                    "— rebuild it with polyphemus-sim/cache_simulator.py."
                 )
 
             cache_format = str(meta['cache_format'])
@@ -427,7 +427,7 @@ class T1DMDataset(Dataset):
                     f"Cache cache_format={cache_format!r} is not supported "
                     f"by this version of data.py (expected one of "
                     f"{SUPPORTED_CACHE_FORMATS}). Rebuild the cache with the "
-                    "current T1DMSIM/cache_simulator.py."
+                    "current polyphemus-sim/cache_simulator.py."
                 )
 
             # Baked-in values must match runtime assumptions, or the model sees a different input.
@@ -662,9 +662,9 @@ def make_calibration_dataset(
     normalization_stats: dict[str, dict[str, float]],
     cache_path: str | None = None,
     blind: bool = False,
-) -> T1DMDataset:
+) -> PolyphemusDataset:
     """Calibration dataset on the reserved seed band; ``blind`` must match the checkpoint."""
-    return T1DMDataset(
+    return PolyphemusDataset(
         master_seed=master_seed,
         total_steps=n_patients,
         batch_size=batch_size,
@@ -760,7 +760,7 @@ def _build_sample(
 ) -> dict[str, Any]:
     """One training sample from a raw simulator output dict.
     Keys out: ``patches``, ``targets``, ``n_context_patches``, ``bg_formula_data``, ``icr``."""
-    from T1DMSIM.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
+    from polyphemus_sim.simulator import BG_CLAMP_MIN, BG_CLAMP_MAX
     bg_raw = data['bg_observed'].astype(np.float32)
     hour_of_day = data['hour_of_day'].astype(np.float32)
 

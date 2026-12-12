@@ -16,7 +16,7 @@ torch.set_num_threads(8)
 from config import (PATCH_SIZE, PREDICTION_PATCHES, MAX_CONTEXT_PATCHES,
                     BG_HYPO_THRESHOLD, BG_HYPER_THRESHOLD, CHANNEL_TO_FEAT,
                     CF_CARB_BOLUS_G, CF_INSULIN_BOLUS_U)
-from T1DMSIM.simulator import gamma_curve
+from polyphemus_sim.simulator import gamma_curve
 from metrics.core.features import (build_feature_stack, context_window, segment_to_channels,
                                CARB_KERNEL, BOLUS_KERNEL, _convolve)
 from metrics.core.calibrate import _future_overrides
@@ -498,7 +498,7 @@ def _parse_args() -> "argparse.Namespace":
     """CLI; every default reproduces the no-argument behaviour exactly."""
     p = argparse.ArgumentParser(description="What-if dose-response probe.")
     p.add_argument('--checkpoint', default=None,
-                   help="checkpoint to probe (default: the live checkpoints/t1dmai_best.pt)")
+                   help="checkpoint to probe (default: the live checkpoints/polyphemus_best.pt)")
     p.add_argument('--sim-seeds', type=int, default=len(sim_data.TEST_SEEDS),
                    metavar='N',
                    help="how many patients to draw, from the head "
@@ -518,7 +518,7 @@ def _parse_args() -> "argparse.Namespace":
                    help="replace the population bolus kernel with a per-5-min unit-total "
                         "action curve read from JSON — either a bare array or an object with "
                         "a 'curve_per_5min_unit_total' key. Generate it with "
-                        "metrics/curvegen, which links the app's own t1dm-core; the curve "
+                        "metrics/curvegen, which links the app's own polyphemus-core; the curve "
                         "mathematics is NOT reimplemented here")
     p.add_argument('--arm-label', default=None,
                    help="name recorded in _meta for this arm (e.g. 'Fiasp', 'GI-25')")

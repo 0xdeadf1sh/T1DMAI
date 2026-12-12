@@ -246,7 +246,7 @@ def render(run: str, mon: Monitor, title: str, total_steps, last_n, stale_s) -> 
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Live dashboard for a T1DMAI training run.")
+    ap = argparse.ArgumentParser(description="Live dashboard for a Polyphemus training run.")
     ap.add_argument("--run", default="train", choices=list(RUNS))
     ap.add_argument("--dir", type=Path, default=None,
                     help="log directory; default logs/ (train) or checkpoints_finetune/ (finetune)")

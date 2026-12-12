@@ -10,7 +10,7 @@ script from disagreeing about which checkpoint `medium` names.
 ```
 models/
 └── nano/  small/  medium/
-    ├── checkpoints/            t1dmai_best.pt and the periodic step snapshots
+    ├── checkpoints/            polyphemus_best.pt and the periodic step snapshots
     ├── figures/                per-model training figures and summary.json
     ├── logs/                   training and validation logs, resolved config
     └── metrics_sim/
@@ -48,7 +48,7 @@ bool rather than as a per-layer additive float, and the BG head reads the traili
 
 ## Evaluation source
 
-Fresh T1DMSIM patients, drawn at seeds disjoint from the calibration pool. Headline
+Fresh polyphemus-sim patients, drawn at seeds disjoint from the calibration pool. Headline
 horizons are 30, 60 and 120 minutes; the horizon sweep extends to 480 minutes.
 
 ## compare.py

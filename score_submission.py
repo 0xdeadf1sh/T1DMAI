@@ -81,7 +81,7 @@ def truth_at_horizons(pred_table, truth_path: str) -> np.ndarray:
 def horizon_metrics(pred: np.ndarray, truth: np.ndarray) -> dict:
     """DTS-A %, RMSE mg/dL, MARD % over the rows where both are finite and truth is positive."""
     import dts_grid
-    from T1DMSIM.simulator import BG_CLAMP_MIN
+    from polyphemus_sim.simulator import BG_CLAMP_MIN
 
     ok = np.isfinite(pred) & np.isfinite(truth) & (truth > 0.0)
     p, t = pred[ok], truth[ok]

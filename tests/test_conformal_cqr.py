@@ -144,8 +144,9 @@ def test_sim_collect_rows_band_capture(delta_none):
     except Exception as e:
         pytest.skip(f"sim/report imports unavailable: {e}")
     import glob
-    ckpts = sorted(glob.glob(os.path.join(os.path.dirname(__file__), '..', 'checkpoints',
-                                          't1dmai_step_*.pt')))
+    ckpt_dir = os.path.join(os.path.dirname(__file__), '..', 'checkpoints')
+    ckpts = sorted(glob.glob(os.path.join(ckpt_dir, 'polyphemus_step_*.pt'))
+                   + glob.glob(os.path.join(ckpt_dir, 't1dmai_step_*.pt')))
     if not ckpts:
         pytest.skip("no checkpoint available")
     device = torch.device('cpu')

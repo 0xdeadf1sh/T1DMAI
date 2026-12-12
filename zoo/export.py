@@ -10,7 +10,7 @@ import numpy as np
 import torch
 
 from config import QUANTILE_LEVELS
-from T1DMSIM.simulator import BG_CLAMP_MAX, BG_CLAMP_MIN
+from polyphemus_sim.simulator import BG_CLAMP_MAX, BG_CLAMP_MIN
 from zoo.registry import models
 from zoo.windows import MAX_INTERP_STEPS, ZONE, drop_zone_doses, train_windows
 

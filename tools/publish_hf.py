@@ -10,9 +10,9 @@ import json
 import os
 
 COLLECTION = 'blood-glucose-forecasters'
-SPEC = 'https://github.com/0xdeadf1sh/T1DMCOMMON/blob/main/SPEC/zoo.md'
-SOURCE = 'https://github.com/0xdeadf1sh/T1DMAI'
-DROID = 'https://github.com/0xdeadf1sh/Polyphemus'
+SPEC = 'https://github.com/0xdeadf1sh/polyphemus-common/blob/main/SPEC/zoo.md'
+SOURCE = 'https://github.com/0xdeadf1sh/polyphemus-ai'
+DROID = 'https://github.com/0xdeadf1sh/polyphemus-android'
 METABONET = 'https://metabo-net.org/'
 
 CHRONOS = ('Apache-2.0', 'amazon/chronos-bolt-{}')
