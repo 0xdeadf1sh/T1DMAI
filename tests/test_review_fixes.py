@@ -86,7 +86,7 @@ def test_every_evaluation_loader_refuses_a_blind_checkpoint(tmp_path):
     import os
     import config
     from data import MASKED_CHANNEL_POLICY_BLIND
-    from model import Polyphemus
+    from model import T1DMAI
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     for sub in ("metrics", os.path.join("metrics", "sim")):
         sys.path.insert(0, os.path.join(root, sub))
@@ -95,7 +95,7 @@ def test_every_evaluation_loader_refuses_a_blind_checkpoint(tmp_path):
     from metrics.core import report
 
     path = str(tmp_path / "blind.pt")
-    torch.save({"model_state_dict": Polyphemus().state_dict(),
+    torch.save({"model_state_dict": T1DMAI().state_dict(),
                 "input_layout": config.INPUT_LAYOUT,
                 "training_config": {"masked_channel_policy": MASKED_CHANNEL_POLICY_BLIND}},
                path)
@@ -126,12 +126,12 @@ def test_checkpoint_loss_knobs_are_read_back(monkeypatch):
     import config
     import finetune
     import train
-    from model import Polyphemus
+    from model import T1DMAI
 
     for k in ("MEDIAN_LOSS", "MSE_ALPHA", "CURVATURE_LAMBDA", "INPUT_LAYOUT"):
         monkeypatch.setattr(config, k, getattr(config, k))
     monkeypatch.setenv(config.INPUT_LAYOUT_ENV, config.INPUT_LAYOUT)
-    ckpt = {"model_state_dict": Polyphemus().state_dict(), "arch_version": config.ARCH_VERSION,
+    ckpt = {"model_state_dict": T1DMAI().state_dict(), "arch_version": config.ARCH_VERSION,
             "input_layout": config.INPUT_LAYOUT,
             "training_config": {"median_loss": "dts", "mse_alpha": 0.25,
                                 "curvature_lambda": 0.5}}

@@ -40,9 +40,9 @@ def _seam_ratios(curve: torch.Tensor) -> "tuple[float, float]":
 @pytest.fixture(scope="module")
 def scaled_model():
     """Head output x100: at init the median is flat to 1e-2 risk, so seam ratios read rounding."""
-    from model import Polyphemus
+    from model import T1DMAI
     torch.manual_seed(0)
-    m = Polyphemus().eval()
+    m = T1DMAI().eval()
     with torch.no_grad():
         m.bg_head[-1].weight.mul_(100.0)
     for p in m.parameters():
@@ -125,11 +125,11 @@ def test_step_states_read_the_last_context_patch_and_the_horizon_only():
 
 
 def test_step_weight_is_a_parameter_that_starts_at_the_spline_and_draws_no_rng():
-    from model import Polyphemus
+    from model import T1DMAI
     from utils import forecast_step_weights, step_weight_departure
 
     torch.manual_seed(11)
-    model = Polyphemus()
+    model = T1DMAI()
     after = torch.rand(1)
     assert isinstance(model.step_weight, torch.nn.Parameter) and model.step_weight.requires_grad
     assert torch.equal(model.step_weight.detach(), forecast_step_weights())
@@ -138,16 +138,16 @@ def test_step_weight_is_a_parameter_that_starts_at_the_spline_and_draws_no_rng()
     assert drift == 0.0 and row_dev < 1e-6
 
     torch.manual_seed(11)
-    ref = Polyphemus()
+    ref = T1DMAI()
     assert torch.equal(after, torch.rand(1)), "building the model consumed a different RNG stream"
     assert all(torch.equal(a, b) for a, b in zip(model.parameters(), ref.parameters()))
 
 
 def test_step_weight_takes_gradient_and_moves_the_forecast(forecast_batch):
-    from model import Polyphemus
+    from model import T1DMAI
 
     torch.manual_seed(12)
-    model = Polyphemus()
+    model = T1DMAI()
     patches, attn, anchor_bg = forecast_batch
     _q, median = model(patches, attn, anchor_bg)
     median.pow(2).sum().backward()
@@ -168,11 +168,11 @@ def test_step_weight_takes_gradient_and_moves_the_forecast(forecast_batch):
 
 def test_step_weight_sits_in_its_own_undecayed_adamw_group():
     """Muon would orthogonalise the map and weight decay would pull it off the spline."""
-    from model import Polyphemus
+    from model import T1DMAI
     from risk_loss import KendallGalWeighting
     from train import _build_optimizers
 
-    model = Polyphemus()
+    model = T1DMAI()
     muon_opt, adam_opt = _build_optimizers(model, KendallGalWeighting(), 0.02, 3e-4, 0.95)
     in_muon = any(p is model.step_weight for g in muon_opt.param_groups for p in g['params'])
     groups = [g for g in adam_opt.param_groups
@@ -222,11 +222,11 @@ def test_a_per_patch_constant_decode_fails_that_band(scaled_model, forecast_batc
 
 def test_init_median_is_the_anchor_at_every_step():
     """At BG_HEAD_INIT_SCALE the head's output is near zero, so the median sits on f(anchor_bg)."""
-    from model import Polyphemus
+    from model import T1DMAI
     from utils import kovatchev_f
 
     torch.manual_seed(0)
-    m = Polyphemus().eval()
+    m = T1DMAI().eval()
     patches, attn, anchor_bg = right_edge_inputs(ROWS, n_ctx=N_CTX, seed=1)
     with torch.no_grad():
         _q, median = m(patches, attn, anchor_bg)

@@ -249,7 +249,7 @@ def draw_architecture(t: Theme, path: Path) -> None:
          "what-if plans, rolling forecast", accent=t.slate, sub_size=8.2, mono_sub=False)
     _box(ax, t, R - cw, 0.036, cw, 0.056, "Exporters",
          ".pte / .tflite + descriptor", accent=t.slate, sub_size=8.2, mono_sub=False)
-    ax.text(R - cw / 2, 0.028, "loaded on device by Polyphemus", ha="center", va="top",
+    ax.text(R - cw / 2, 0.028, "loaded on device by polyphemus-android", ha="center", va="top",
             fontsize=8.0, color=t.muted, style="italic")
 
     fig.savefig(path, bbox_inches="tight", pad_inches=0.18, facecolor=t.paper)
@@ -373,14 +373,14 @@ def draw_risk_space(t: Theme, path: Path) -> None:
 
 def _load_model(checkpoint: str, device):
     import torch
-    from model import Polyphemus
+    from model import T1DMAI
     from data import check_eval_checkpoint
     ck = torch.load(checkpoint, map_location=device, weights_only=False)
     check_eval_checkpoint(ck, checkpoint)
     sd = ck["model_state_dict"]
     ema = ck.get("model_ema_state_dict")
     merged = {k: ema.get(k, v) for k, v in sd.items()} if ema else dict(sd)
-    m = Polyphemus().to(device)
+    m = T1DMAI().to(device)
     m.load_state_dict(merged, strict=True)
     m.eval()
     return m, ck

@@ -6,7 +6,7 @@ import torch
 import torch.nn as nn
 
 from config import HEAD_DIM, PREDICTION_PATCHES, MAX_SEQ_LEN
-from model import Polyphemus, build_rope_cache
+from model import T1DMAI, build_rope_cache
 from utils import create_attention_mask_from_visible, step_states
 
 # fp16-safe additive block fill; exp(-30000) underflows to 0.0 in fp32/fp64, matching a -inf mask
@@ -14,11 +14,11 @@ NEG_FILL: float = -30000.0
 
 
 class HeadRawForward(nn.Module):
-    """Head-raw forward over a loaded ``Polyphemus``: ``forward(patches, struct)``.
+    """Head-raw forward over a loaded ``T1DMAI``: ``forward(patches, struct)``.
     Outputs: 0 ``head_raw`` (B, P, PATCH_SIZE, 1 + 2*N_SPREADS) risk space; 1 ``time_logits``
     (B, P, TIME_PROBE_N_BINS) raw, softmax in Rust; 2 ``hidden`` (B, T, D_MODEL), the LoRA seam."""
 
-    def __init__(self, model: Polyphemus) -> None:
+    def __init__(self, model: T1DMAI) -> None:
         super().__init__()
         assert model.time_head is not None, (
             "checkpoint has no time_head (TIME_PROBE_ENABLED was False at train time); "
@@ -100,8 +100,8 @@ def build_struct_mask(
     return build_struct_mask_from_visible(visible, is_pad, neg_fill, dtype)
 
 
-def load_model(ckpt_path: str) -> "tuple[Polyphemus, dict]":
-    """EMA weights of a checkpoint in a fresh frozen eval Polyphemus -> (model, checkpoint)."""
+def load_model(ckpt_path: str) -> "tuple[T1DMAI, dict]":
+    """EMA weights of a checkpoint in a fresh frozen eval T1DMAI -> (model, checkpoint)."""
     ck = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     sd = ck["model_state_dict"]
     ema = ck.get("model_ema_state_dict")
@@ -118,7 +118,7 @@ def load_model(ckpt_path: str) -> "tuple[Polyphemus, dict]":
         "checkpoint's spread_growth is the √-distance marker, not §8.1's learned growth knots; "
         "refusing to export")
 
-    # Polyphemus reads dims from config globals; a drift else surfaces as an opaque shape error.
+    # T1DMAI reads dims from config globals; a drift else surfaces as an opaque shape error.
     tc = ck.get("training_config") or {}
     import config as _cfg
     assert ck.get("arch_version") == _cfg.ARCH_VERSION, (
@@ -143,7 +143,7 @@ def load_model(ckpt_path: str) -> "tuple[Polyphemus, dict]":
                 f"{tc[tc_key]}; align config.py with the checkpoint before exporting."
             )
 
-    model = Polyphemus()
+    model = T1DMAI()
     missing, unexpected = model.load_state_dict(merged, strict=False)
     # Only the time_head diagnostic may legitimately differ; anything else is a bug.
     bad_missing = [k for k in missing if not k.startswith("time_head")]

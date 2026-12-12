@@ -34,7 +34,7 @@ def _unit_stats() -> dict:
 
 
 def test_the_inputs_block_names_the_layout_policy_and_every_channel_transform():
-    """Polyphemus builds the patch row from this block alone; feat order is the list order."""
+    """polyphemus-android builds the patch row from this block alone; feat order is the list order."""
     import config as cfg
     from normalization import (
         CHANNEL_NAMES, LOG_RATIO_REFS, RISK_SPACE_CHANNELS, SPARSE_LOG1P_CHANNELS,
@@ -110,10 +110,10 @@ def test_descriptor_drops_the_retired_head_constants_and_names_the_decoder(tmp_p
     """The Rust runtime reads the descriptor alone; a leftover head constant would still parse."""
     import config as cfg
     from exporters.head_weights import write_head_weights
-    from model import Polyphemus
+    from model import T1DMAI
 
     torch.manual_seed(0)
-    block = write_head_weights(Polyphemus(), str(tmp_path / "m.head.bin"))
+    block = write_head_weights(T1DMAI(), str(tmp_path / "m.head.bin"))
     desc = build_descriptor(
         model_id="m", engine="e", executorch_version="1.3.1",
         artifact_filename="m.pte", normalization_stats=_unit_stats(),

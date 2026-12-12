@@ -1,4 +1,4 @@
-"""Convert a Polyphemus ``.t1dmbak`` backup into a finetune cache, last N days held out as test.
+"""Convert a polyphemus-android ``.t1dmbak`` backup into a finetune cache, last N days held out as test.
 BG: measured, NORMAL-flagged grid samples, one subject per sensor, cut at the test boundary.
 Carb/insulin: logged events per SPEC/invariants.md §5, curves and point events; ``exg`` skipped."""
 
@@ -227,7 +227,7 @@ def convert(path: str, out_dir: str, test_days: int, source: str, sid: str,
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument('backup', help='.t1dmbak file exported by Polyphemus')
+    p.add_argument('backup', help='.t1dmbak file exported by polyphemus-android')
     p.add_argument('--test-days', type=int, default=TEST_DAYS,
                    help='trailing days held out as test')
     p.add_argument('--out', default=None, help='cache directory; default datasets/polyphemus/<stem>')

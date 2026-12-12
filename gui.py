@@ -945,7 +945,7 @@ def _draw_band_polygon(
     surf.blit(band_surf, (int(transform.sx), int(transform.sy)))
 
 
-class PolyphemusGui:
+class T1DMAIGui:
 
     def __init__(
         self,
@@ -2033,7 +2033,7 @@ class PolyphemusGui:
         inner_w = SIDEBAR_WIDTH - 2 * pad
         y = pad - self._sidebar_scroll
 
-        title_img = self._font_large.render("Polyphemus", True, TEXT_COLOR)
+        title_img = self._font_large.render("T1DMAI", True, TEXT_COLOR)
         surface.blit(title_img, (inner_x, y))
         y += title_img.get_height()
         sub_img = self._font_small.render(
@@ -3412,7 +3412,7 @@ class PolyphemusGui:
         pygame = self.pygame
         pygame.init()
         pygame.display.set_caption(
-            f"Polyphemus — Behavior Prediction  ·  masked doses: "
+            f"T1DMAI — Behavior Prediction  ·  masked doses: "
             f"{self.state.masked_channel_policy}"
         )
 
@@ -3605,12 +3605,12 @@ def _load_checkpoint_into_model(
 ) -> tuple[object, int, dict, str]:
     """``(model, prediction_patches, normalization_stats, masked_channel_policy)``.
     Policy is returned since no weight shape records it; a blind model would run as conditioned."""
-    from model import Polyphemus
+    from model import T1DMAI
     ckpt = torch.load(path, map_location=device, weights_only=True)
     layout = ckpt.get('input_layout', 'curves')
     if layout != _config.INPUT_LAYOUT:
         raise SystemExit(f"{path}: trained on the {layout!r} input layout; gui.py is curves-only")
-    model = Polyphemus().to(device)
+    model = T1DMAI().to(device)
     live_sd = ckpt['model_state_dict']
     ema_sd = ckpt.get('model_ema_state_dict')
     if use_ema and ema_sd:
@@ -3635,7 +3635,7 @@ def _load_checkpoint_into_model(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description='Polyphemus GUI')
+    parser = argparse.ArgumentParser(description='T1DMAI GUI')
     parser.add_argument('--checkpoint', type=str, default=None,
                         help='Path to the trained model checkpoint. With no path '
                              'and no --no-model, the capacity matching the live '
@@ -3672,8 +3672,8 @@ def main() -> None:
     policy = _policy_name(blind=False)
 
     if args.no_model:
-        from model import Polyphemus
-        model = Polyphemus().to(device)
+        from model import T1DMAI
+        model = T1DMAI().to(device)
         model.eval()
     else:
         checkpoint = args.checkpoint or _discover_checkpoint()
@@ -3702,7 +3702,7 @@ def main() -> None:
             norm_stats = compute_normalization_stats()
             save_normalization_stats(norm_stats)
 
-    gui = PolyphemusGui(
+    gui = T1DMAIGui(
         model=model,
         norm_stats=norm_stats,
         device=device,

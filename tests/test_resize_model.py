@@ -11,9 +11,9 @@ def test_count_params_matches_direct_instantiation():
 
     n_meta = _count_params(config.D_MODEL, config.N_HEADS, config.FFN_DIM,
                            config.BG_HEAD_HIDDEN, config.N_LAYERS)
-    from model import Polyphemus
+    from model import T1DMAI
     with torch.device('meta'):
-        m = Polyphemus()
+        m = T1DMAI()
     n_direct = sum(p.numel() for p in m.parameters())
 
     print(f"[DUMP] resize param count: meta={n_meta} direct={n_direct}")

@@ -371,7 +371,7 @@ def main() -> None:
         FinetuneCache,
         finetune_collate_fn,
     )
-    from model import Polyphemus
+    from model import T1DMAI
     from polyphemus_sim.simulator import BG_CLAMP_MAX, BG_CLAMP_MIN
     from utils import kovatchev_f_inv
 
@@ -407,7 +407,7 @@ def main() -> None:
     )
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = Polyphemus()
+    model = T1DMAI()
     model.load_state_dict(ckpt["model_ema_state_dict"], strict=False)
     model.to(device).eval()
 

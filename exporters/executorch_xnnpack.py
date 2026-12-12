@@ -322,7 +322,7 @@ def write_time_head_golden(model, w: Window, out_path: str) -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="ExecuTorch XNNPACK exporter for Polyphemus")
+    ap = argparse.ArgumentParser(description="ExecuTorch XNNPACK exporter for polyphemus-android")
     ap.add_argument("--checkpoint", required=True, help="path to the trained .pt checkpoint")
     ap.add_argument("--model-id", default="polyphemus_best")
     ap.add_argument("--out-dir", default="exported", help="directory to write the artifact and its descriptor into")

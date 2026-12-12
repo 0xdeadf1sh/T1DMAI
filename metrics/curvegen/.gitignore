@@ -1,7 +1,7 @@
 target/
 presets/
 
-# NOT committed, deliberately. A lock generated against a Polyphemus checkout on its
+# NOT committed, deliberately. A lock generated against a polyphemus-android checkout on its
 # local-only branch enumerates that branch's dependency tree, and this repository is
 # public. The binary is a throwaway reader — pin nothing, resolve at build time.
 Cargo.lock

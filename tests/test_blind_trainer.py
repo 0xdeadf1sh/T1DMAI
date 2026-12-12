@@ -7,7 +7,7 @@ from config import (
     ARCH_VERSION, INPUT_LAYOUT, MASKABLE_FEATS, N_INPUT_FEATURES, PATCH_SIZE,
     PREDICTION_PATCHES,
 )
-from data import PolyphemusDataset, collate_fn, zero_dose_fill, masked_channel_policy
+from data import T1DMAIDataset, collate_fn, zero_dose_fill, masked_channel_policy
 from normalization import load_normalization_stats
 
 import train
@@ -23,7 +23,7 @@ def stats():
 
 @pytest.fixture(scope='module')
 def blind_batch(stats):
-    ds = PolyphemusDataset(master_seed=SEED, total_steps=N_SAMPLES, batch_size=1,
+    ds = T1DMAIDataset(master_seed=SEED, total_steps=N_SAMPLES, batch_size=1,
                      normalization_stats=stats, patient_uniform_sample_prob=0.0,
                      blind=True)
     return collate_fn([ds[i] for i in range(N_SAMPLES)])
@@ -37,7 +37,7 @@ def _dose_cells(patches: torch.Tensor, rows, cols) -> dict[int, torch.Tensor]:
 def test_the_validation_batch_is_blind_on_the_horizon_and_only_there(blind_batch, stats):
     """Validation forwards the dataset's own sample, so the dataset must blind the horizon."""
     fill = zero_dose_fill(stats)
-    plain_ds = PolyphemusDataset(master_seed=SEED, total_steps=N_SAMPLES, batch_size=1,
+    plain_ds = T1DMAIDataset(master_seed=SEED, total_steps=N_SAMPLES, batch_size=1,
                            normalization_stats=stats, patient_uniform_sample_prob=0.0)
     plain = collate_fn([plain_ds[i] for i in range(N_SAMPLES)])
     T = blind_batch['patches'].shape[1]

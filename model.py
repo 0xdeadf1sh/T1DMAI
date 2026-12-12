@@ -1,4 +1,4 @@
-"""Polyphemus — encoder-only transformer for risk-space BG forecasting, fp32-native."""
+"""T1DMAI — encoder-only transformer for risk-space BG forecasting, fp32-native."""
 
 import math
 
@@ -165,7 +165,7 @@ class TransformerBlock(nn.Module):
         x = x + self.ffn(self.norm2(x))
         return x
 
-class Polyphemus(nn.Module):
+class T1DMAI(nn.Module):
     """BG forecaster in Kovatchev RISK space; it never leaves risk space, inference emits mg/dL."""
 
     def __init__(self) -> None:

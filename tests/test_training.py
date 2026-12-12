@@ -371,7 +371,7 @@ def test_offset_sampler_zero():
 
 def test_resume_data_alignment():
     """After a resume the dataset is indexed from the resumed step, not step 0."""
-    from data import PolyphemusDataset
+    from data import T1DMAIDataset
     from train import _OffsetSampler
     from utils import compute_patient_seed
 
@@ -381,7 +381,7 @@ def test_resume_data_alignment():
     resume_step = 15
 
     stats = _get_stats()
-    dataset = PolyphemusDataset(
+    dataset = T1DMAIDataset(
         master_seed=master_seed,
         total_steps=total_steps,
         batch_size=batch_size,
@@ -400,11 +400,11 @@ def test_resume_data_alignment():
 
 
 def test_checkpoint_save_load():
-    from model import Polyphemus
+    from model import T1DMAI
     from tests.forward_inputs import right_edge_inputs
     import os
 
-    model = Polyphemus()
+    model = T1DMAI()
     model.eval()
 
     B = 1
@@ -416,7 +416,7 @@ def test_checkpoint_save_load():
     path = '/tmp/test_checkpoint_polyphemus.pt'
     torch.save({'model_state_dict': model.state_dict()}, path)
 
-    model2 = Polyphemus()
+    model2 = T1DMAI()
     checkpoint = torch.load(path, weights_only=True)
     model2.load_state_dict(checkpoint['model_state_dict'])
     model2.eval()
@@ -432,11 +432,11 @@ def test_checkpoint_save_load():
 
 
 def test_muon_optimizer_step():
-    from model import Polyphemus
+    from model import T1DMAI
     from muon import Muon
     from tests.forward_inputs import right_edge_inputs
 
-    model = Polyphemus()
+    model = T1DMAI()
 
     initial_params = {name: p.clone() for name, p in model.named_parameters()}
 
@@ -526,12 +526,12 @@ def test_training_100_steps_loss_trend():
 
 def test_weight_decay_schedule_correction():
     """AdamC (arXiv 2506.02285): normalized Muon weight decay is scaled by gamma_t/gamma_max."""
-    from model import Polyphemus
+    from model import T1DMAI
     from risk_loss import KendallGalWeighting
     from train import _build_optimizers, _update_lr
     from config import MUON_WEIGHT_DECAY, ADAM_WEIGHT_DECAY
 
-    model = Polyphemus()
+    model = T1DMAI()
     weighting = KendallGalWeighting()
     muon_opt, adam_opt = _build_optimizers(
         model, weighting, muon_lr=0.02, adam_lr=0.003, muon_momentum=0.95)

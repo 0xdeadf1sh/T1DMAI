@@ -22,7 +22,7 @@ from config import (PATCH_SIZE, PREDICTION_PATCHES, MAX_CONTEXT_PATCHES,
                     TIME_PROBE_N_BINS)
 from normalization import load_normalization_stats
 from data import check_eval_checkpoint, require_curves_layout
-from model import Polyphemus
+from model import T1DMAI
 from metrics.core.horizons import FIGURE_HORIZON_HOURS
 from metrics.core.calibrate import _future_overrides, CTX_STEPS
 from metrics.core.features import build_feature_stack, context_window
@@ -60,7 +60,7 @@ def load_model(device, path: str = CKPT):
     """Load a checkpoint (EMA weights when present) -> (model, stats, step)."""
     ckpt = torch.load(path, map_location=device, weights_only=True)
     check_eval_checkpoint(ckpt, path)
-    m = Polyphemus().to(device)
+    m = T1DMAI().to(device)
     sd = ckpt['model_state_dict']
     ema = ckpt.get('model_ema_state_dict')
     m.load_state_dict({k: ema.get(k, v) for k, v in sd.items()} if ema else sd, strict=True)

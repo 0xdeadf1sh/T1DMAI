@@ -280,7 +280,7 @@ def partition_report(wrapper, patches, struct) -> dict:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="ExecuTorch Vulkan (GPU) partition report for Polyphemus")
+    ap = argparse.ArgumentParser(description="ExecuTorch Vulkan (GPU) partition report for polyphemus-android")
     ap.add_argument("--checkpoint", required=True, help="path to the trained .pt checkpoint")
     ap.add_argument("--model-id", default="polyphemus_best")
     ap.add_argument("--out-dir", default="exported", help="directory to write the artifact and its descriptor into")

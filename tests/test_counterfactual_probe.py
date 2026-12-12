@@ -18,17 +18,17 @@ def _get_stats():
 
 def test_counterfactual_probe_smoke():
     from train import _run_counterfactual_probe
-    from model import Polyphemus
-    from data import PolyphemusDataset
+    from model import T1DMAI
+    from data import T1DMAIDataset
 
     stats = _get_stats()
     device = torch.device('cpu')
 
     # probe iterates min(len, VALIDATION_PROBE_N_PATIENTS)
-    val_dataset = PolyphemusDataset(master_seed=777, total_steps=4, batch_size=1,
+    val_dataset = T1DMAIDataset(master_seed=777, total_steps=4, batch_size=1,
                               normalization_stats=stats, cache_path=None)
 
-    model = Polyphemus().to(device)
+    model = T1DMAI().to(device)
     model.eval()
 
     result = _run_counterfactual_probe(model, val_dataset, stats, device)

@@ -335,7 +335,7 @@ def main() -> None:
         finetune_collate_fn,
     )
     from metrics.core.suite import band_project
-    from model import Polyphemus
+    from model import T1DMAI
     from normalization import CHANNEL_NAMES, load_normalization_stats
     from risk_loss import KendallGalWeighting, risk_total_loss
     from polyphemus_sim.simulator import BG_CLAMP_MIN
@@ -394,7 +394,7 @@ def main() -> None:
     np.random.seed(args.seed)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = Polyphemus()
+    model = T1DMAI()
     if ckpt is None:
         init_from = "random"
     elif ckpt.get("model_ema_state_dict") is not None:

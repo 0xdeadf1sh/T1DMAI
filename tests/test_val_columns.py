@@ -8,8 +8,8 @@ import torch
 
 from config import PATCH_SIZE, PREDICTION_PATCHES, QUANTILE_LEVELS
 import data as data_mod
-from data import PolyphemusDataset
-from model import Polyphemus
+from data import T1DMAIDataset
+from model import T1DMAI
 from normalization import load_normalization_stats
 from risk_loss import KendallGalWeighting
 
@@ -68,12 +68,12 @@ def val_metrics(monkeypatch_module):
     monkeypatch_module.setattr(train, 'VALIDATION_N_PATIENTS', N_VAL)
     device = torch.device('cpu')
     stats = load_normalization_stats()
-    model = Polyphemus().to(device)
+    model = T1DMAI().to(device)
     weighting = KendallGalWeighting().to(device)
     kw = dict(master_seed=20_000_017, total_steps=N_VAL, batch_size=1,
               normalization_stats=stats, patient_uniform_sample_prob=0.0)
     return train._run_validation(
-        model, PolyphemusDataset(**kw), stats, device, weighting)
+        model, T1DMAIDataset(**kw), stats, device, weighting)
 
 
 @pytest.fixture(scope='module')
@@ -313,13 +313,13 @@ def test_the_jump_row_a_real_validation_reports_is_the_per_window_mean(monkeypat
     device = torch.device('cpu')
     stats = load_normalization_stats()
     torch.manual_seed(20_260_815)
-    model = Polyphemus().to(device)
+    model = T1DMAI().to(device)
     weighting = KendallGalWeighting().to(device)
     kw = dict(master_seed=20_000_017, total_steps=N_VAL, batch_size=1,
               normalization_stats=stats, patient_uniform_sample_prob=0.0)
-    ds = PolyphemusDataset(**kw)
+    ds = T1DMAIDataset(**kw)
 
-    metrics = train._run_validation(model, PolyphemusDataset(**kw), stats, device, weighting)
+    metrics = train._run_validation(model, T1DMAIDataset(**kw), stats, device, weighting)
     reported = metrics['tod_jump_h']
 
     from data import collate_fn

@@ -16531,7 +16531,7 @@
  ],
  "traces": {
   "key": "d16-dilate_lora1",
-  "label": "Polyphemus D16 DILATE (sim + LoRA)",
+  "label": "T1DMAI D16 DILATE (sim + LoRA)",
   "windows": [
    {
     "name": "Loop 62",
@@ -19974,7 +19974,7 @@
  "blocks": {},
  "clarke": {
   "key": "d16-dilate_lora1",
-  "label": "Polyphemus D16 DILATE (sim + LoRA)",
+  "label": "T1DMAI D16 DILATE (sim + LoRA)",
   "h": {
    "30": {
     "t": [

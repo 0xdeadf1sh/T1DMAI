@@ -16,7 +16,7 @@ from config import (
     HYPO_ALARM_QUANTILE_TAU, HYPER_ALARM_QUANTILE_TAU,
 )
 from data import check_eval_checkpoint
-from model import Polyphemus
+from model import T1DMAI
 from normalization import load_normalization_stats
 from inference import predict, predict_rolling
 from utils import best_checkpoint, time_of_day_decode_bins
@@ -42,7 +42,7 @@ def load_model(device, path: str = CKPT):
     """Load a checkpoint (EMA shadow merged over the live weights) -> (model, stats, step)."""
     ckpt = torch.load(path, map_location=device, weights_only=True)
     check_eval_checkpoint(ckpt, path)
-    m = Polyphemus().to(device)
+    m = T1DMAI().to(device)
     sd = ckpt['model_state_dict']
     ema = ckpt.get('model_ema_state_dict')
     merged = {k: ema.get(k, v) for k, v in sd.items()} if ema else dict(sd)
@@ -347,7 +347,7 @@ def _validation_section(res: dict) -> str:
 
 def _band_series_label(median_curve: list[float] | None, suffix: str = "") -> str:
     """Legend label for the band-scored RMSE series; qualified when median-line is also drawn."""
-    base = f"Polyphemus{suffix}"
+    base = f"T1DMAI{suffix}"
     return f"{base} (band-scored)" if median_curve is not None else base
 
 
@@ -417,9 +417,9 @@ def render_sim_readme(R: dict) -> str:
     step = meta.get('step')
     step_line = (f" The checkpoint evaluated here is at training step {step:,} (training was "
                  f"ongoing at generation time)." if step else "")
-    return f"""# Polyphemus on the polyphemus-sim simulator — in-domain reference
+    return f"""# T1DMAI on the polyphemus-sim simulator — in-domain reference
 
-This report tabulates the Polyphemus model's blood-glucose-prediction metrics on fresh
+This report tabulates the T1DMAI model's blood-glucose-prediction metrics on fresh
 patients drawn from the polyphemus-sim behavioral simulator — the model's **training
 distribution**, so it is an in-domain reference rather than a measure of
 generalisation. It reports numbers only and draws no judgement of relative
@@ -517,9 +517,9 @@ def render_sim_figure(R: dict, path: str):
                 label=_band_series_label(med_w, ' window-mean'))
         ax.plot(hs, [m[str(h)]['rmse_persist_point'] for h in hs], ':', color='gray', label='persistence (point)')
     if med_p is not None:
-        ax.plot(hs, med_p, '--', color='C0', alpha=0.8, label='Polyphemus point (median line)')
+        ax.plot(hs, med_p, '--', color='C0', alpha=0.8, label='T1DMAI point (median line)')
     if med_w is not None:
-        ax.plot(hs, med_w, '--', color='C1', alpha=0.8, label='Polyphemus window-mean (median line)')
+        ax.plot(hs, med_w, '--', color='C1', alpha=0.8, label='T1DMAI window-mean (median line)')
     ax.set_xlabel('prediction horizon (min)'); ax.set_ylabel('RMSE (mg/dL)')
     ax.grid(alpha=0.3); ax.legend(fontsize=8)
     ax.set_title('polyphemus-sim blood-glucose RMSE vs horizon (in-domain)')

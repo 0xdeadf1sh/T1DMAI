@@ -1,4 +1,4 @@
-"""Polyphemus inference: predict / predict_what_if / predict_rolling; owns risk -> mg/dL."""
+"""T1DMAI inference: predict / predict_what_if / predict_rolling; owns risk -> mg/dL."""
 
 import argparse
 from typing import Any
@@ -13,7 +13,7 @@ from config import (
     TIME_PROBE_N_BINS,
 )
 from data import BG_MASKED_FEAT
-from model import Polyphemus
+from model import T1DMAI
 from normalization import (
     load_normalization_stats, CHANNEL_NAMES, normalize,
 )
@@ -128,7 +128,7 @@ def _build_patches_tensor(
 
 
 def _run_forward(
-    model: Polyphemus,
+    model: T1DMAI,
     context: torch.Tensor,
     anchor_stats: dict[str, dict[str, float]],
     overrides: dict[int, torch.Tensor] | None = None,
@@ -170,7 +170,7 @@ def _run_forward(
 
 
 def predict(
-    model: Polyphemus,
+    model: T1DMAI,
     context: torch.Tensor,
     patient_seed: int | None = None,
     normalization_stats: dict[str, dict[str, float]] | None = None,
@@ -236,7 +236,7 @@ def predict(
 
 
 def predict_origin_hour(
-    model: Polyphemus,
+    model: T1DMAI,
     context: torch.Tensor,
     normalization_stats: dict[str, dict[str, float]] | None = None,
     device: torch.device | None = None,
@@ -275,7 +275,7 @@ def predict_origin_hour(
 
 
 def predict_what_if(
-    model: Polyphemus,
+    model: T1DMAI,
     context: torch.Tensor,
     patient_seed: int | None,
     overrides: dict[int, torch.Tensor],
@@ -296,7 +296,7 @@ def predict_what_if(
 
 
 def predict_rolling(
-    model: Polyphemus,
+    model: T1DMAI,
     context: torch.Tensor,
     patient_seed: int | None = None,
     n_rolls: int = 3,
@@ -459,7 +459,7 @@ def predict_rolling(
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description='Polyphemus Inference')
+    parser = argparse.ArgumentParser(description='T1DMAI Inference')
     parser.add_argument('--checkpoint', type=str, required=True,
                         help='Path to model checkpoint')
     parser.add_argument('--seed', type=int, default=42,
@@ -479,7 +479,7 @@ if __name__ == '__main__':
     require_curves_layout('the inference demo')
     check_eval_checkpoint(ckpt, args.checkpoint)
 
-    model = Polyphemus().to(device)
+    model = T1DMAI().to(device)
     if args.use_ema:
         if not ckpt.get('model_ema_state_dict'):
             raise RuntimeError(

@@ -1,4 +1,4 @@
-"""Training/validation figures for one Polyphemus run, from logs/ into figures/."""
+"""Training/validation figures for one T1DMAI run, from logs/ into figures/."""
 
 from __future__ import annotations
 

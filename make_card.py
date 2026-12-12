@@ -1,4 +1,4 @@
-"""Model-card figures for one Polyphemus run, from logs/ + checkpoints/ into figures/card_*.png."""
+"""Model-card figures for one T1DMAI run, from logs/ + checkpoints/ into figures/card_*.png."""
 
 from __future__ import annotations
 
@@ -263,7 +263,7 @@ def _slot_name(cfg: dict) -> str:
 
 def card_overview(cfg: dict, summary: dict, total_params: int, arch: dict) -> None:
     fig, ax = _setup_card((13.0, 7.6))
-    y = _header(ax, "Model card", f"Polyphemus  ·  {_human_count(total_params)} parameter model",
+    y = _header(ax, "Model card", f"T1DMAI  ·  {_human_count(total_params)} parameter model",
                 "Encoder-only transformer for Type 1 diabetes behavioral-dynamics forecasting")
 
     # summary['best'][...] is None on an absent or all-NaN column, so format tolerantly
@@ -1302,7 +1302,7 @@ def card_showcase(cfg: dict, summary: dict,
 
     ax.text(0.025, 0.975, header_eyebrow, fontsize=10, color=CLAY,
             family=FONT_BODY, weight="bold", va="top", transform=ax.transAxes)
-    ax.text(0.025, 0.955, f"Polyphemus  ·  {_human_count(total_params)} parameter model",
+    ax.text(0.025, 0.955, f"T1DMAI  ·  {_human_count(total_params)} parameter model",
             fontsize=30, color=INK, family=FONT_TITLE, va="top",
             transform=ax.transAxes)
     ax.text(0.025, 0.890, header_sub,
@@ -1628,7 +1628,7 @@ def card_showcase(cfg: dict, summary: dict,
 def main() -> None:
     import argparse
     import torch
-    ap = argparse.ArgumentParser(description="Render the Polyphemus model-card figures.")
+    ap = argparse.ArgumentParser(description="Render the T1DMAI model-card figures.")
     ap.add_argument("--checkpoint", default=str(CKPT_PATH),
                     help="checkpoint .pt (default: checkpoints/polyphemus_best.pt)")
     ap.add_argument("--logs", default=str(LOG_DIR),

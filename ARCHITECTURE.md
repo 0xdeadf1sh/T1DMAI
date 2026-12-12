@@ -285,7 +285,7 @@ load-bearing, and memoizes nothing: the context length and any gaps vary per
 sample, and no cheap key identifies the masked set, so a memo would hand one
 sample's mask to another with no shape error. The mask reaches `scaled_dot_product_attention` as a **bool**
 (True = attend); a per-sample `(B, T, T)` mask gains the head axis in
-`Polyphemus.forward` before it gets there, since broadcasting aligns from the right
+`T1DMAI.forward` before it gets there, since broadcasting aligns from the right
 and would otherwise put the batch axis onto the head axis. Nothing additive is
 materialised per layer.
 
@@ -956,7 +956,7 @@ produce.
 
 The simulator is a Python loop and is the dominant per-batch cost, so on a fast
 GPU it starves the device. `polyphemus-sim/cache_simulator.py` pre-generates a pool of
-post-warmup trajectories once; `PolyphemusDataset(cache_path=...)` then reads rows
+post-warmup trajectories once; `T1DMAIDataset(cache_path=...)` then reads rows
 instead of simulating. No pool ships with this repository; each is built locally,
 and the build writes a `DATASET.md` into the pool directory recording that pool's
 geometry, glycemic mix and per-channel storage. The pools polyphemus-sim published
@@ -984,7 +984,7 @@ into a compressed array would force a decompress–modify–recompress per row. 
 directory is renamed into place only after every channel has flushed, so a
 crashed build is never loadable.
 
-**Validation on load.** `PolyphemusDataset.__init__` checks the cache format, the
+**Validation on load.** `T1DMAIDataset.__init__` checks the cache format, the
 channel list, the tail geometry and its arm order, the warmup hours, `dt_minutes`
 and the uniform-sample probability against the runtime config, and raises rather
 than train on divergent data. The geometry is read off the cache's own keys, never

@@ -240,7 +240,7 @@ missing checkpoint is the visible symptom of a NaN reaching validation, since
 ## 5. Release
 
 The export ships raw bands. The descriptor's `conformal` block is disabled, and
-Polyphemus fits its own correction per patient
+polyphemus-android fits its own correction per patient
 ([polyphemus-common/SPEC/inference.md](https://github.com/0xdeadf1sh/polyphemus-common/blob/main/SPEC/inference.md) §8.4).
 `calibrate_conformal.py` writes `conformal_delta` into the checkpoint for host-side
 inference, and `inference.predict` applies it when given one:

@@ -3,10 +3,10 @@ name = "curvegen"
 version = "0.0.0"
 edition = "2021"
 publish = false
-description = "Read Polyphemus's insulin preset catalogue out as JSON for the what-if probe."
+description = "Read polyphemus-android's insulin preset catalogue out as JSON for the what-if probe."
 
 # Relative so the sibling checkout is found wherever the suite is cloned. Only
-# `curve.rs` is used, and it is present on Polyphemus's public `main`; nothing from
+# `curve.rs` is used, and it is present on polyphemus-android's public `main`; nothing from
 # that repository is vendored here.
 [dependencies]
 polyphemus-core = { path = "../../../polyphemus-android/crates/polyphemus-core" }

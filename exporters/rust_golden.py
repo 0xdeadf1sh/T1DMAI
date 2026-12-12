@@ -1,4 +1,4 @@
-"""The pipeline golden Polyphemus's fp64 Rust pre/post is pinned against; regenerate on change."""
+"""The pipeline golden polyphemus-android's fp64 Rust pre/post is pinned against; regenerate on change."""
 
 from __future__ import annotations
 
@@ -252,7 +252,7 @@ def main() -> None:
     ]
 
     doc = {
-        "_comment": "Golden for Polyphemus's fp64 Rust pre/post pipeline. Regenerate with "
+        "_comment": "Golden for polyphemus-android's fp64 Rust pre/post pipeline. Regenerate with "
                     "polyphemus-ai/exporters/rust_golden.py whenever the contract moves.",
         "arch_version": cfg.ARCH_VERSION,
         "input_layout": cfg.INPUT_LAYOUT,

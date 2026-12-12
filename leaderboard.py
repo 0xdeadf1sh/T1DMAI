@@ -18,12 +18,12 @@ MEAL_MIN_G, MEAL_WINDOW_MIN = 5.0, 120
 NIGHT_HOURS = range(0, 6)
 N_BOOT = 2000
 MIN_SUBJECT_FORECASTS = 100
-FAMILIES = ('Baseline', 'Classical', 'Deep', 'Foundation', 'Polyphemus')
+FAMILIES = ('Baseline', 'Classical', 'Deep', 'Foundation', 'T1DMAI')
 THEMES = {
     'light': {'bg': '#ffffff', 'ink': '#000000', 'ink2': '#7f7f7f', 'grid': '#d3d3d3',
               'spine': '#000000',
               'fam': {'Baseline': '#7f7f7f', 'Classical': '#1f77b4', 'Deep': '#2ca02c',
-                      'Foundation': '#9467bd', 'Polyphemus': '#d62728'},
+                      'Foundation': '#9467bd', 'T1DMAI': '#d62728'},
               'cat': ('#1f77b4', '#d62728', '#2ca02c', '#ff7f0e', '#9467bd'),
               'seq': ('#deebf7', '#08519c'), 'sig': {'best': '#08519c', 'tie': '#9ecae1',
                                                      'worse': '#eeeeee'},
@@ -31,7 +31,7 @@ THEMES = {
     'dark': {'bg': '#141414', 'ink': '#ececec', 'ink2': '#9e9e9e', 'grid': '#3a3a3a',
              'spine': '#cccccc',
              'fam': {'Baseline': '#9e9e9e', 'Classical': '#4c9be8', 'Deep': '#4cbb4c',
-                     'Foundation': '#b39ddb', 'Polyphemus': '#ef5350'},
+                     'Foundation': '#b39ddb', 'T1DMAI': '#ef5350'},
              'cat': ('#4c9be8', '#ef5350', '#4cbb4c', '#ffa726', '#b39ddb'),
              'seq': ('#0d2b4e', '#9ecae1'), 'sig': {'best': '#9ecae1', 'tie': '#2f6fae',
                                                     'worse': '#2a2a2a'},
@@ -70,14 +70,14 @@ def tex(s: str) -> str:
 def _model_names(rows) -> list[str]:
     import matplotlib
     bold = matplotlib.rcParams['text.usetex']
-    return [rf"\textbf{{{tex(r['label'])}}}" if bold and r['family'] == 'Polyphemus'
+    return [rf"\textbf{{{tex(r['label'])}}}" if bold and r['family'] == 'T1DMAI'
             else tex(r['label']) for r in rows]
 
 
 def _color_ticks(labels, rows, th):
     for t, r in zip(labels, rows):
-        ours = r['family'] == 'Polyphemus'
-        t.set_color(th['fam']['Polyphemus'] if ours else th['ink'])
+        ours = r['family'] == 'T1DMAI'
+        t.set_color(th['fam']['T1DMAI'] if ours else th['ink'])
         t.set_fontweight('bold' if ours else 'normal')
 
 
@@ -269,7 +269,7 @@ def extras(spec: dict, d: dict) -> dict:
 
 def _best_ours(d: dict, rows: list[dict]) -> str:
     by = {r['key']: r for r in rows}
-    return min((k for k in d['bands'] if by[k]['family'] == 'Polyphemus'),
+    return min((k for k in d['bands'] if by[k]['family'] == 'T1DMAI'),
                key=lambda k: by[k]['h'][60]['rmse'])
 
 
@@ -284,7 +284,7 @@ def _curve(d: dict, i: int, key: str, r: int) -> dict:
 
 
 def traces(spec: dict, d: dict, rows: list[dict], n: int = 9) -> dict:
-    """``n`` origins of the best Polyphemus run spread over the 2-hour swing, largest first."""
+    """``n`` origins of the best T1DMAI run spread over the 2-hour swing, largest first."""
     key = _best_ours(d, rows)
     i = [e['key'] for e in spec['entries']].index(key)
     t, o = d['truth'], d['origin']
@@ -326,7 +326,7 @@ def traces(spec: dict, d: dict, rows: list[dict], n: int = 9) -> dict:
 
 
 def clarke(spec: dict, d: dict, rows: list[dict], n: int = 1000) -> dict:
-    """``n`` sampled (truth, forecast) pairs per horizon of the best Polyphemus run."""
+    """``n`` sampled (truth, forecast) pairs per horizon of the best T1DMAI run."""
     key = _best_ours(d, rows)
     i = [e['key'] for e in spec['entries']].index(key)
     h = next(r['h'] for r in rows if r['key'] == key)
@@ -556,7 +556,7 @@ def extra_tables(spec: dict, rows: list[dict], ex: dict, ds: list[dict],
             r = _cost_row(by, k)
             if r is None:
                 continue
-            name = r['label'].split(' (')[0] if r['family'] == 'Polyphemus' else r['label']
+            name = r['label'].split(' (')[0] if r['family'] == 'T1DMAI' else r['label']
             us, minutes = 1e3 * c['ms_per_forecast'], 5 * c['ctx_steps']
             t.append(f"| {name} | {c['numbers']:,} | "
                      f"{f'{us:,.0f}' if us >= 100 else f'{us:.2g}'} | "
@@ -566,7 +566,7 @@ def extra_tables(spec: dict, rows: list[dict], ex: dict, ds: list[dict],
 
 
 def _cost_row(by: dict, key: str) -> dict | None:
-    """The scored row a cost.json key times; a Polyphemus key maps to its best scored variant."""
+    """The scored row a cost.json key times; a T1DMAI key maps to its best scored variant."""
     if key in by:
         return by[key]
     arch = key.removeprefix('polyphemus_')
@@ -680,9 +680,9 @@ def fig_published(pub, scored, shorts, title, stem):
 
 
 def auto_keys(rows: list[dict]) -> list[str]:
-    """Best of each of Classical, Deep, Foundation, Polyphemus by 60-min RMSE, then persistence."""
+    """Best of each of Classical, Deep, Foundation, T1DMAI by 60-min RMSE, then persistence."""
     out = []
-    for fam in ('Classical', 'Deep', 'Foundation', 'Polyphemus'):
+    for fam in ('Classical', 'Deep', 'Foundation', 'T1DMAI'):
         c = [r for r in rows if r['family'] == fam]
         if c:
             out.append(min(c, key=lambda r: r['h'][60]['rmse'])['key'])
@@ -826,7 +826,7 @@ def fig_hist(ds, title, stem):
     fig, ax = plt.subplots(figsize=(6.4, 2.8))
     _axes(fig, ax, th)
     ax.grid(False)
-    col = np.where(edges[:-1] < 70, th['fam']['Polyphemus'],
+    col = np.where(edges[:-1] < 70, th['fam']['T1DMAI'],
                    np.where(edges[:-1] >= 180, th['cat'][3], th['cat'][0]))
     ax.bar(edges[:-1], 100 * h / h.sum(), width=5, align='edge', color=col, linewidth=0)
     for x in (70, 180):
@@ -934,7 +934,7 @@ def fig_calibration(rows, ex, title, stem, horizon=60):
     th = THEMES[_THEME]
     best: dict[str, dict] = {}
     for r in sorted(rows, key=lambda r: r['h'][60]['rmse']):
-        if r['family'] == 'Polyphemus' and 'bands' in ex['models'][r['key']]:
+        if r['family'] == 'T1DMAI' and 'bands' in ex['models'][r['key']]:
             best.setdefault(r['key'].split('_')[-1].split('-')[0], r)
     sel = list(best.values())
     fig, ax = plt.subplots(figsize=(3.6, 3.6))
@@ -1016,7 +1016,7 @@ def fig_traces(ex, title, stem):
         return
     nr = -(-len(ws) // 3)
     fig, axs = plt.subplots(nr, 3, figsize=(12, 2.7 * nr), squeeze=False)
-    blue, red = th['cat'][0], th['fam']['Polyphemus']
+    blue, red = th['cat'][0], th['fam']['T1DMAI']
     for k, (ax, w) in enumerate(zip(axs.flat, ws)):
         _box(fig, ax, th)
         if 'carbs' in w:
@@ -1119,7 +1119,7 @@ def fig_days(ex, arch, block, title, stem):
     if not blocks:
         return
     b = blocks[block]
-    red, green = th['fam']['Polyphemus'], th['cat'][2]
+    red, green = th['fam']['T1DMAI'], th['cat'][2]
     every = b['every_h']
     fig, ax = plt.subplots(figsize=(16, 4.8))
     _box(fig, ax, th)
@@ -1191,11 +1191,11 @@ def fig_cost(rows, cost, title, stem, offsets=None):
         ax.scatter([x], [y], s=26, color=th['fam'][r['family']], edgecolor=th['bg'],
                    linewidth=0.6, zorder=3)
         dx, dy = offsets.get(k, (4, 2))
-        name = r['label'].replace('Polyphemus ', '').split(' (')[0] if r['family'] == 'Polyphemus' \
+        name = r['label'].replace('T1DMAI ', '').split(' (')[0] if r['family'] == 'T1DMAI' \
             else r['label']
         ax.annotate(tex(name),
                     (x, y), xytext=(dx, dy), textcoords='offset points', fontsize=6.5,
-                    color=th['fam']['Polyphemus'] if r['family'] == 'Polyphemus' else th['ink2'],
+                    color=th['fam']['T1DMAI'] if r['family'] == 'T1DMAI' else th['ink2'],
                     ha='right' if dx < 0 else 'left')
     for fam in FAMILIES:
         ax.scatter([], [], s=26, color=th['fam'][fam], label=fam)

@@ -33,9 +33,9 @@ def _get_stats():
 
 
 def _model():
-    from model import Polyphemus
+    from model import T1DMAI
     torch.manual_seed(0)
-    model = Polyphemus()
+    model = T1DMAI()
     model.eval()
     return model
 

@@ -1,4 +1,4 @@
-"""Polyphemus data pipeline: on-the-fly and cached sample generation from polyphemus-sim."""
+"""T1DMAI data pipeline: on-the-fly and cached sample generation from polyphemus-sim."""
 
 import contextlib
 import json
@@ -329,8 +329,8 @@ def row_trajectory(row: dict[str, Any], arm: int) -> dict[str, np.ndarray]:
     }
 
 
-class PolyphemusDataset(Dataset):
-    """Polyphemus training dataset; length ``total_steps * batch_size``."""
+class T1DMAIDataset(Dataset):
+    """T1DMAI training dataset; length ``total_steps * batch_size``."""
 
     def __init__(
         self,
@@ -662,9 +662,9 @@ def make_calibration_dataset(
     normalization_stats: dict[str, dict[str, float]],
     cache_path: str | None = None,
     blind: bool = False,
-) -> PolyphemusDataset:
+) -> T1DMAIDataset:
     """Calibration dataset on the reserved seed band; ``blind`` must match the checkpoint."""
-    return PolyphemusDataset(
+    return T1DMAIDataset(
         master_seed=master_seed,
         total_steps=n_patients,
         batch_size=batch_size,

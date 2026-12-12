@@ -186,7 +186,7 @@ def test_bg_risk_roundtrip_and_last_bg_anchor():
 
 def test_dataset_shapes():
     """``(P, S)`` mg/dL targets, one row per horizon patch."""
-    from data import PolyphemusDataset
+    from data import T1DMAIDataset
     from config import (PREDICTION_PATCHES, PATCH_SIZE, PATCH_DIM,
                         N_INPUT_FEATURES, MIN_CONTEXT_PATCHES)
 
@@ -194,7 +194,7 @@ def test_dataset_shapes():
         "PATCH_DIM must be PATCH_SIZE*N_INPUT_FEATURES (the bit is the last feat, inside it)"
 
     stats = _get_stats()
-    dataset = PolyphemusDataset(master_seed=42, total_steps=10, batch_size=2, normalization_stats=stats)
+    dataset = T1DMAIDataset(master_seed=42, total_steps=10, batch_size=2, normalization_stats=stats)
     sample = dataset[0]
 
     required_keys = ['patches', 'targets', 'n_context_patches', 'bg_formula_data']
@@ -302,11 +302,11 @@ def test_pick_pred_start_step_uniform():
 
 
 def test_collation_padding():
-    from data import PolyphemusDataset, collate_fn
+    from data import T1DMAIDataset, collate_fn
     from config import PREDICTION_PATCHES, PATCH_DIM
 
     stats = _get_stats()
-    dataset = PolyphemusDataset(master_seed=42, total_steps=10, batch_size=4, normalization_stats=stats)
+    dataset = T1DMAIDataset(master_seed=42, total_steps=10, batch_size=4, normalization_stats=stats)
 
     samples = [dataset[i] for i in range(4)]
     batch = collate_fn(samples)
@@ -339,7 +339,7 @@ def test_collation_padding():
 
 def test_next_window_batch_shape_and_space():
     """The pred zone of ``next_window`` must keep bg zeroed, or future bg leaks."""
-    from data import PolyphemusDataset, collate_fn
+    from data import T1DMAIDataset, collate_fn
     from config import (PREDICTION_PATCHES, PATCH_DIM, N_INPUT_FEATURES,
                         NON_MASKABLE_FEATS,
                         TIME_PROBE_ENABLED, TIME_PROBE_CROSS_WINDOW_WEIGHT)
@@ -349,7 +349,7 @@ def test_next_window_batch_shape_and_space():
 
     stats = _get_stats()
     B = 3
-    dataset = PolyphemusDataset(master_seed=42, total_steps=10, batch_size=B,
+    dataset = T1DMAIDataset(master_seed=42, total_steps=10, batch_size=B,
                           normalization_stats=stats)
     samples = [dataset[i] for i in range(B)]
 

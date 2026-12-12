@@ -244,7 +244,7 @@ def _sim_reference_metrics(checkpoint: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "source": "sim-validation",
-        "note": "held-out simulator validation at the exported checkpoint (Polyphemus"
+        "note": "held-out simulator validation at the exported checkpoint (T1DMAI"
                 "train.py); reference only, not on-device realized accuracy",
         "horizons_min": list(_HORIZONS_MIN),
         "rmse_mgdl": [r("bg_rmse_30"), r("bg_rmse_60"), r("bg_rmse_120")],

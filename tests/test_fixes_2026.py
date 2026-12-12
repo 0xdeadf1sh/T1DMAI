@@ -291,12 +291,12 @@ def _rolling_stats():
 def test_predict_rolling_band_halfwidth_monotone():
     """The carry stops sawtooth resets: the per-roll terminal (τ.95 − τ.05)/2 never shrinks."""
     from inference import predict_rolling
-    from model import Polyphemus
+    from model import T1DMAI
     from config import (PREDICTION_PATCHES, PATCH_SIZE, N_INPUT_FEATURES,
                         MIN_CONTEXT_PATCHES, QUANTILE_LEVELS)
 
     torch.manual_seed(0)
-    model = Polyphemus()
+    model = T1DMAI()
     model.eval()
     stats = _rolling_stats()
 
@@ -335,12 +335,12 @@ def test_predict_rolling_band_halfwidth_monotone():
 def test_predict_rolling_carry_is_per_level():
     """ONE carry PER LEVEL: a roll's first .25/.75 pair stays inside the previous .05/.95 pair."""
     from inference import predict_rolling
-    from model import Polyphemus
+    from model import T1DMAI
     from config import (PREDICTION_PATCHES, PATCH_SIZE, N_INPUT_FEATURES,
                         MIN_CONTEXT_PATCHES, QUANTILE_LEVELS, N_SPREADS)
 
     torch.manual_seed(0)
-    model = Polyphemus()
+    model = T1DMAI()
     model.eval()
     stats = _rolling_stats()
 

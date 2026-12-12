@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Export a checkpoint to ExecuTorch XNNPACK and adb push it into Polyphemus's models dir.
+# Export a checkpoint to ExecuTorch XNNPACK and adb push it into polyphemus-android's models dir.
 set -euo pipefail
 
 [[ $# -ge 1 && $# -le 2 ]] || { echo "usage: $0 <checkpoint.pt> [model-id]" >&2; exit 2; }

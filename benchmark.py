@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Benchmark every zoo model and Polyphemus checkpoint on MetaboNet, blind and given future
+"""Benchmark every zoo model and T1DMAI checkpoint on MetaboNet, blind and given future
 inputs."""
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ FAMILY = {
     'timestral_5m_ft': 'Foundation', 'timestral_28m_ft': 'Foundation',
     'timestral_123m_ft': 'Foundation', 'timestral_209m_ft': 'Foundation', 'minirocket': 'Classical',
 }
-FAMILY_ORDER = ('Baseline', 'Classical', 'Deep', 'Foundation', 'Polyphemus')
+FAMILY_ORDER = ('Baseline', 'Classical', 'Deep', 'Foundation', 'T1DMAI')
 
 
 def parse_args() -> argparse.Namespace:
@@ -63,7 +63,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument('--runs', default=os.path.join(ROOT, 'zoo_runs'), help='zoo fits to reuse')
     p.add_argument('--models', default='all', help="comma list of zoo models, 'all' or 'none'")
     p.add_argument('--checkpoint', action='append', default=[], metavar='NAME=PATH',
-                   help='a Polyphemus checkpoint to add; repeatable')
+                   help='a T1DMAI checkpoint to add; repeatable')
     p.add_argument('--no-discover', action='store_true',
                    help='skip models/*/checkpoints/polyphemus_best.pt and checkpoints_finetune/')
     p.add_argument('--tracks', default='blind,given')
@@ -84,13 +84,13 @@ def parse_args() -> argparse.Namespace:
 
 def label_of(name: str) -> str:
     if name.startswith('polyphemus_'):
-        return 'Polyphemus ' + name.removeprefix('polyphemus_').replace('_', ' ')
+        return 'T1DMAI ' + name.removeprefix('polyphemus_').replace('_', ' ')
     return LABEL.get(name, name.replace('_', ' '))
 
 
 def family_of(name: str) -> str:
     if name.startswith('polyphemus_'):
-        return 'Polyphemus'
+        return 'T1DMAI'
     if name.startswith('chronos'):
         return 'Foundation'
     return FAMILY.get(name, 'Classical')
@@ -452,7 +452,7 @@ def default_highlight(results: list[dict], track: str) -> list[str]:
         c = [r for r in results if r['family'] in fam and
              r['tracks'].get(track, {}).get('overall', {}).get('30', {}).get('rmse') is not None]
         return min(c, key=lambda r: r['tracks'][track]['overall']['30']['rmse'])['name'] if c else None
-    return [n for n in (best({'Polyphemus'}), best({'Classical', 'Deep', 'Foundation'}),
+    return [n for n in (best({'T1DMAI'}), best({'Classical', 'Deep', 'Foundation'}),
                         'persistence') if n]
 
 

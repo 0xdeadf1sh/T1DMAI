@@ -3,7 +3,7 @@
 import torch
 
 from config import PATCH_SIZE, PREDICTION_PATCHES, QUANTILE_LEVELS
-from model import Polyphemus
+from model import T1DMAI
 from risk_loss import KendallGalWeighting, mse_loss, pinball_loss, risk_total_loss
 from tests.forward_inputs import gap_inputs, right_edge_inputs
 
@@ -123,7 +123,7 @@ def test_dilate_runs_once_over_the_whole_horizon(monkeypatch):
 
 def test_model_forecast_loss_is_finite_with_and_without_context_gaps():
     torch.manual_seed(0)
-    model = Polyphemus().train()
+    model = T1DMAI().train()
     n_ctx = 16
     for name, inputs in (
         ('forecast', right_edge_inputs(4, n_ctx=n_ctx, seed=21)),

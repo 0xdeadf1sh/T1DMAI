@@ -130,14 +130,14 @@ def _worker_init_fn(worker_id: int) -> None:
     random.seed(s + worker_id)
 
 
-from model import Polyphemus
+from model import T1DMAI
 from muon import Muon
 from normalization import (
     load_normalization_stats, compute_normalization_stats,
     save_normalization_stats,
 )
 from data import (
-    PolyphemusDataset, collate_fn, BG_MASKED_FEAT, masked_channel_policy,
+    T1DMAIDataset, collate_fn, BG_MASKED_FEAT, masked_channel_policy,
     checkpoint_masked_channel_policy, NO_TAIL_ARM, TAIL_ARMS,
     TAIL_ARM_NONE, TAIL_ARM_BOLUS, TAIL_ARM_CARBS,
 )
@@ -1431,7 +1431,7 @@ def _arm_rescue_lines(val_metrics: dict[str, Any]) -> "list[str]":
 
 
 def _build_optimizers(
-    model: Polyphemus,
+    model: T1DMAI,
     weighting: KendallGalWeighting,
     muon_lr: float,
     adam_lr: float,
@@ -1639,8 +1639,8 @@ def _is_nocturnal(hour: float) -> bool:
 
 
 def _run_counterfactual_probe(
-    model: Polyphemus,
-    val_dataset: PolyphemusDataset,
+    model: T1DMAI,
+    val_dataset: T1DMAIDataset,
     norm_stats: dict,
     device: torch.device,
     samples: list[dict] | None = None,
@@ -2152,8 +2152,8 @@ def _finalize_arm_groups(
 
 
 def _run_paired_rescue_probe(
-    model: Polyphemus,
-    val_dataset: PolyphemusDataset,
+    model: T1DMAI,
+    val_dataset: T1DMAIDataset,
     device: torch.device,
     n_rows: int,
     hypo_threshold: float = BG_HYPO_THRESHOLD,
@@ -2339,8 +2339,8 @@ def _accumulate_validation_view(
 
 
 def _run_validation(
-    model: Polyphemus,
-    val_dataset: PolyphemusDataset,
+    model: T1DMAI,
+    val_dataset: T1DMAIDataset,
     norm_stats: dict,
     device: torch.device,
     weighting: KendallGalWeighting,
@@ -2736,7 +2736,7 @@ def merge_validation_views(views: "list[dict[str, Any]]") -> dict[str, Any]:
 
 
 def _build_checkpoint(
-    model: Polyphemus,
+    model: T1DMAI,
     weighting: KendallGalWeighting,
     muon_opt: Muon,
     adam_opt: torch.optim.AdamW,
@@ -2832,7 +2832,7 @@ def _check_resume_architecture(ckpt: dict, path: str, blind: bool = BLIND) -> No
 
 def _restore_weights(
     path: str,
-    model: Polyphemus,
+    model: T1DMAI,
     weighting: KendallGalWeighting,
     norm_stats: dict,
     blind: bool = BLIND,
@@ -3075,7 +3075,7 @@ def train(
         if torch.cuda.is_available():
             torch.cuda.manual_seed(master_seed)
 
-    model = Polyphemus().to(device)
+    model = T1DMAI().to(device)
 
     # The two Kendall-Gal log-sigma live on this separate module, not model, so EMA skips them.
     weighting = KendallGalWeighting().to(device)
@@ -3111,7 +3111,7 @@ def train(
     consecutive_nan = 0
     prev_val_metrics: dict[str, Any] | None = None
 
-    dataset = PolyphemusDataset(
+    dataset = T1DMAIDataset(
         master_seed=master_seed,
         total_steps=total_steps,
         batch_size=batch_size,
@@ -3123,7 +3123,7 @@ def train(
         max_bolus_only_u=max_bolus_only_u,
         blind=blind,
     )
-    val_dataset = PolyphemusDataset(
+    val_dataset = T1DMAIDataset(
         master_seed=master_seed + VAL_SEED_OFFSET,
         total_steps=VALIDATION_N_PATIENTS,
         batch_size=1,
@@ -3703,7 +3703,7 @@ class HelpfulParser(argparse.ArgumentParser):
 
 if __name__ == '__main__':
     parser = HelpfulParser(
-        description='Train Polyphemus. Parameters are resolved in this order: '
+        description='Train T1DMAI. Parameters are resolved in this order: '
                     'CLI args > config.py.',
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
@@ -3844,7 +3844,7 @@ if __name__ == '__main__':
     key_w = max(len(k) for k, _, _ in rows)
     val_w = max(len(v) for _, v, _ in rows)
     body = [f"  {k:<{key_w}}  {v:<{val_w}}  [{s}]" for k, v, s in rows]
-    header = "  Polyphemus — Resolved training configuration"
+    header = "  T1DMAI — Resolved training configuration"
     cfg_line = "  Config: config.py"
     width = max(len(line) for line in (*body, header, cfg_line))
     print("=" * width)

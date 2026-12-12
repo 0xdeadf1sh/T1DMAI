@@ -155,9 +155,9 @@ def _count_params(d_model: int, n_heads: int, ffn_dim: int,
             config.PREDICTION_PATCHES = config.PREDICTION_HORIZON_HOURS * pph
             config.MAX_SEQ_LEN = config.MAX_CONTEXT_PATCHES + config.PREDICTION_PATCHES
         sys.modules.pop('model', None)
-        from model import Polyphemus
+        from model import T1DMAI
         with torch.device('meta'):
-            m = Polyphemus()
+            m = T1DMAI()
         return sum(p.numel() for p in m.parameters())
     finally:
         # Evicting `model` makes the next import re-read the restored dims.

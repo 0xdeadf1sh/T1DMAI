@@ -8,7 +8,7 @@ own uncertainty. The trailing case is the next two hours.
 
 Trained on synthetic traces from the [polyphemus-sim](https://github.com/0xdeadf1sh/polyphemus-sim)
 behavioural simulator. The trained model exports to ExecuTorch or LiteRT and runs
-on-device in [Polyphemus](https://github.com/0xdeadf1sh/polyphemus-android).
+on-device in [polyphemus-android](https://github.com/0xdeadf1sh/polyphemus-android).
 
 > [!CAUTION]
 > Research use only: not a medical device, not clinically validated, and never to be used for
@@ -433,7 +433,7 @@ file is absent. It is checked in, and is regenerated after any change to polyphe
 its own architecture, masked-channel policy and normalization statistics.
 Without `--backup` it scores the validation patients training draws for the
 checkpoint's master seed, simulated live or read from `--cache-path`. With
-`--backup` it scores the trailing `--test-days` of a Polyphemus backup, the days
+`--backup` it scores the trailing `--test-days` of a polyphemus-android backup, the days
 `polyphemus_converter.py` holds out; no window crosses a missing reading.
 
 
@@ -529,7 +529,7 @@ values; with one they default ten times lower. `--inputs` must match a
 checkpoint's layout. `--no-carbs` blanks the carbohydrate input. `--iobp2-like`
 trains and validates on the closed-loop sources that log no carbohydrate.
 
-`polyphemus_converter.py` turns a Polyphemus `.t1dmbak` backup into a cache of the
+`polyphemus_converter.py` turns a polyphemus-android `.t1dmbak` backup into a cache of the
 same format, with the trailing `--test-days` held out as the test period. It
 writes curves, point events and both statistics files.
 
@@ -614,7 +614,7 @@ reference every other engine is measured against; the Vulkan module also reports
 how much of the graph the backend delegates versus falls back to CPU.
 
 `./deploy_model.sh <checkpoint> [model-id]` runs the XNNPACK export and pushes
-the artifact, head file and descriptor to an attached Polyphemus phone over `adb`.
+the artifact, head file and descriptor to an attached polyphemus-android phone over `adb`.
 `config` binds the input layout at import, so an export runs under
 `POLYPHEMUS_INPUT_LAYOUT` set to the checkpoint's layout; `deploy_model.sh` reads it
 from the checkpoint. The descriptor's `inputs` block names the layout, the
@@ -871,7 +871,7 @@ alone.
 
 - **[polyphemus-sim](https://github.com/0xdeadf1sh/polyphemus-sim)** — the behavioural
   simulator that generates this model's pretraining corpus.
-- **[Polyphemus](https://github.com/0xdeadf1sh/polyphemus-android)** — the Android app that
+- **[polyphemus-android](https://github.com/0xdeadf1sh/polyphemus-android)** — the Android app that
   runs the exported artifact on-device against a live CGM feed.
 - **[polyphemus-common](https://github.com/0xdeadf1sh/polyphemus-common)** — the shared
   specification the three projects are built against.
