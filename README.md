@@ -1,9 +1,6 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg">
-  <img alt="T1DMAI" src="assets/banner-light.svg" width="100%">
-</picture>
+<img alt="T1DMAI" src="assets/banner.svg" width="100%">
 
 **A model zoo for blood glucose forecasting, scored on one person's CGM record and on MetaboNet.**
 
